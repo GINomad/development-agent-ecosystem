@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [string] $ConfigPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'config\agents.json'),
-    [string] $OutputRoot = (Join-Path (Split-Path -Parent $PSScriptRoot) '.test-output'),
+    [string] $OutputRoot = (& (Join-Path $PSScriptRoot 'New-HealthValidationOutputRoot.ps1')),
     [string] $CodexHome
 )
 
@@ -2637,7 +2637,17 @@ $bundleBoundaryValid = [IO.Path]::GetFullPath((Join-Path $bundleBoundaryAllowedR
 $bundleBoundarySibling = [IO.Path]::GetFullPath((Join-Path $bundleBoundaryRoot 'execution-bundles-sibling\bundle.json'))
 if (-not $bundleBoundaryValid.StartsWith($bundleBoundaryPrefix, [StringComparison]::OrdinalIgnoreCase) -or $bundleBoundarySibling.StartsWith($bundleBoundaryPrefix, [StringComparison]::OrdinalIgnoreCase)) { throw 'Health Check task bundle boundary does not accept native valid paths while rejecting sibling paths.' }
 if ($writeAgentFailureScript -notmatch 'ExecutionAttemptId' -or $writeAgentFailureScript -notmatch 'execution-attempt:' -or $publishOutcomeScript -notmatch 'workflowAttemptId') { throw 'Failure supersession is not bound to the exact role attempt, so an earlier same-run outcome could mask a later failure.' }
-if ($healthCheckScript -notmatch 'ValidationOutputRoot' -or $healthCheckScript -notmatch "GetTempPath\(\).+?'dae'.+?'health-validation-'" -or $healthCheckScript -notmatch 'NewGuid' -or $healthCheckScript -notmatch '-OutputRoot \$ValidationOutputRoot') { throw 'Health Check validation output must use a short unique temporary root to remain compatible with Windows path limits and repeated runs.' }
+if ($healthCheckScript -notmatch 'New-HealthValidationOutputRoot\.ps1' -or $healthCheckScript -notmatch '-OutputRoot \$ValidationOutputRoot') { throw 'Health Check validation output must use the bounded short-root generator.' }
+$healthValidationRootGenerator = Join-Path $root 'scripts\New-HealthValidationOutputRoot.ps1'
+if (-not (Test-Path -LiteralPath $healthValidationRootGenerator -PathType Leaf)) { throw 'Health validation root generator is missing.' }
+$healthValidationBase = Join-Path $OutputRoot 'h'
+$healthValidationRootOne = [string](& $healthValidationRootGenerator -BaseRoot $healthValidationBase)
+$healthValidationRootTwo = [string](& $healthValidationRootGenerator -BaseRoot $healthValidationBase)
+if ($healthValidationRootOne -eq $healthValidationRootTwo -or -not $healthValidationRootOne.StartsWith(([IO.Path]::GetFullPath($healthValidationBase).TrimEnd('\','/') + [IO.Path]::DirectorySeparatorChar), [StringComparison]::OrdinalIgnoreCase)) { throw 'Health validation roots are not short, unique owned children of their base root.' }
+$healthReviewVerification = & (Join-Path $root 'tests\Test-ReviewVerification.ps1') -ConfigPath $ConfigPath -OutputRoot $healthValidationRootOne
+$healthDeepReviewHistory = Get-ChildItem -LiteralPath $healthReviewVerification.OutputRoot -Recurse -File -Filter 'review-*.json' | Sort-Object { $_.FullName.Length } -Descending | Select-Object -First 1
+if (-not $healthDeepReviewHistory -or $healthDeepReviewHistory.FullName.Length -ge 260) { throw 'Health validation root does not leave a safe budget for the actual nested review-history fixture.' }
+Add-Check -Name 'health-validation-short-root' -Detail "actualNestedReviewHistoryLength=$($healthDeepReviewHistory.FullName.Length); concurrentRootsAreIsolated=true"
 if ($healthCheckScript -notmatch 'validation\.Count\s*-ne\s*1' -or $healthCheckScript -notmatch 'validation\[0\]\.Passed' -or $healthRecoveryScript -notmatch 'validation\.Count\s*-ne\s*1' -or $healthRecoveryScript -notmatch 'validation\[0\]\.Passed') { throw 'Trusted Health validation must reject a missing or non-passing Test-AgentEcosystem result.' }
 Add-Check -Name 'health-recovery-contract' -Detail "automatic=$($config.health.automaticRecovery.enabled); ecosystemWrites=$($config.health.automaticRecovery.allowEcosystemSourceChanges); preservationCommit=$($config.health.automaticRecovery.preserveDirtyWorktreeChanges); repairCommit=$($config.health.automaticRecovery.commitVerifiedRepairs); exactOriginPush=$($config.health.automaticRecovery.pushVerifiedRepairs); attempts=$($config.health.automaticRecovery.maxAttemptsPerFailureSignature); targetedAttempts=$($targetedResumeConfig.maxAttemptsPerFailureSignature); failedAgentOnly=true; elevated=standing-default; productWrites=false; modelExternalWrites=false"
 

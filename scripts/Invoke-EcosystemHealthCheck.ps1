@@ -5,12 +5,21 @@ param(
     [switch] $InjectFailureAfterRunning,
     [string] $ConfigPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'config\agents.json'),
     [string] $CodexHome,
-    [string] $ValidationOutputRoot = (Join-Path (Join-Path ([IO.Path]::GetTempPath()) 'dae') ('health-validation-' + [guid]::NewGuid().ToString('N')))
+    [string] $ValidationOutputRoot
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'AgentEcosystem.psm1') -Force
+if ([string]::IsNullOrWhiteSpace($ValidationOutputRoot)) {
+    $ValidationOutputRoot = & (Join-Path $PSScriptRoot 'New-HealthValidationOutputRoot.ps1')
+}
+else {
+    $ValidationOutputRoot = [IO.Path]::GetFullPath($ValidationOutputRoot)
+    if ($ValidationOutputRoot.Length + 173 -ge 260) {
+        throw "Health validation root is too long for nested review-history artifacts (length=$($ValidationOutputRoot.Length); maximum=86): $ValidationOutputRoot"
+    }
+}
 $config = Get-EcosystemConfig -ConfigPath $ConfigPath -CodexHome $CodexHome
 if (-not [bool]$config.health.enabled) { throw 'Health checks are disabled in config/agents.json.' }
 
