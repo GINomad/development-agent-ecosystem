@@ -658,7 +658,7 @@ try {
             & (Join-Path $PSScriptRoot 'Start-McpHealthRecovery.ps1') -ServerName $serverName -FailureSignature 'codex-jsonl-mcp-tool-call-failed' -TaskId $TaskId -AgentId $executedAgentId -FailurePath $diagnosticPath -ExecutionRunId ([string]$workspaceLease.RunId) -WorkspaceLeaseId ([string]$workspaceLease.LeaseId) -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
         }
         $mcpJsonlFailedServers=@($mcpTranscriptSummary.TransportFailedServers)
-        if($mcpJsonlFailedServers.Count){ throw ('MCP tool call failed in Codex JSONL for server(s): '+($mcpJsonlFailedServers -join ', ')) }
+        if($mcpJsonlFailedServers.Count){ throw ('MCP transport failure recorded in Codex JSONL for server(s): '+($mcpJsonlFailedServers -join ', ')) }
     }
     $terminalState = & (Join-Path $PSScriptRoot 'Assert-TargetAgentTerminalState.ps1') -TaskId $TaskId -AgentId $executedAgentId -ConfigPath $ConfigPath -CodexHome $CodexHome
     $mcpTerminalOutcome = & (Join-Path $PSScriptRoot 'Resolve-McpTerminalOutcome.ps1') -AgentStatus ([string]$terminalState.AgentStatus)

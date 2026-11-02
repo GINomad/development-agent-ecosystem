@@ -126,11 +126,12 @@ try {
             $runIdForBundle = if ($taskForBundle.PSObject.Properties['executionRunId']) { [string]$taskForBundle.executionRunId } else { '' }
             $executionContextPath = if ($runIdForBundle) { Join-Path $taskRoot "execution-context-$runIdForBundle.json" } else { $null }
             if ($executionContextPath -and (Test-Path -LiteralPath $executionContextPath -PathType Leaf)) {
-                $executionContext = Get-Content -LiteralPath $executionContextPath -Raw -Encoding UTF8 | ConvertFrom-Json
-                if ($executionContext.PSObject.Properties['launchBundlePath'] -and -not [string]::IsNullOrWhiteSpace([string]$executionContext.launchBundlePath)) {
-                    $bundlePath = [IO.Path]::GetFullPath([string]$executionContext.launchBundlePath)
+                $taskExecutionContext = Get-Content -LiteralPath $executionContextPath -Raw -Encoding UTF8 | ConvertFrom-Json
+                if ($taskExecutionContext.PSObject.Properties['launchBundlePath'] -and -not [string]::IsNullOrWhiteSpace([string]$taskExecutionContext.launchBundlePath)) {
+                    $bundlePath = [IO.Path]::GetFullPath([string]$taskExecutionContext.launchBundlePath)
                     $allowedBundleRoot = [IO.Path]::GetFullPath((Join-Path $taskRoot 'execution-bundles'))
-                    if (-not $bundlePath.StartsWith($allowedBundleRoot.TrimEnd('\\') + '\\', [StringComparison]::OrdinalIgnoreCase) -or -not (Test-Path -LiteralPath $bundlePath -PathType Leaf)) {
+                    $allowedBundlePrefix = $allowedBundleRoot.TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+                    if (-not $bundlePath.StartsWith($allowedBundlePrefix, [StringComparison]::OrdinalIgnoreCase) -or -not (Test-Path -LiteralPath $bundlePath -PathType Leaf)) {
                         $taskLaunchBundleDrift.Add([pscustomobject]@{ path=$bundlePath; reason='missing-or-outside-task' })
                     }
                     else {
