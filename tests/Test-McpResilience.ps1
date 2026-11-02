@@ -22,6 +22,8 @@ $denied=& $classifier -Diagnostic 'MCP request failed: Artifact is not public fo
 Assert-That ($denied.Kind -eq 'access-or-contract' -and -not $denied.Retryable) 'MCP role denial was classified as a retryable transport error.'
 $transport=& $classifier -Diagnostic 'MCP transport connection timeout.'
 Assert-That ($transport.Kind -eq 'transport-or-protocol' -and $transport.Retryable) 'MCP transport failure was not retryable.'
+$transcriptTransport=& $classifier -Diagnostic 'MCP transport failure recorded in Codex JSONL for server(s): ecosystem-read'
+Assert-That ($transcriptTransport.Kind -eq 'transport-or-protocol' -and $transcriptTransport.Retryable) 'A transcript-proven MCP transport failure was not eligible for the one-shot classic recovery.'
 $singletonRecoveryServers=@(if(@('ecosystem-read').Count){@('ecosystem-read')}else{@()})
 Assert-That ($singletonRecoveryServers.Count -eq 1 -and $singletonRecoveryServers[0] -eq 'ecosystem-read') 'Singleton MCP recovery server selection is not StrictMode-safe.'
 $emptyRecoveryServers=@(if(@().Count){@()}else{@()})
