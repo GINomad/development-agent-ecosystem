@@ -495,6 +495,68 @@ Invoke-MultiScopePrepareOnly -Scopes @($primaryScope,[ordered]@{ repositoryId='s
 Invoke-MultiScopePrepareOnly -Scopes @($primaryScope,[ordered]@{ repositoryId='SYNTHETIC'; baseRevision='case-variant-primary'; targetRevision='case-variant-primary'; changedFiles=@() }) -ExpectedAllowed $false
 Invoke-MultiScopePrepareOnly -Scopes @($primaryScope,$unchangedCompanion) -ExpectedAllowed $false -TaskPrimaryRepositoryId 'missing-primary'
 
+# Approved, independently confirmed product rework is local remediation, not
+# delivery.  It must therefore reach Developer before either the single-delivery
+# scope or blocked-coverage pre-push gate is evaluated.
+$approvedRework = $pendingReview | ConvertTo-Json -Depth 30 | ConvertFrom-Json
+$approvedRework.reviewScope.repositories = @(
+    $primaryScope,
+    [ordered]@{ repositoryId='second-changed'; baseRevision='base-2'; targetRevision='target-2'; changedFiles=@('src/second.ps1') }
+)
+$approvedRework.findings = @((New-Finding))
+$approvedRework.findingLifecycle = @([ordered]@{
+    findingId='REV-101'; status='new'; firstSeenRevision=$pendingCommit; lastObservedRevision=$pendingCommit
+    evidence='The approved synthetic finding remains active at the reviewed revision.'
+})
+$approvedRework.reviewCoverage | Where-Object { [string]$_.dimension -in @('requirements','security','testing','performance','concurrency') } | ForEach-Object { $_.status='blocked' }
+Write-JsonFile -Path $reviewPath -Value $approvedRework
+$approvedReworkVerification = New-Verification -Review $approvedRework
+$approvedReworkVerification.coverageVerification | Where-Object { [string]$_.dimension -eq 'configuration-deployment' } | ForEach-Object {
+    $_.downstreamObligation = @($approvedRework.reviewCoverage | Where-Object { [string]$_.dimension -eq 'configuration-deployment' })[0].downstreamObligation
+}
+Write-JsonFile -Path $verificationPath -Value $approvedReworkVerification
+& (Join-Path $root 'scripts\Test-AgentOutcomeArtifact.ps1') -TaskId $taskId -AgentId review_verifier -ArtifactName 'review-verification.json' -Path $verificationPath -TaskRoot $taskRoot
+& (Join-Path $root 'scripts\Set-AgentTaskStatus.ps1') -TaskId $taskId -Status review_pending -AgentId review_verifier -AgentStatus completed -Stage verification_completed -Message 'Synthetic approved multi-repository rework is ready.' -ConfigPath $testConfigPath | Out-Null
+$undecidedReworkContinuation = & (Join-Path $root 'scripts\Continue-AgentChain.ps1') -TaskId $taskId -CompletedAgentId review_verifier -PrepareOnly -ConfigPath $testConfigPath
+if ([string]$undecidedReworkContinuation.Status -ne 'review-pending' -or [string]$undecidedReworkContinuation.Reason -notmatch 'undecided') {
+    throw 'A confirmed but undecided multi-repository finding must retain the decision gate.'
+}
+& (Join-Path $root 'scripts\Set-ReviewDecision.ps1') -TaskId $taskId -FindingId 'REV-101' -Decision approved -DecidedBy 'test-user' -ConfigPath $testConfigPath | Out-Null
+$approvedReworkContinuation = & (Join-Path $root 'scripts\Continue-AgentChain.ps1') -TaskId $taskId -CompletedAgentId review_verifier -PrepareOnly -ConfigPath $testConfigPath
+if ([string]$approvedReworkContinuation.Status -ne 'prepared' -or [string]$approvedReworkContinuation.NextAgentId -ne 'developer') {
+    throw 'Approved confirmed rework must prepare Developer before blocked multi-repository delivery coverage is evaluated.'
+}
+
+# A rejected independent verdict cannot inherit approval from the same review.
+$rejectedReworkVerification = New-Verification -Review $approvedRework -FindingVerdict rejected
+$rejectedReworkVerification.coverageVerification | Where-Object { [string]$_.dimension -eq 'configuration-deployment' } | ForEach-Object {
+    $_.downstreamObligation = @($approvedRework.reviewCoverage | Where-Object { [string]$_.dimension -eq 'configuration-deployment' })[0].downstreamObligation
+}
+Write-JsonFile -Path $verificationPath -Value $rejectedReworkVerification
+# The prior prepare-only remediation marks downstream roles pending in the
+# isolated task. Reset the fixture producer before exercising another outcome.
+& (Join-Path $root 'scripts\Set-AgentTaskStatus.ps1') -TaskId $taskId -Status review_pending -AgentId review_verifier -AgentStatus completed -Stage verification_completed -Message 'Synthetic rejected finding verification completed.' -ConfigPath $testConfigPath | Out-Null
+$rejectedReworkContinuation = & (Join-Path $root 'scripts\Continue-AgentChain.ps1') -TaskId $taskId -CompletedAgentId review_verifier -PrepareOnly -ConfigPath $testConfigPath
+if ([string]$rejectedReworkContinuation.Status -ne 'review-pending') {
+    throw 'Rejected findings must not route Developer even with a prior exact-review approval.'
+}
+# With no active rework, the same blocked coverage remains fail-closed before
+# Pipeline Monitor can be prepared.
+$blockedDelivery = $pendingReview | ConvertTo-Json -Depth 30 | ConvertFrom-Json
+$blockedDelivery.reviewCoverage | Where-Object { [string]$_.dimension -eq 'requirements' } | ForEach-Object { $_.status='blocked' }
+Write-JsonFile -Path $reviewPath -Value $blockedDelivery
+$blockedDeliveryVerification = New-Verification -Review $blockedDelivery
+$blockedDeliveryVerification.coverageVerification | Where-Object { [string]$_.dimension -eq 'configuration-deployment' } | ForEach-Object {
+    $_.downstreamObligation = @($blockedDelivery.reviewCoverage | Where-Object { [string]$_.dimension -eq 'configuration-deployment' })[0].downstreamObligation
+}
+Write-JsonFile -Path $verificationPath -Value $blockedDeliveryVerification
+& (Join-Path $root 'scripts\Test-AgentOutcomeArtifact.ps1') -TaskId $taskId -AgentId review_verifier -ArtifactName 'review-verification.json' -Path $verificationPath -TaskRoot $taskRoot
+& (Join-Path $root 'scripts\Set-AgentTaskStatus.ps1') -TaskId $taskId -Status review_pending -AgentId review_verifier -AgentStatus completed -Stage verification_completed -Message 'Synthetic blocked delivery coverage is ready.' -ConfigPath $testConfigPath | Out-Null
+$blockedDeliveryContinuation = & (Join-Path $root 'scripts\Continue-AgentChain.ps1') -TaskId $taskId -CompletedAgentId review_verifier -PrepareOnly -ConfigPath $testConfigPath
+if ([string]$blockedDeliveryContinuation.Status -ne 'review-pending' -or [string]$blockedDeliveryContinuation.Reason -notmatch 'blocking review coverage') {
+    throw 'No-finding delivery must remain fail-closed for blocked coverage.'
+}
+
 $taskId=$originalTaskId; $taskRoot=$originalTaskRoot; $reviewPath=$originalReviewPath; $verificationPath=$originalVerificationPath
 
 [pscustomobject][ordered]@{
@@ -507,6 +569,8 @@ $taskId=$originalTaskId; $taskRoot=$originalTaskRoot; $reviewPath=$originalRevie
         'per-requirement shared scenario traceability',
         'full cumulative scope required before exact-SHA-bound incremental review',
         'independent scope rejection returns review rework',
+        'approved confirmed local rework precedes blocked delivery coverage',
+        'blocked no-rework delivery remains fail-closed',
         'new/unchanged/resolved/regressed lifecycle',
         'immutable review snapshots',
         'exact review hash binding',
