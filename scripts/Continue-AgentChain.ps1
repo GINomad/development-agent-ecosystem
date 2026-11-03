@@ -341,11 +341,6 @@ for ($step = 1; $step -le [int]$chainConfig.maxChainSteps; $step++) {
                 else { '' }
             }
             $coverageGate = if ($coverageRepositoryId) { & (Join-Path $PSScriptRoot 'Test-PrePushReviewCoverage.ps1') -Review $review -Verification $verification -RepositoryId $coverageRepositoryId } else { [pscustomobject]@{ Allowed=$false; BlockingReasons=@('review scope is not a single delivery repository') } }
-            if (-not [bool]$coverageGate.Allowed) {
-                $message = "Independent verification confirmed blocking review coverage: $(@($coverageGate.BlockingReasons) -join ', '). Supply the missing evidence and rerun Reviewer."
-                & (Join-Path $PSScriptRoot 'Set-AgentTaskStatus.ps1') -TaskId $TaskId -Status review_pending -Stage review_coverage_blocked -Message $message -ClearProcessId -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
-                return [pscustomobject]@{ Status='review-pending'; Reason=$message; StartedAgents=@($started) }
-            }
             $reviewSha256 = Get-EcosystemFileSha256 -Path $reviewPath
             $verificationById = @{}
             foreach ($entry in @($verification.findingVerifications)) { $verificationById[[string]$entry.findingId] = [string]$entry.verdict }
@@ -389,6 +384,16 @@ for ($step = 1; $step -le [int]$chainConfig.maxChainSteps; $step++) {
                 else { $nextAgentId = Get-NextPolicyAgent -AgentId $currentAgentId -Task $task -ExecutionPolicy $executionPolicy }
             }
             else { $nextAgentId = Get-NextPolicyAgent -AgentId $currentAgentId -Task $task -ExecutionPolicy $executionPolicy }
+            # Coverage restricts delivery, not independently verified local
+            # remediation.  Evaluate it only after exact-review decisions have
+            # selected the next role, so approved product findings can return
+            # to Developer without treating a multi-repository review as a
+            # delivery request.
+            if ($nextAgentId -eq 'pipeline_monitor' -and -not [bool]$coverageGate.Allowed) {
+                $message = "Independent verification confirmed blocking review coverage: $(@($coverageGate.BlockingReasons) -join ', '). Supply the missing evidence and rerun Reviewer."
+                & (Join-Path $PSScriptRoot 'Set-AgentTaskStatus.ps1') -TaskId $TaskId -Status review_pending -Stage review_coverage_blocked -Message $message -ClearProcessId -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
+                return [pscustomobject]@{ Status='review-pending'; Reason=$message; StartedAgents=@($started) }
+            }
         }
         'pipeline_monitor' {
             $pipelinePath = Join-Path $taskRoot 'pipeline-result.json'
