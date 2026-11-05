@@ -365,12 +365,40 @@ if ($ArtifactName -eq 'review-result.json') {
         if ($reviewScopeMode -eq 'incremental') {
             Assert-RequiredProperties -Document $review.reviewScope -Names @('priorReviewArtifactSha256') -Label 'incremental reviewScope'
             if ([string]$review.reviewScope.priorReviewArtifactSha256 -ne [string]$priorSnapshot.sha256) { throw 'Incremental reviewScope must bind to the exact immediately preceding review artifact SHA-256.' }
-            if (-not $priorReview.PSObject.Properties['reviewScope']) { throw 'Incremental reviewScope requires a prior scope-aware full review chain.' }
-            if ([string]$priorReview.reviewScope.mode -ne 'full-task-diff') { throw 'Incremental reviewScope must bind directly to a prior full-task-diff review.' }
+            $snapshotsBySha256 = @{}
+            foreach ($snapshot in @($historyIndex.snapshots)) {
+                $snapshotSha256 = [string]$snapshot.sha256
+                if ($snapshotSha256 -notmatch '^[0-9a-fA-F]{64}$' -or $snapshotsBySha256.ContainsKey($snapshotSha256)) {
+                    throw 'Review history contains an invalid or duplicate snapshot SHA-256.'
+                }
+                $snapshotsBySha256[$snapshotSha256] = $snapshot
+            }
+            $chainSnapshot = $priorSnapshot
+            $chainReview = $priorReview
+            $visitedSnapshotSha256 = @{}
+            while ($true) {
+                $chainSha256 = [string]$chainSnapshot.sha256
+                if ($visitedSnapshotSha256.ContainsKey($chainSha256)) { throw 'Incremental reviewScope contains a cyclic prior review chain.' }
+                $visitedSnapshotSha256[$chainSha256] = $true
+                if (-not $chainReview.PSObject.Properties['reviewScope']) { throw 'Incremental reviewScope requires a prior scope-aware full review chain.' }
+                $chainMode = [string]$chainReview.reviewScope.mode
+                if ($chainMode -eq 'full-task-diff') { break }
+                if ($chainMode -ne 'incremental') { throw 'Incremental reviewScope requires a prior scope-aware full review chain.' }
+                Assert-RequiredProperties -Document $chainReview.reviewScope -Names @('priorReviewArtifactSha256') -Label 'prior incremental reviewScope'
+                $ancestorSha256 = [string]$chainReview.reviewScope.priorReviewArtifactSha256
+                if ($ancestorSha256 -notmatch '^[0-9a-fA-F]{64}$' -or -not $snapshotsBySha256.ContainsKey($ancestorSha256)) {
+                    throw 'Incremental reviewScope requires a complete SHA-256-linked prior full review chain.'
+                }
+                $chainSnapshot = $snapshotsBySha256[$ancestorSha256]
+                $chainPath = [IO.Path]::GetFullPath((Join-Path $TaskRoot ([string]$chainSnapshot.relativePath).Replace('/', '\')))
+                if (-not $chainPath.StartsWith($historyPrefix, [StringComparison]::OrdinalIgnoreCase) -or -not (Test-Path -LiteralPath $chainPath -PathType Leaf)) { throw 'Prior review snapshot path is invalid or missing.' }
+                if ((Get-EcosystemFileSha256 -Path $chainPath) -ne [string]$chainSnapshot.sha256) { throw 'Prior review snapshot hash does not match its history index.' }
+                $chainReview = Get-Content -LiteralPath $chainPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            }
             $priorVerificationPath = Join-Path $TaskRoot 'review-verification.json'
             if (-not (Test-Path -LiteralPath $priorVerificationPath -PathType Leaf)) { throw 'Incremental reviewScope requires an independently passed prior full review.' }
             $priorVerification = Get-Content -LiteralPath $priorVerificationPath -Raw -Encoding UTF8 | ConvertFrom-Json
-            if ([string]$priorVerification.verificationStatus -ne 'passed' -or [string]$priorVerification.reviewArtifactSha256 -ne [string]$priorSnapshot.sha256 -or [string]$priorVerification.reviewedRevision -ne [string]$priorReview.reviewedRevision) { throw 'Incremental reviewScope requires an independently passed prior full review bound to the exact prior artifact.' }
+            if ([string]$priorVerification.verificationStatus -ne 'passed' -or [string]$priorVerification.reviewArtifactSha256 -ne [string]$chainSnapshot.sha256 -or [string]$priorVerification.reviewedRevision -ne [string]$chainReview.reviewedRevision) { throw 'Incremental reviewScope requires an independently passed prior full review bound to the exact full-chain artifact.' }
             $priorRepositoryScopes = @($priorReview.reviewScope.repositories)
             $priorRepositoryIds = @($priorRepositoryScopes | ForEach-Object { [string]$_.repositoryId })
             $scopeRepositoryKey = @($scopeRepositoryIds | Sort-Object) -join '|'
