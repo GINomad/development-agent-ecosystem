@@ -250,9 +250,16 @@ $reviewTwo = New-Review -Revision 'rev-2' -LifecycleStatus unchanged
 $reviewTwo.reviewScope = [ordered]@{ mode='incremental'; priorReviewArtifactSha256=[string]$snapshotOne.ReviewSha256; repositories=@([ordered]@{ repositoryId='synthetic'; baseRevision='base-rev'; targetRevision='rev-2'; changedFiles=@('src/example.ps1') }); notes='Synthetic exact-SHA-bound incremental review boundary.' }
 Write-JsonFile -Path $reviewPath -Value $reviewTwo
 & (Join-Path $root 'scripts\Test-AgentOutcomeArtifact.ps1') -TaskId $taskId -AgentId reviewer -ArtifactName 'review-result.json' -Path $reviewPath -TaskRoot $taskRoot
-& (Join-Path $root 'scripts\Save-ReviewArtifactSnapshot.ps1') -TaskId $taskId -ConfigPath $testConfigPath | Out-Null
+$snapshotTwo = & (Join-Path $root 'scripts\Save-ReviewArtifactSnapshot.ps1') -TaskId $taskId -ConfigPath $testConfigPath
 
 $reviewThree = New-Review -Revision 'rev-3' -LifecycleStatus resolved
+$reviewThree.reviewScope = [ordered]@{ mode='incremental'; priorReviewArtifactSha256=[string]$snapshotTwo.ReviewSha256; repositories=@([ordered]@{ repositoryId='synthetic'; baseRevision='base-rev'; targetRevision='rev-3'; changedFiles=@('src/example.ps1') }); notes='Synthetic consecutive exact-SHA-bound incremental review boundary.' }
+$skippedIncrementalReview = $reviewThree | ConvertTo-Json -Depth 30 | ConvertFrom-Json
+$skippedIncrementalReview.reviewScope.priorReviewArtifactSha256 = [string]$snapshotOne.ReviewSha256
+Write-JsonFile -Path $reviewPath -Value $skippedIncrementalReview
+Assert-Throws -Pattern 'exact immediately preceding review artifact' -Action {
+    & (Join-Path $root 'scripts\Test-AgentOutcomeArtifact.ps1') -TaskId $taskId -AgentId reviewer -ArtifactName 'review-result.json' -Path $reviewPath -TaskRoot $taskRoot
+}
 Write-JsonFile -Path $reviewPath -Value $reviewThree
 & (Join-Path $root 'scripts\Test-AgentOutcomeArtifact.ps1') -TaskId $taskId -AgentId reviewer -ArtifactName 'review-result.json' -Path $reviewPath -TaskRoot $taskRoot
 & (Join-Path $root 'scripts\Save-ReviewArtifactSnapshot.ps1') -TaskId $taskId -ConfigPath $testConfigPath | Out-Null
