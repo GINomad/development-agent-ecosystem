@@ -48,6 +48,10 @@ function Wait-File([string]$Path) {
 Save-Coordinator @()
 $switch=Join-Path $root 'scripts\Switch-TaskWorkspace.ps1'
 $release=Join-Path $root 'scripts\Release-TaskWorkspaceLease.ps1'
+$provisionSource=Get-Content -LiteralPath (Join-Path $root 'scripts\Provision-TaskWorkspace.ps1') -Raw -Encoding UTF8
+$switchSource=Get-Content -LiteralPath $switch -Raw -Encoding UTF8
+if($provisionSource -notmatch 'function Update-ProvisioningLeaseHeartbeat' -or $provisionSource -match '(?m)^.*Get-ChildItem.*-Recurse') { throw 'Provisioning must heartbeat and enumerate only authoritative task manifests.' }
+if($switchSource -match '(?m)^.*Get-ChildItem.*-Recurse') { throw 'Queue admission must enumerate only direct task records.' }
 $ids=@('fifo-one','fifo-two','fifo-three')
 foreach($index in 0..2){$null=Save-Task $ids[$index] '' '' created (-3+$index)}
 $null=Save-Task 'fifo-anchor' '' '' created -4
@@ -181,4 +185,4 @@ try {
     if($commitJob){if($commitJob.State -eq 'Running'){Stop-Job $commitJob};Remove-Job $commitJob -Force -ErrorAction SilentlyContinue}
     $writeGate.Dispose()
 }
-[pscustomobject]@{Passed=$true;Checks=@('three tasks drain FIFO without starvation','terminal queue pruned and fresh resume registration preserved','stale clone/provision/cleanup versus replacement barrier','atomic post-validation/pre-write manifest commit barrier');OutputRoot=$OutputRoot}
+[pscustomobject]@{Passed=$true;Checks=@('three tasks drain FIFO without starvation','terminal queue pruned and fresh resume registration preserved','provisioning heartbeat and bounded task metadata traversal','stale clone/provision/cleanup versus replacement barrier','atomic post-validation/pre-write manifest commit barrier');OutputRoot=$OutputRoot}

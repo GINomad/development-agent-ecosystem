@@ -81,6 +81,24 @@ function ConvertTo-WorkspaceResult {
     param([Parameter(Mandatory)] $Manifest)
     [pscustomobject][ordered]@{ RepositoryId=[string]$Manifest.repositoryId; Path=[string]$Manifest.clonePath; Branch=[string]$Manifest.branch; BaseSha=[string]$Manifest.baseSha; Lifecycle=[string]$Manifest.lifecycle; CanonicalOrigin=[string]$Manifest.canonicalOrigin; RunId=[string]$Manifest.runId; LeaseId=[string]$Manifest.leaseId; ManifestPath=[string]$Manifest.manifestPath }
 }
+function Update-ProvisioningLeaseHeartbeat {
+    # Provisioning is deliberately performed before the workflow process can
+    # install its normal heartbeat callback.  Keep the admitted lease fresh at
+    # each bounded preparation checkpoint without changing its ownership or
+    # relaxing the coordinator comparison.
+    $now = [DateTime]::UtcNow.ToString('o')
+    $updated = Invoke-EcosystemFileLock -LockPath "$coordinatorPath.lock" -TimeoutSeconds ([int]$config.workflow.workspaceScheduling.lockTimeoutSeconds) -MetricsPath $lockMetricsPath -CorrelationId $lockCorrelationId -Action {
+        if (-not (Test-Path -LiteralPath $coordinatorPath -PathType Leaf)) { return $false }
+        $coordinator = Get-Content -LiteralPath $coordinatorPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $lease = @($coordinator.leases | Where-Object { [string]$_.taskId -eq $TaskId -and [string]$_.runId -eq $RunId -and [string]$_.leaseId -eq $LeaseId } | Select-Object -First 1)
+        if ($lease.Count -ne 1) { return $false }
+        $lease[0].heartbeatAtUtc = $now
+        $coordinator.updatedAtUtc = $now
+        Write-Utf8NoBomAtomic -Path $coordinatorPath -Content (($coordinator | ConvertTo-Json -Depth 20) + [Environment]::NewLine)
+        return $true
+    }
+    if (-not $updated) { throw "Workspace provisioning authority was released or replaced for task '$TaskId' run '$RunId'." }
+}
 function Write-WorkspaceManifestLocked {
     param([Parameter(Mandatory)][string] $Path, [Parameter(Mandatory)] $Manifest)
     Invoke-EcosystemFileLock -LockPath $manifestLockPath -TimeoutSeconds ([int]$config.workflow.workspaceScheduling.lockTimeoutSeconds) -MetricsPath $lockMetricsPath -CorrelationId $lockCorrelationId -Action {
@@ -109,6 +127,7 @@ try {
     $workspaceRoot = Resolve-EcosystemPath -Value ([string]$config.workflow.workspaceScheduling.workspaceRoot) -Config $config -CodexHome $CodexHome
     $results = [Collections.Generic.List[object]]::new()
     $preservedBrokenClonePath = $null
+    Update-ProvisioningLeaseHeartbeat
     foreach ($repositoryId in @($RepositoryIds | ForEach-Object { [string]$_ } | Select-Object -Unique)) {
     $repository = @($config.repositories | Where-Object { [string]$_.id -eq $repositoryId -and [bool]$_.enabled }) | Select-Object -First 1
     if (-not $repository) { throw "Enabled repository '$repositoryId' was not found." }
@@ -141,7 +160,15 @@ try {
     $workspaceRootPrefix = [IO.Path]::GetFullPath($workspaceRoot).TrimEnd([char[]]@('\','/')) + [IO.Path]::DirectorySeparatorChar
     if (-not $clonePath.StartsWith($workspaceRootPrefix, [StringComparison]::OrdinalIgnoreCase)) { throw "Refusing to provision a task workspace outside '$workspaceRoot': $clonePath" }
     $branch = [string]$layout.Branch
-    $conflicts = @(Get-ChildItem -LiteralPath (Join-Path $stateRoot 'tasks') -Filter "$repositoryId.json" -File -Recurse -ErrorAction SilentlyContinue | ForEach-Object { try { Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $null } } | Where-Object { $_ -and [string]$_.taskId -ne $TaskId -and [string]$_.branch -eq $branch -and [string]$_.canonicalOrigin -eq [string]$repository.url -and [string]$_.lifecycle -notin @('released','cleaned') })
+    # A task manifest has one authoritative location.  Do not recurse through
+    # task evidence/history: it is unrelated to branch ownership and can delay
+    # provisioning long enough for a healthy lease to appear stale.
+    Update-ProvisioningLeaseHeartbeat
+    $conflicts = @(Get-ChildItem -LiteralPath (Join-Path $stateRoot 'tasks') -Directory -ErrorAction SilentlyContinue | Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | ForEach-Object {
+        $candidatePath = Join-Path $_.FullName "workspaces\$repositoryId.json"
+        if (-not (Test-Path -LiteralPath $candidatePath -PathType Leaf)) { return }
+        try { Get-Content -LiteralPath $candidatePath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $null }
+    } | Where-Object { $_ -and [string]$_.taskId -ne $TaskId -and [string]$_.branch -eq $branch -and [string]$_.canonicalOrigin -eq [string]$repository.url -and [string]$_.lifecycle -notin @('released','cleaned') })
     if ($conflicts.Count) { throw "Remote branch '$branch' is already owned by task '$($conflicts[0].taskId)'." }
     if (Test-Path -LiteralPath $clonePath) { throw "Workspace path already exists and is not owned by this task: $clonePath" }
     $cloneCreatedByThisRun = $false
@@ -171,6 +198,7 @@ try {
         }
         $cloneArguments.Add($clonePath)
         New-Item -ItemType Directory -Path (Split-Path -Parent $clonePath) -Force | Out-Null
+        Update-ProvisioningLeaseHeartbeat
         $cloneOutput = @(Invoke-TaskWorkspaceGit -WorkingDirectory (Split-Path -Parent $clonePath) -Arguments ([string[]]$cloneArguments.ToArray()))
         $cloneCreatedByThisRun = Test-Path -LiteralPath $clonePath
         if ($LASTEXITCODE -ne 0) { throw "git clone failed for repository '$repositoryId': $($cloneOutput -join [Environment]::NewLine)" }

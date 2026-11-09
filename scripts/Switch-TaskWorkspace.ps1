@@ -46,7 +46,7 @@ function Get-QueuePosition {
         }
         catch { }
     }
-    foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path $stateRoot 'tasks') -Filter task.json -File -Recurse -ErrorAction SilentlyContinue)) {
+    foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path $stateRoot 'tasks') -Directory -ErrorAction SilentlyContinue | Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | ForEach-Object { Get-Item -LiteralPath (Join-Path $_.FullName 'task.json') -ErrorAction SilentlyContinue })) {
         try { $candidate = Get-Content -LiteralPath $file.FullName -Raw -Encoding UTF8 | ConvertFrom-Json } catch { continue }
         if (([string]$candidate.taskId -eq $TaskId -or [string]$candidate.status -eq 'queued') -and -not $leasedTaskIds.Contains([string]$candidate.taskId)) { $items.Add($candidate) }
     }
@@ -69,7 +69,7 @@ function Get-FirstQueuedTaskId {
         }
         catch { }
     }
-    foreach ($taskFile in @(Get-ChildItem -LiteralPath (Join-Path $stateRoot 'tasks') -Filter task.json -File -Recurse -ErrorAction SilentlyContinue)) {
+    foreach ($taskFile in @(Get-ChildItem -LiteralPath (Join-Path $stateRoot 'tasks') -Directory -ErrorAction SilentlyContinue | Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | ForEach-Object { Get-Item -LiteralPath (Join-Path $_.FullName 'task.json') -ErrorAction SilentlyContinue })) {
         try { $candidate = Get-Content -LiteralPath $taskFile.FullName -Raw -Encoding UTF8 | ConvertFrom-Json } catch { continue }
         if ([string]$candidate.status -eq 'queued' -and -not $leasedTaskIds.Contains([string]$candidate.taskId)) { $queued.Add($candidate) }
     }
