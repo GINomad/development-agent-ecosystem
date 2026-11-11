@@ -26,6 +26,8 @@ $repository=$config.repositories[0]
 $canonicalOrigin=[string]$repository.url
 & $nativeGit -C $source remote add origin $canonicalOrigin
 $repository|Add-Member -NotePropertyName workspaceCloneSource -NotePropertyValue $source -Force
+# The offline source contains only main; never inherit a product's baseBranch.
+$repository|Add-Member -NotePropertyName baseBranch -NotePropertyValue main -Force
 $repository|Add-Member -NotePropertyName workspaceBaseBranch -NotePropertyValue main -Force
 $repositoryId=[string]$repository.id
 $fixtureConfig=Join-Path $OutputRoot 'agents.json'
