@@ -79,6 +79,11 @@ foreach ($nameValue in @($ArtifactNames | Select-Object -Unique)) {
     $name = [string]$nameValue
     if ([string]::IsNullOrWhiteSpace($name)) { continue }
     if ([IO.Path]::GetFileName($name) -ne $name) { throw "Context artifact must be a direct task artifact: $name" }
+    # context-pack.json is the envelope being written below, not an immutable
+    # input artifact.  Including it would put an earlier checksum of this file
+    # inside its next revision, which makes the recipient's pre-session
+    # integrity validation fail before the provider can start.
+    if ($name -eq 'context-pack.json') { continue }
     $path = Join-Path $taskRoot $name
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Context artifact '$name' is missing." }
     $file = Get-Item -LiteralPath $path
