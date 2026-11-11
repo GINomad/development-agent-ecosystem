@@ -3005,6 +3005,19 @@ document.querySelector('#approveElevatedRecovery').addEventListener('click', asy
     document.querySelector(`[data-mode="${config.mode}"]`).click();
     document.querySelector('#connectionStatus').textContent = 'Local - ready';
     document.querySelector('#connectionStatus').classList.add('online');
+    const linkedTaskId = new URLSearchParams(window.location?.search || '').get('taskId');
+    if (linkedTaskId) {
+      try {
+        const linkedTask = await api(`/api/tasks/${encodeURIComponent(linkedTaskId)}`);
+        if (configuredProjects.some(project => project.id === linkedTask.projectId)) {
+          projectPicker.value = linkedTask.projectId;
+          renderProjectRepositories();
+        }
+        taskFilter = 'all';
+        document.querySelectorAll('[data-task-filter]').forEach(button => button.classList.toggle('active', button.dataset.taskFilter === 'all'));
+        selectedTaskId = linkedTaskId;
+      } catch (error) { log(`Linked task unavailable: ${error.message}`); }
+    }
     await loadTaskList();
     await loadInsights();
     const refreshMilliseconds = Math.max(2, Number(config.taskRefreshSeconds) || 5) * 1000;

@@ -3070,6 +3070,9 @@ Add-Check -Name 'multi-provider-routing' -Detail 'Per-agent defaults, provider t
 & (Join-Path $root 'tests/Test-AgentTokenUsage.ps1') -OutputRoot (Join-Path $OutputRoot 'token-usage') | Out-Null
 Add-Check -Name 'agent-token-usage' -Detail 'Per-task iteration/agent usage, actual Claude models, partial messages, fallback attribution and idempotence'
 
+& (Join-Path $root 'tests/Test-KnowledgeCatalog.ps1') -OutputRoot (Join-Path $OutputRoot 'knowledge-catalog') | Out-Null
+Add-Check -Name 'project-knowledge-catalog' -Detail 'Independent project catalog, initial import, exact publication provenance, tags, fulltext search, immutable versions, missing sources, contracts and HTTP scope.'
+
 & (Join-Path $root 'tests/Test-RepositoryKnowledgeMap.ps1') -OutputRoot (Join-Path $OutputRoot 'repository-knowledge-map') | Out-Null
 Add-Check -Name 'repository-knowledge-map' -Detail 'Revision-bound structural graph indexes files, components, entry points and dependencies, reuses unchanged fingerprints, and invalidates on source changes'
 

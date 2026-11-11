@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en" data-session-token="__SESSION_TOKEN__">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Project knowledge library</title>
+  <link rel="stylesheet" href="/knowledge.css">
+  <script src="/api-client.js" defer></script><script src="/knowledge.js" defer></script>
+</head>
+<body>
+  <header class="topbar"><a href="/">← Agent Desk</a><span>DEVELOPMENT AGENT ECOSYSTEM</span><a href="/analytics">Analytics ↗</a></header>
+  <main>
+    <header class="hero"><div><p class="eyebrow">A SHARED MEMORY FOR PEOPLE AND AGENTS</p><h1>Project knowledge</h1><p>Explore what we know, where it came from, and how it changed.</p></div><button id="refresh" type="button">Refresh library</button></header>
+    <div id="notice" role="status" aria-live="polite">Loading knowledge…</div>
+    <section class="toolbar" aria-label="Knowledge filters">
+      <label>Project<select id="project"><option value="">All projects</option><option value="global">Shared engineering knowledge</option></select></label>
+      <label class="search">Search<input id="query" type="search" placeholder="Find a rule, process, decision or task…"></label>
+      <label>Category<select id="category"><option value="">All categories</option></select></label>
+      <label>State<select id="status"><option value="">All states</option><option value="verified">Verified</option><option value="unreviewed">Imported / unreviewed</option><option value="proposed">Proposals</option><option value="superseded">Superseded</option></select></label>
+      <label>Freshness<select id="freshness"><option value="">All freshness</option><option value="unvalidated">Needs source validation</option><option value="review-due">Review due</option><option value="source-missing">Source missing</option><option value="metadata-missing">Metadata incomplete</option><option value="unreviewed">Unreviewed</option><option value="superseded">Superseded</option></select></label>
+    </section>
+    <div class="layout">
+      <aside><h2>Browse library</h2><nav id="tree" aria-label="Knowledge tree"></nav><h2>Tags</h2><p class="muted">Select several to narrow the results.</p><div id="tags" class="tags"></div><button id="clear" type="button" class="quiet">Clear filters</button></aside>
+      <section class="results"><div class="result-heading"><h2 id="count">Knowledge entries</h2><div class="views" role="group" aria-label="Library view"><button data-view="catalog" class="active" type="button">Catalog</button><button data-view="history" type="button">Updates</button><button data-view="maps" type="button">Project maps</button></div></div><div id="cards"></div><button id="more" type="button" hidden>Load more</button></section>
+    </div>
+    <footer>Shared knowledge includes its original evidence. Imported material and inferred classifications remain clearly labelled until reviewed.</footer>
+  </main>
+  <dialog id="detail"><button id="closeDetail" class="close" type="button" aria-label="Close entry">×</button><div id="detailContent"></div></dialog>
+</body>
+</html>

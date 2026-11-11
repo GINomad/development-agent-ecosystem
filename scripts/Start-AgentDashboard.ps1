@@ -425,6 +425,17 @@ try {
                     Send-Json -Response $response -Value @{ tasks=@($result.Tasks); scheduler=$result.Scheduler; generatedAtUtc=[string]$result.GeneratedAtUtc }
                     continue
                 }
+                if ($request.HttpMethod -eq 'GET' -and $path -eq '/api/knowledge') {
+                    $catalogParameters=@{ConfigPath=$ConfigPath;CodexHome=$CodexHome}
+                    foreach ($field in @('ProjectId','Query','Category','Freshness','Status','Kind','View','Id','Version','Offset','Limit')) {
+                        $value=[string]$request.QueryString[$field]
+                        if ($value) { $catalogParameters[$field]=$value }
+                    }
+                    $catalogParameters.Tags=@($request.QueryString.GetValues('tag') | Where-Object { $_ })
+                    $result=& (Join-Path $PSScriptRoot 'Get-KnowledgeCatalog.ps1') @catalogParameters
+                    Send-Json -Response $response -Value $result
+                    continue
+                }
                 if ($request.HttpMethod -eq 'GET' -and $path -eq '/api/insights') {
                     $insightParameters = @{ ConfigPath=$ConfigPath; CodexHome=$CodexHome }
                     $requestedProjectId = [string]$request.QueryString['projectId']
@@ -1019,6 +1030,10 @@ try {
             $file = switch ($path) {
                 '/' { Join-Path $dashboardRoot 'index.html' }
                 '/index.html' { Join-Path $dashboardRoot 'index.html' }
+                '/knowledge' { Join-Path $dashboardRoot 'knowledge.html' }
+                '/knowledge.html' { Join-Path $dashboardRoot 'knowledge.html' }
+                '/knowledge.css' { Join-Path $dashboardRoot 'knowledge.css' }
+                '/knowledge.js' { Join-Path $dashboardRoot 'knowledge.js' }
                 '/analytics' { Join-Path $dashboardRoot 'analytics.html' }
                 '/analytics.html' { Join-Path $dashboardRoot 'analytics.html' }
                 '/analytics.css' { Join-Path $dashboardRoot 'analytics.css' }
@@ -1034,7 +1049,7 @@ try {
             }
             $contentType = if ($file.EndsWith('.css')) { 'text/css; charset=utf-8' } elseif ($file.EndsWith('.js')) { 'application/javascript; charset=utf-8' } else { 'text/html; charset=utf-8' }
             $content = [IO.File]::ReadAllText($file, [Text.Encoding]::UTF8)
-            if ($file.EndsWith('index.html') -or $file.EndsWith('analytics.html')) { $content = $content.Replace('__SESSION_TOKEN__', $token) }
+            if ($file.EndsWith('index.html') -or $file.EndsWith('analytics.html') -or $file.EndsWith('knowledge.html')) { $content = $content.Replace('__SESSION_TOKEN__', $token) }
             Send-Bytes -Response $response -Bytes ((New-Object Text.UTF8Encoding($false)).GetBytes($content)) -ContentType $contentType
         }
         catch {

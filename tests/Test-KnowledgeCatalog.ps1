@@ -1,0 +1,130 @@
+[CmdletBinding()]
+param([string] $OutputRoot=(Join-Path ([IO.Path]::GetTempPath()) ('knowledge-catalog-'+[guid]::NewGuid().ToString('N'))))
+Set-StrictMode -Version Latest
+$ErrorActionPreference='Stop'
+$root=Split-Path -Parent $PSScriptRoot
+Import-Module (Join-Path $root 'scripts/AgentEcosystem.psm1') -Force
+. (Join-Path $root 'scripts/KnowledgeCatalog.ps1')
+. (Join-Path $root 'scripts/McpKnowledge.ps1')
+function Assert-That([bool] $Condition,[string] $Message){if(-not $Condition){throw $Message}}
+function Write-Json([string]$Path,$Value){[IO.Directory]::CreateDirectory((Split-Path -Parent $Path))|Out-Null;Write-Utf8NoBom -Path $Path -Content (($Value|ConvertTo-Json -Depth 24)+[Environment]::NewLine)}
+$fixture=Join-Path ([IO.Path]::GetFullPath($OutputRoot)) ([guid]::NewGuid().ToString('N'))
+$config=Read-KnowledgeJson (Join-Path $root 'config/agents.json')
+$config.runtime.stateRoot=Join-Path $fixture 'state'
+$config.knowledge.technicalRoot=Join-Path $fixture 'global'
+$config.knowledge.globalStandardsPath=Join-Path $fixture 'global/engineering-code-standards.md'
+$config.knowledge.seedSources=@()
+foreach($project in $config.projects){$project.domainKnowledgeRoot=Join-Path $fixture ('projects/'+$project.id);[IO.Directory]::CreateDirectory($project.domainKnowledgeRoot)|Out-Null}
+$config.knowledge.versionedRoots=@($config.knowledge.technicalRoot)+@($config.projects|ForEach-Object domainKnowledgeRoot)
+[IO.Directory]::CreateDirectory($config.knowledge.technicalRoot)|Out-Null
+Write-Utf8NoBom -Path $config.knowledge.globalStandardsPath -Content "# Coding standards`n`nUse descriptive names."
+$project=$config.projects[0];$other=$config.projects[1]
+$docPath=Join-Path $project.domainKnowledgeRoot 'architecture.md'
+Write-Utf8NoBom -Path $docPath -Content "# Architecture overview`n`nComponents own their data.`n`nHidden fulltext sentinel-4729."
+Write-Utf8NoBom -Path (Join-Path $other.domainKnowledgeRoot 'private.md') -Content '# Other project secret'
+$junctionPath=Join-Path $project.domainKnowledgeRoot 'redirected-project'
+New-Item -ItemType Junction -Path $junctionPath -Target $other.domainKnowledgeRoot | Out-Null
+$junctionRejected=$false;try{Assert-KnowledgePath (Join-Path $junctionPath 'private.md')}catch{$junctionRejected=$_.Exception.Message -match 'reparse points'}
+Assert-That $junctionRejected 'A source path through a project junction was accepted.'
+[IO.Directory]::CreateDirectory((Join-Path $project.domainKnowledgeRoot 'skills'))|Out-Null
+Write-Utf8NoBom -Path (Join-Path $project.domainKnowledgeRoot 'skills/private-skill.md') -Content '# Not catalog knowledge'
+$taskRoot=Join-Path $config.runtime.stateRoot 'tasks/published-task'
+$task=[ordered]@{taskId='published-task';projectId=$project.id;selector='Catalog fixture';status='completed';updatedAtUtc='2026-11-11T10:00:00Z'}
+Write-Json (Join-Path $taskRoot 'task.json') $task
+$entry=[ordered]@{id='RULE-1';status='verified';statement='The settlement flow uses an outbox.';title='Reliable settlement';description='Settlement work persists the outbound event with its data.';applicability='Settlement service';category='architecture & design';tags=@('business-flow/settlement','integration','tech-debt');discussionIds=@('https://example.invalid/discussion/1');source='fixture';revision='abc123';observedAtUtc='2026-11-11T10:00:00Z';observedBy='knowledge_keeper';targetPath='domain.md';owner='settlement-team';sourceBindings=@(@{repositoryId=$project.repositoryIds[0];path='src/settlement.cs';revision='abc123'});revalidation=@{lastVerifiedAtUtc='2026-11-11T10:00:00Z';triggers=@('source-revision-changed')};evidence=@('fixture')}
+$knowledge=[ordered]@{schemaVersion='2.0';taskId='published-task';entries=@($entry);humanReadable=@{title='Settlement';overview='Reliable settlement';audience='Developers';updates=@(@{knowledgeId='RULE-1';title=$entry.title;description=$entry.description;applicability=$entry.applicability;status='verified'})}}
+$artifact=Join-Path $taskRoot 'knowledge-update.json';Write-Json $artifact $knowledge
+$ledger=Join-Path $taskRoot 'task-ledger.jsonl'
+Write-Utf8NoBom -Path $ledger -Content ((@{actor='knowledge_keeper';type='agent-result';evidence=@('knowledge-update-sha256:'+(Get-EcosystemFileSha256 -Path $artifact))}|ConvertTo-Json -Compress)+[Environment]::NewLine)
+$failedRoot=Join-Path $config.runtime.stateRoot 'tasks/unpublished-task'
+Write-Json (Join-Path $failedRoot 'task.json') @{taskId='unpublished-task';projectId=$project.id;status='failed'}
+$privateKnowledge=@{taskId='unpublished-task';entries=@(@{id='PRIVATE-FAILED';statement='Do not publish';status='verified'})}
+Write-Json (Join-Path $failedRoot 'knowledge-update.json') $privateKnowledge
+$mapPath=Join-Path $config.runtime.stateRoot ('repository-maps/'+$project.repositoryIds[0]+'-fixture.json')
+Write-Json $mapPath @{repositoryId=$project.repositoryIds[0];revision='abc123';generatedAtUtc='2026-11-11T09:00:00Z';summary=@{fileCount=3;componentCount=2};audit=@{semanticStatus='pending'};components=@(@{id='app';name='App';manifest='src/app.csproj'});entryPoints=@('src/Program.cs');recommendedStart=@('src/Program.cs');edges=@(@{from='app';to='core';kind='references'})}
+$configPath=Join-Path $fixture 'agents.json';Write-Json $configPath $config
+$first=Update-KnowledgeCatalog -Config $config
+Assert-That ($first.coverage.entryCount -eq 5) "Expected 5 entries, got $($first.coverage.entryCount). Issues: $($first.coverage.issues|ConvertTo-Json -Compress)"
+Assert-That (@($first.entries|Where-Object knowledgeId -eq 'PRIVATE-FAILED').Count -eq 0) 'An unpublished failed task leaked.'
+Assert-That (@($first.entries|Where-Object kind -eq 'project-map').Count -eq 1) 'Repository map missing.'
+$rule=@($first.entries|Where-Object knowledgeId -eq 'RULE-1')[0]
+Assert-That ($rule.provenance[0].taskId -eq 'published-task' -and $rule.provenance[0].discussionIds.Count -eq 1) 'Task/discussion provenance was lost.'
+Assert-That ($rule.freshness -eq 'unvalidated' -and $rule.tags.Count -eq 3) 'Source validation or tag semantics changed.'
+$second=Update-KnowledgeCatalog -Config $config
+Assert-That ($second.coverage.newVersions -eq 0 -and @($second.entries|Where-Object {$_.history.Count -ne 1}).Count -eq 0) 'Unchanged indexing created duplicate versions.'
+$query=& (Join-Path $root 'scripts/Get-KnowledgeCatalog.ps1') -ConfigPath $configPath -ProjectId $project.id -Query 'sentinel-4729'
+Assert-That ($query.total -eq 1 -and $query.items[0].knowledgeId -eq 'architecture.md') 'Catalog fulltext search failed.'
+$filtered=& (Join-Path $root 'scripts/Get-KnowledgeCatalog.ps1') -ConfigPath $configPath -ProjectId $project.id -Category 'architecture & design' -Tags @('integration','business-flow/settlement')
+Assert-That ($filtered.total -eq 1 -and $filtered.items[0].id -eq $rule.id) 'Category and multiple-tag filter failed.'
+$scoped=& (Join-Path $root 'scripts/Get-KnowledgeCatalog.ps1') -ConfigPath $configPath -ProjectId $project.id -Limit 1
+Assert-That ($scoped.items.Count -eq 1 -and $scoped.nextOffset -eq 1 -and @($scoped.tree|Where-Object projectId -eq $other.id).Count -eq 0) 'Pagination or project facets leaked.'
+$sources=@(Get-McpKnowledgeSources -Config $config -AgentId developer -RepositoryIds @($project.repositoryIds[0]))
+Assert-That (@($sources|Where-Object { (Get-KnowledgeProperty $_ 'projectId') -eq $other.id }).Count -eq 0 -and @($sources|Where-Object id -eq ('entry/'+$rule.id)).Count -eq 1) 'MCP indexed entry scoping failed.'
+$entry.tags=@('integration');$entry.description='Settlement now has no recorded tech debt.';$entry.observedAtUtc='2026-11-11T11:00:00Z';Write-Json $artifact $knowledge
+[IO.File]::AppendAllText($ledger,((@{actor='knowledge_keeper';type='agent-result';evidence=@('knowledge-update-sha256:'+(Get-EcosystemFileSha256 -Path $artifact))}|ConvertTo-Json -Compress)+[Environment]::NewLine))
+$third=Update-KnowledgeCatalog -Config $config
+$changed=@($third.entries|Where-Object id -eq $rule.id)[0]
+Assert-That ($changed.version -eq 2 -and $changed.history.Count -eq 2 -and $changed.tags.Count -eq 1 -and $changed.tags -notcontains 'tech-debt') 'Stable identity, history or tag removal failed.'
+$old=Read-KnowledgeRecord -Config $config -Entry $changed -Version 1
+Assert-That ($old.tags -contains 'tech-debt' -and $old.description -eq $rule.description) 'Old knowledge revision was overwritten.'
+$current=Read-KnowledgeRecord -Config $config -Entry $changed
+Assert-That ($current.version -eq 2) 'Default read did not select current knowledge version.'
+$entry.tags=@('business-flow/settlement','integration','tech-debt');$entry.description=$rule.description;$entry.observedAtUtc='2026-11-11T12:00:00Z';Write-Json $artifact $knowledge
+[IO.File]::AppendAllText($ledger,((@{actor='knowledge_keeper';type='agent-result';evidence=@('knowledge-update-sha256:'+(Get-EcosystemFileSha256 -Path $artifact))}|ConvertTo-Json -Compress)+[Environment]::NewLine))
+$reverted=Update-KnowledgeCatalog -Config $config
+$revertedRule=@($reverted.entries|Where-Object id -eq $rule.id)[0]
+Assert-That ($revertedRule.version -eq 3 -and (Read-KnowledgeRecord -Config $config -Entry $revertedRule).version -eq 3) 'Reverting content did not create a new immutable version.'
+$publishedHash=Get-EcosystemFileSha256 -Path $artifact
+$indexReceipt=& (Join-Path $root 'scripts/Update-KnowledgeCatalog.ps1') -ConfigPath $configPath -PublicationTaskId 'published-task' -PublicationSha256 $publishedHash
+Assert-That ($indexReceipt.indexedPublicationSha256 -eq $publishedHash) 'Indexing did not bind to the exact published artifact.'
+$wrongPublicationRejected=$false;try{& (Join-Path $root 'scripts/Update-KnowledgeCatalog.ps1') -ConfigPath $configPath -PublicationTaskId 'published-task' -PublicationSha256 ('0'*64)|Out-Null}catch{$wrongPublicationRejected=$true}
+Assert-That $wrongPublicationRejected 'An unindexed or mismatched publication produced an indexing receipt.'
+$timeline=& (Join-Path $root 'scripts/Get-KnowledgeCatalog.ps1') -ConfigPath $configPath -ProjectId $project.id -View history -Limit 1
+Assert-That ($timeline.updates.Count -eq 1 -and $timeline.nextOffset -eq 1 -and $timeline.updates[0].version.version -eq 3) 'Global update chronology or pagination failed.'
+$invalidScope=$false;try{& (Join-Path $root 'scripts/Get-KnowledgeCatalog.ps1') -ConfigPath $configPath -ProjectId $other.id -Id $rule.id|Out-Null}catch{$invalidScope=$true}
+Assert-That $invalidScope 'Cross-project detail read was accepted.'
+& (Join-Path $root 'scripts/Test-AgentOutcomeArtifact.ps1') -TaskId 'published-task' -AgentId knowledge_keeper -ArtifactName 'knowledge-update.json' -Path $artifact -TaskRoot $taskRoot -ConfigPath $configPath
+$entry.category='unknown';Write-Json $artifact $knowledge
+$invalidContract=$false;try{& (Join-Path $root 'scripts/Test-AgentOutcomeArtifact.ps1') -TaskId 'published-task' -AgentId knowledge_keeper -ArtifactName 'knowledge-update.json' -Path $artifact -TaskRoot $taskRoot -ConfigPath $configPath}catch{$invalidContract=$true}
+Assert-That $invalidContract 'Invalid v2 category passed publication validation.'
+# Do not enumerate product checkouts: only configured knowledge roots and exact published artifacts.
+$removed=Join-Path $project.domainKnowledgeRoot 'architecture.md';Remove-Item -LiteralPath $removed
+$fourth=Update-KnowledgeCatalog -Config $config
+Assert-That (@($fourth.entries|Where-Object {$_.knowledgeId -eq 'architecture.md' -and $_.freshness -eq 'source-missing'}).Count -eq 1) 'Missing source lost its entry/history.'
+$catalogSchema=Get-Content -LiteralPath (Join-Path $root 'config/schemas/knowledge-update.schema.json') -Raw
+Assert-That ($catalogSchema -match 'schemaVersion' -and $catalogSchema -match 'discussionIds') 'Catalog publication schema missing.'
+$catalogJson=$fourth|ConvertTo-Json -Depth 24
+Assert-That (Test-Json -Json $catalogJson -SchemaFile (Join-Path $root 'config/schemas/knowledge-catalog.schema.json') -ErrorAction Stop) 'Generated index violated its schema.'
+$gateTaskId='catalog-final-gate';$gateRoot=Join-Path $config.runtime.stateRoot ('tasks/'+$gateTaskId)
+$gateStatuses=[ordered]@{};foreach($agentId in @('requirements_analyst','developer','reviewer','review_verifier','pipeline_monitor')){$gateStatuses[$agentId]=@{status='skipped'}};$gateStatuses.knowledge_keeper=@{status='completed'}
+Write-Json (Join-Path $gateRoot 'task.json') @{taskId=$gateTaskId;projectId=$project.id;status='running';agentStatuses=$gateStatuses;workflowAttemptId='attempt-catalog-123';workflowAttemptAgentId='knowledge_keeper';executionRunId='run-catalog-12345';workspaceLeaseId='lease-catalog-123'}
+$gateSummary=Join-Path $gateRoot 'task-summary.json';Write-Json $gateSummary @{taskId=$gateTaskId;status='completed'}
+$gateKnowledge=Join-Path $gateRoot 'knowledge-update.json';Write-Json $gateKnowledge @{taskId=$gateTaskId;entries=@()}
+$gateLedger=Join-Path $gateRoot 'task-ledger.jsonl'
+$gateOutcome=@{eventId='catalog-outcome';type='agent-result';actor='knowledge_keeper';artifact=$gateSummary;timestampUtc=[DateTime]::UtcNow.ToString('o');evidence=@('agent:knowledge_keeper','knowledge-catalog-required:1.0',('task-summary-sha256:'+(Get-EcosystemFileSha256 -Path $gateSummary)),'execution-attempt:attempt-catalog-123','execution-run:run-catalog-12345','workspace-lease:lease-catalog-123')}
+Write-Utf8NoBom -Path $gateLedger -Content (($gateOutcome|ConvertTo-Json -Compress)+[Environment]::NewLine)
+$gateBefore=& (Join-Path $root 'scripts/Test-FinalKnowledgePublication.ps1') -TaskId $gateTaskId -ConfigPath $configPath
+Assert-That (-not $gateBefore.Eligible -and $gateBefore.Reason -eq 'knowledge-index-publication-missing') 'Task completed without its catalog indexing receipt.'
+$gateReceipt=@{eventId='catalog-indexed';type='knowledge-indexed';actor='knowledge_keeper';artifact=$gateKnowledge;timestampUtc=[DateTime]::UtcNow.ToString('o');evidence=@('knowledge-outcome:another-outcome',('knowledge-update-sha256:'+(Get-EcosystemFileSha256 -Path $gateKnowledge)))}
+[IO.File]::AppendAllText($gateLedger,(($gateReceipt|ConvertTo-Json -Compress)+[Environment]::NewLine))
+$wrongReceipt=& (Join-Path $root 'scripts/Test-FinalKnowledgePublication.ps1') -TaskId $gateTaskId -ConfigPath $configPath
+Assert-That (-not $wrongReceipt.Eligible) 'An indexing receipt for a different outcome completed the task.'
+$gateReceipt.evidence=@('knowledge-outcome:catalog-outcome',('knowledge-update-sha256:'+(Get-EcosystemFileSha256 -Path $gateKnowledge)))
+[IO.File]::AppendAllText($gateLedger,(($gateReceipt|ConvertTo-Json -Compress)+[Environment]::NewLine))
+$gateAfter=& (Join-Path $root 'scripts/Test-FinalKnowledgePublication.ps1') -TaskId $gateTaskId -ConfigPath $configPath
+Assert-That $gateAfter.Eligible 'Matching catalog publication receipt did not permit final closure.'
+# Exercise the real HTTP API and token-scoped page using an isolated server.
+$portListener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0);try{$portListener.Start();$port=([Net.IPEndPoint]$portListener.LocalEndpoint).Port}finally{$portListener.Stop()}
+$config.ui.port=$port;$config.ui.listenAddress='127.0.0.1';$config.ui.openBrowser=$false;Write-Json $configPath $config
+$stdout=Join-Path $fixture 'dashboard.out.log';$stderr=Join-Path $fixture 'dashboard.err.log'
+$process=Start-Process -FilePath (Get-Command pwsh.exe).Source -ArgumentList @('-NoProfile','-File',(Join-Path $root 'scripts/Start-AgentDashboard.ps1'),'-NoOpen','-ConfigPath',$configPath) -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+try{
+    $deadline=[DateTime]::UtcNow.AddSeconds(20);$token=$null
+    while([DateTime]::UtcNow -lt $deadline -and -not $token){try{$page=Invoke-WebRequest -Uri "http://127.0.0.1:$port/knowledge" -UseBasicParsing;$match=[regex]::Match($page.Content,'data-session-token="([^"]+)"');if($match.Success){$token=$match.Groups[1].Value}}catch{Start-Sleep -Milliseconds 100}}
+    Assert-That ([bool]$token -and $page.Content -notmatch '__SESSION_TOKEN__') 'Knowledge page did not receive the dashboard token.'
+    $response=Invoke-RestMethod -Uri "http://127.0.0.1:$port/api/knowledge?projectId=$($project.id)&tag=integration" -Headers @{'X-Ecosystem-Token'=$token}
+    Assert-That ($response.total -eq 1 -and $response.items[0].id -eq $rule.id) 'HTTP knowledge filters failed.'
+    $detail=Invoke-RestMethod -Uri "http://127.0.0.1:$port/api/knowledge?id=$($rule.id)&version=1&projectId=$($project.id)" -Headers @{'X-Ecosystem-Token'=$token}
+    Assert-That ($detail.record.version -eq 1 -and $detail.record.tags -contains 'tech-debt') 'HTTP version history failed.'
+}finally{if(-not $process.HasExited){Stop-Process -Id $process.Id};$process.Dispose()}
+[pscustomobject]@{Status='passed';Checks=29;OutputRoot=$fixture}

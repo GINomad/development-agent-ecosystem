@@ -3,96 +3,309 @@
   "title": "Evidence-backed knowledge update",
   "type": "object",
   "additionalProperties": false,
-  "required": ["taskId", "entries", "humanReadable"],
+  "required": [
+    "taskId",
+    "entries",
+    "humanReadable"
+  ],
   "properties": {
-    "taskId": { "type": "string", "minLength": 1 },
+    "taskId": {
+      "type": "string",
+      "minLength": 1
+    },
     "entries": {
       "type": "array",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "status", "statement", "source", "revision", "observedAtUtc", "observedBy", "targetPath", "owner", "sourceBindings", "revalidation"],
+        "required": [
+          "id",
+          "status",
+          "statement",
+          "source",
+          "revision",
+          "observedAtUtc",
+          "observedBy",
+          "targetPath",
+          "owner",
+          "sourceBindings",
+          "revalidation"
+        ],
         "properties": {
-          "id": { "type": "string", "minLength": 1 },
-          "status": { "enum": ["verified", "proposed", "superseded"] },
-          "statement": { "type": "string", "minLength": 1 },
-          "source": { "type": "string", "minLength": 1 },
-          "revision": { "type": "string", "minLength": 1 },
-          "observedAtUtc": { "type": "string", "format": "date-time" },
-          "observedBy": { "type": "string", "minLength": 1 },
-          "targetPath": { "type": "string", "minLength": 1 },
-          "owner": { "type": "string", "minLength": 1 },
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "enum": [
+              "verified",
+              "proposed",
+              "superseded"
+            ]
+          },
+          "statement": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1
+          },
+          "revision": {
+            "type": "string",
+            "minLength": 1
+          },
+          "observedAtUtc": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "observedBy": {
+            "type": "string",
+            "minLength": 1
+          },
+          "targetPath": {
+            "type": "string",
+            "minLength": 1
+          },
+          "owner": {
+            "type": "string",
+            "minLength": 1
+          },
           "sourceBindings": {
             "type": "array",
             "minItems": 1,
-            "items": { "$ref": "#/$defs/sourceBinding" }
+            "items": {
+              "$ref": "#/$defs/sourceBinding"
+            }
           },
-          "revalidation": { "$ref": "#/$defs/revalidation" },
-          "kind": { "enum": ["fact", "decision", "code-standard", "review-lesson"] },
-          "scope": { "type": "string", "minLength": 1 },
+          "revalidation": {
+            "$ref": "#/$defs/revalidation"
+          },
+          "kind": {
+            "enum": [
+              "fact",
+              "decision",
+              "code-standard",
+              "review-lesson"
+            ]
+          },
+          "scope": {
+            "type": "string",
+            "minLength": 1
+          },
           "evidence": {
             "type": "array",
             "minItems": 1,
             "uniqueItems": true,
-            "items": { "type": "string", "minLength": 1 }
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
           },
           "supersedes": {
             "type": "array",
             "uniqueItems": true,
-            "items": { "type": "string", "minLength": 1 }
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1
+          },
+          "applicability": {
+            "type": "string",
+            "minLength": 1
+          },
+          "category": {
+            "enum": [
+              "architecture & design",
+              "coding standards and practices",
+              "business"
+            ]
+          },
+          "tags": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            }
+          },
+          "discussionIds": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         }
       }
     },
-    "humanReadable": { "$ref": "#/$defs/humanReadable" }
+    "humanReadable": {
+      "$ref": "#/$defs/humanReadable"
+    },
+    "schemaVersion": {
+      "const": "2.0"
+    }
   },
   "$defs": {
     "sourceBinding": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["repositoryId", "path", "revision"],
+      "required": [
+        "repositoryId",
+        "path",
+        "revision"
+      ],
       "properties": {
-        "repositoryId": { "type": "string", "minLength": 1 },
-        "path": { "type": "string", "minLength": 1 },
-        "revision": { "type": "string", "minLength": 1 }
+        "repositoryId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1
+        }
       }
     },
     "revalidation": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["lastVerifiedAtUtc", "triggers"],
+      "required": [
+        "lastVerifiedAtUtc",
+        "triggers"
+      ],
       "properties": {
-        "lastVerifiedAtUtc": { "type": "string", "format": "date-time" },
-        "nextReviewAtUtc": { "type": "string", "format": "date-time" },
-        "triggers": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "enum": ["source-revision-changed", "source-file-missing", "owner-request", "scheduled-review", "contradictory-evidence"] } }
+        "lastVerifiedAtUtc": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "nextReviewAtUtc": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "triggers": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "source-revision-changed",
+              "source-file-missing",
+              "owner-request",
+              "scheduled-review",
+              "contradictory-evidence"
+            ]
+          }
+        }
       }
     },
     "humanReadable": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["title", "overview", "audience", "updates"],
+      "required": [
+        "title",
+        "overview",
+        "audience",
+        "updates"
+      ],
       "properties": {
-        "title": { "type": "string", "minLength": 1 },
-        "overview": { "type": "string", "minLength": 1 },
-        "audience": { "type": "string", "minLength": 1 },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "overview": {
+          "type": "string",
+          "minLength": 1
+        },
+        "audience": {
+          "type": "string",
+          "minLength": 1
+        },
         "updates": {
           "type": "array",
-          "items": { "$ref": "#/$defs/documentationUpdate" }
+          "items": {
+            "$ref": "#/$defs/documentationUpdate"
+          }
         }
       }
     },
     "documentationUpdate": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["knowledgeId", "title", "description", "applicability", "status"],
+      "required": [
+        "knowledgeId",
+        "title",
+        "description",
+        "applicability",
+        "status"
+      ],
       "properties": {
-        "knowledgeId": { "type": "string", "minLength": 1 },
-        "title": { "type": "string", "minLength": 1 },
-        "description": { "type": "string", "minLength": 1 },
-        "applicability": { "type": "string", "minLength": 1 },
-        "status": { "enum": ["verified", "superseded"] }
+        "knowledgeId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "applicability": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": [
+            "verified",
+            "superseded"
+          ]
+        }
       }
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "schemaVersion"
+        ],
+        "properties": {
+          "schemaVersion": {
+            "const": "2.0"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "entries": {
+            "items": {
+              "required": [
+                "title",
+                "description",
+                "applicability",
+                "category",
+                "tags",
+                "discussionIds"
+              ]
+            }
+          }
+        }
+      }
+    }
+  ]
 }
-
