@@ -133,7 +133,7 @@ function Update-KnowledgeCatalog {
         $roots = @([pscustomobject]@{projectId='global';path=(Resolve-EcosystemPath -Value ([string]$Config.knowledge.technicalRoot) -Config $Config -CodexHome $CodexHome)})
         foreach ($project in $projects) { $roots += [pscustomobject]@{projectId=[string]$project.id;path=(Resolve-EcosystemPath -Value ([string]$project.domainKnowledgeRoot) -Config $Config -CodexHome $CodexHome)} }
 
-        function Add-CatalogSource([string] $Path, [string] $ProjectId, [string] $Relative, [string] $TaskId = '', [bool] $Published = $false) {
+        function Add-CatalogSource([string] $Path, [string] $ProjectId, [string] $Relative, [string] $TaskId = '', [bool] $Published = $false, [bool] $LegacyPublication = $false) {
             if (-not $seenFiles.Add($Path)) { return }
             try {
                 Assert-KnowledgePath $Path
@@ -148,6 +148,7 @@ function Update-KnowledgeCatalog {
                 $document = $null
                 if ($file.Extension -eq '.json') { $document = $text | ConvertFrom-Json -ErrorAction Stop }
                 $entries = @(Get-KnowledgeProperty $document 'entries' @())
+                if ($TaskId -and [string](Get-KnowledgeProperty $document 'taskId' '') -ne $TaskId) { throw 'Knowledge artifact does not belong to the published task.' }
                 if ($entries.Count -and (Get-KnowledgeProperty $document 'taskId' '')) {
                     $sourceTaskId = [string](Get-KnowledgeProperty $document 'taskId' $TaskId)
                     foreach ($item in $entries) {
@@ -163,9 +164,9 @@ function Update-KnowledgeCatalog {
                             identity="$ProjectId/knowledge/$([string]$item.id)"; knowledgeId=[string]$item.id; projectId=$ProjectId; title=$title; description=$description; content=$statement
                             applicability=[string](Get-KnowledgeProperty $item 'applicability' (Get-KnowledgeProperty $human 'applicability' (Get-KnowledgeProperty $item 'scope' $ProjectId)))
                             category=$classification.category; tags=@($classification.tags); classificationSource=$classification.classificationSource
-                            status=[string](Get-KnowledgeProperty $item 'status' 'unreviewed'); kind=[string](Get-KnowledgeProperty $item 'kind' 'fact')
+                            status=$(if($LegacyPublication -and [string](Get-KnowledgeProperty $item 'status' '') -eq 'verified'){'unreviewed'}else{[string](Get-KnowledgeProperty $item 'status' 'unreviewed')}); kind=[string](Get-KnowledgeProperty $item 'kind' 'fact')
                             owner=[string](Get-KnowledgeProperty $item 'owner' ''); sourceBindings=$bindings; revalidation=(Get-KnowledgeProperty $item 'revalidation')
-                            observedAtUtc=$observed; source=[pscustomobject]@{path=$Path;sha256=$sourceSha;relativePath=$Relative;taskId=$sourceTaskId;discussionIds=@(Get-KnowledgeProperty $item 'discussionIds' @());revision=[string](Get-KnowledgeProperty $item 'revision' '');published=$Published}
+                            observedAtUtc=$observed; source=[pscustomobject]@{path=$Path;sha256=$sourceSha;relativePath=$Relative;taskId=$sourceTaskId;discussionIds=@(Get-KnowledgeProperty $item 'discussionIds' @());revision=[string](Get-KnowledgeProperty $item 'revision' '');published=$Published;publicationBinding=$(if($Published){'exact-sha256'}elseif($LegacyPublication){'legacy-summary-only'}else{'managed-root'});claimedStatus=[string](Get-KnowledgeProperty $item 'status' '')}
                             evidence=@(Get-KnowledgeProperty $item 'evidence' @()); supersedes=@(Get-KnowledgeProperty $item 'supersedes' @()); map=$null
                         })
                     }
@@ -219,9 +220,17 @@ function Update-KnowledgeCatalog {
                 if ($projectId -notin @($projects | ForEach-Object { [string]$_.id })) { continue }
                 $ledgerPath = Join-Path $directory.FullName 'task-ledger.jsonl'
                 $publishedHashes = @()
+                $legacyPublications = [Collections.Generic.List[object]]::new()
                 if (Test-Path -LiteralPath $ledgerPath) {
                     foreach ($line in [IO.File]::ReadLines($ledgerPath)) {
-                        try { $event = $line | ConvertFrom-Json; if ([string]$event.actor -eq 'knowledge_keeper' -and [string]$event.type -in @('agent-result','knowledge-updated')) { $publishedHashes += @(Get-KnowledgeProperty $event 'evidence' @() | Where-Object { $_ -like 'knowledge-update-sha256:*' } | ForEach-Object { $_.Substring(24) }) } } catch { }
+                        try {
+                            $event = $line | ConvertFrom-Json
+                            if ([string]$event.actor -eq 'knowledge_keeper' -and [string]$event.type -in @('agent-result','knowledge-updated')) {
+                                $boundHashes=@(Get-KnowledgeProperty $event 'evidence' @() | Where-Object { $_ -like 'knowledge-update-sha256:*' } | ForEach-Object { $_.Substring(24) })
+                                $publishedHashes += $boundHashes
+                                if (-not $boundHashes.Count -and [string]$event.type -eq 'agent-result' -and @(Get-KnowledgeProperty $event 'evidence' @()) -contains 'agent:knowledge_keeper') { $legacyPublications.Add($event) }
+                            }
+                        } catch { }
                     }
                 }
                 $artifactRoots = @($directory.FullName)
@@ -232,7 +241,22 @@ function Update-KnowledgeCatalog {
                     if (-not (Test-Path -LiteralPath $artifact)) { continue }
                     $hash = Get-EcosystemFileSha256 -Path $artifact
                     $isPublished = $hash -in $publishedHashes
-                    if ($isPublished) { Add-CatalogSource $artifact $projectId ('tasks/'+$directory.Name+'/'+(Split-Path -Leaf $artifactRoot)+'/knowledge-update.json') ([string]$task.taskId) $true }
+                    $isLegacy=$false
+                    $legacySummaryPath=Join-Path $artifactRoot 'task-summary.json'
+                    $keeperState=[string](Get-KnowledgeProperty (Get-KnowledgeProperty (Get-KnowledgeProperty $task 'agentStatuses') 'knowledge_keeper') 'status' '')
+                    if (-not $isPublished -and $legacyPublications.Count -and ($artifactRoot -ne $directory.FullName -or ([string]$task.status -eq 'completed' -and $keeperState -eq 'completed')) -and (Test-Path -LiteralPath $legacySummaryPath)) {
+                        try {
+                            Assert-KnowledgePath $legacySummaryPath
+                            $legacySummary=Read-KnowledgeJson $legacySummaryPath
+                            $summaryHash=Get-EcosystemFileSha256 -Path $legacySummaryPath
+                            if ([string]$legacySummary.taskId -eq [string]$task.taskId -and [string]$legacySummary.status -eq 'completed') {
+                                foreach($legacyEvent in $legacyPublications){
+                                    if (@($legacyEvent.evidence) -contains ("task-summary-sha256:$summaryHash") -and (Get-Item -LiteralPath $artifact).LastWriteTimeUtc -le [DateTimeOffset]::Parse([string]$legacyEvent.timestampUtc).UtcDateTime) { $isLegacy=$true;break }
+                                }
+                            }
+                        } catch { }
+                    }
+                    if ($isPublished -or $isLegacy) { Add-CatalogSource $artifact $projectId ('tasks/'+$directory.Name+'/'+(Split-Path -Leaf $artifactRoot)+'/knowledge-update.json') ([string]$task.taskId) $isPublished $isLegacy }
                 }
             }
         }
@@ -266,11 +290,12 @@ function Update-KnowledgeCatalog {
             $versions = [Collections.Generic.List[object]]::new()
             foreach ($history in @(Get-KnowledgeProperty $old 'history' @())) { $versions.Add($history) }
             $latest = $null
-            foreach ($candidate in @($group.Group | Sort-Object { try { [DateTimeOffset]::Parse($_.observedAtUtc) } catch { [DateTimeOffset]::MinValue } }, { $_.source.path })) {
+            $orderedCandidates=@($group.Group | Sort-Object { try { [DateTimeOffset]::Parse($_.observedAtUtc) } catch { [DateTimeOffset]::MinValue } }, { if($_.source.published){2}elseif((Get-KnowledgeProperty $_.source 'publicationBinding' '') -eq 'legacy-summary-only'){0}else{1} }, { $_.source.path })
+            foreach ($candidate in $orderedCandidates) {
                 $classificationKey = [ordered]@{title=$candidate.title;description=$candidate.description;content=$candidate.content;category=$candidate.category;tags=@($candidate.tags);classificationSource=$candidate.classificationSource;status=$candidate.status;kind=$candidate.kind;applicability=$candidate.applicability;sourceBindings=@($candidate.sourceBindings);sourceRevision=$candidate.source.revision;revalidation=$candidate.revalidation;owner=$candidate.owner;evidence=@($candidate.evidence);supersedes=@($candidate.supersedes);discussions=@($candidate.source.discussionIds)} | ConvertTo-Json -Depth 12 -Compress
                 $fingerprint = Get-KnowledgeHash $classificationKey
                 $existingVersion = @($versions | Where-Object fingerprint -eq $fingerprint | Select-Object -First 1)
-                $isLatestCandidate = $candidate -eq @($group.Group | Sort-Object { try { [DateTimeOffset]::Parse($_.observedAtUtc) } catch { [DateTimeOffset]::MinValue } }, { $_.source.path } | Select-Object -Last 1)[0]
+                $isLatestCandidate = $candidate -eq $orderedCandidates[-1]
                 $isReversion = $isLatestCandidate -and $old -and $old.fingerprint -ne $fingerprint -and $existingVersion.Count
                 if (-not $existingVersion.Count -or $isReversion) {
                     $version = $versions.Count+1

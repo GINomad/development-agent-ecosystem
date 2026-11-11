@@ -131,6 +131,7 @@ foreach ($name in $required) {
 }
 
 if ($AgentId -eq 'knowledge_keeper') {
+    $publicationEvidence.Add("knowledge-update-sha256:$knowledgeUpdateSha256")
     if ($taskSummarySha256) {
         $publicationEvidence.Add("task-summary-sha256:$taskSummarySha256")
     }
@@ -138,7 +139,6 @@ if ($AgentId -eq 'knowledge_keeper') {
         # Final map semantic publication is a completed-task operation. The
         # curator can already have refreshed the revision-bound map before this.
         $publicationEvidence.Add('knowledge-publication:partial')
-        $publicationEvidence.Add("knowledge-update-sha256:$knowledgeUpdateSha256")
         $publicationEvidence.Add('task-summary:not-created')
         $publicationEvidence.Add('final-publication:deferred')
         $publicationEvidence.Add('repository-map-finalization:deferred:partial-publication')

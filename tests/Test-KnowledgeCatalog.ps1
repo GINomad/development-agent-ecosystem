@@ -52,6 +52,15 @@ Assert-That ($rule.provenance[0].taskId -eq 'published-task' -and $rule.provenan
 Assert-That ($rule.freshness -eq 'unvalidated' -and $rule.tags.Count -eq 3) 'Source validation or tag semantics changed.'
 $second=Update-KnowledgeCatalog -Config $config
 Assert-That ($second.coverage.newVersions -eq 0 -and @($second.entries|Where-Object {$_.history.Count -ne 1}).Count -eq 0) 'Unchanged indexing created duplicate versions.'
+$legacyRoot=Join-Path $config.runtime.stateRoot 'tasks/legacy-finished'
+Write-Json (Join-Path $legacyRoot 'task.json') @{taskId='legacy-finished';projectId=$project.id;status='completed';agentStatuses=@{knowledge_keeper=@{status='completed'}}}
+$legacyEntry=$entry|ConvertTo-Json -Depth 20|ConvertFrom-Json;$legacyEntry.id='LEGACY-FACT';$legacyEntry.tags=@('legacy-import')
+Write-Json (Join-Path $legacyRoot 'knowledge-update.json') @{taskId='legacy-finished';entries=@($legacyEntry)}
+$legacySummary=Join-Path $legacyRoot 'task-summary.json';Write-Json $legacySummary @{taskId='legacy-finished';status='completed'}
+Write-Utf8NoBom -Path (Join-Path $legacyRoot 'task-ledger.jsonl') -Content ((@{eventId='legacy-publication';actor='knowledge_keeper';type='agent-result';artifact=$legacySummary;timestampUtc=[DateTime]::UtcNow.ToString('o');evidence=@('agent:knowledge_keeper',('task-summary-sha256:'+(Get-EcosystemFileSha256 -Path $legacySummary)))}|ConvertTo-Json -Compress)+[Environment]::NewLine)
+$legacyImport=Update-KnowledgeCatalog -Config $config
+$legacyFact=@($legacyImport.entries|Where-Object knowledgeId -eq 'LEGACY-FACT')
+Assert-That ($legacyFact.Count -eq 1 -and $legacyFact[0].status -eq 'unreviewed' -and $legacyFact[0].provenance[0].publicationBinding -eq 'legacy-summary-only' -and $legacyFact[0].provenance[0].claimedStatus -eq 'verified') 'Legacy completed knowledge was omitted or promoted without an exact artifact binding.'
 $query=& (Join-Path $root 'scripts/Get-KnowledgeCatalog.ps1') -ConfigPath $configPath -ProjectId $project.id -Query 'sentinel-4729'
 Assert-That ($query.total -eq 1 -and $query.items[0].knowledgeId -eq 'architecture.md') 'Catalog fulltext search failed.'
 $filtered=& (Join-Path $root 'scripts/Get-KnowledgeCatalog.ps1') -ConfigPath $configPath -ProjectId $project.id -Category 'architecture & design' -Tags @('integration','business-flow/settlement')
@@ -127,4 +136,4 @@ try{
     $detail=Invoke-RestMethod -Uri "http://127.0.0.1:$port/api/knowledge?id=$($rule.id)&version=1&projectId=$($project.id)" -Headers @{'X-Ecosystem-Token'=$token}
     Assert-That ($detail.record.version -eq 1 -and $detail.record.tags -contains 'tech-debt') 'HTTP version history failed.'
 }finally{if(-not $process.HasExited){Stop-Process -Id $process.Id};$process.Dispose()}
-[pscustomobject]@{Status='passed';Checks=29;OutputRoot=$fixture}
+[pscustomobject]@{Status='passed';Checks=30;OutputRoot=$fixture}

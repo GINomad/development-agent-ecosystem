@@ -40,6 +40,8 @@ if ($a.Fingerprint -eq $b.Fingerprint -or @($a.AgentFiles).Count -ne 16 -or @($a
 $before = Get-EcosystemFileSha256 -Path $a.ManifestPath
 $reused = & $bundleScript -TaskRoot $taskA -RunId 'run-aaaaaaaaaaaa' -ConfigPath $aPath -CodexHome $testCodexHome -IncludeHostCompatibilityProfile
 if (-not $reused.Reused -or (Get-EcosystemFileSha256 -Path $a.ManifestPath) -ne $before -or [IO.File]::ReadAllText($sentinel) -ne 'user-owned-profile') { throw 'Bundle reuse rewrote immutable evidence or global profile.' }
+$bundleSource = Get-Content -LiteralPath $bundleScript -Raw -Encoding UTF8
+if ($bundleSource -match '\$fingerprint\s*=.*sourceProvenance\.Fingerprint') { throw 'Unrelated source-tree provenance still changes immutable launch-bundle identity.' }
 try { & $bundleScript -TaskRoot $taskA -RunId 'run-aaaaaaaaaaaa' -ConfigPath $bPath -CodexHome $testCodexHome -IncludeHostCompatibilityProfile | Out-Null; throw 'Changed bundle inputs accepted.' }
 catch { if ($_.Exception.Message -eq 'Changed bundle inputs accepted.') { throw } }
 Write-Utf8NoBom -Path $b.AgentFiles[0] -Content 'tampered'
@@ -53,7 +55,7 @@ $manifest.agentFiles[0].sha256 = Get-EcosystemFileSha256 -Path $outside
 Write-Utf8NoBom -Path $a.ManifestPath -Content ($manifest|ConvertTo-Json -Depth 15)
 try { & $bundleScript -TaskRoot $taskA -RunId 'run-aaaaaaaaaaaa' -ConfigPath $aPath -CodexHome $testCodexHome -IncludeHostCompatibilityProfile | Out-Null; throw 'Escaped manifest accepted.' }
 catch { if ($_.Exception.Message -eq 'Escaped manifest accepted.') { throw } }
-$checks.Add('cross-config isolation; immutable reuse; content and manifest/path tampering; no global install')
+$checks.Add('cross-config isolation; immutable reuse tolerates unrelated source provenance; content and manifest/path tampering; no global install')
 
 $fixture = Join-Path $OutputRoot 'transport-fixture.ps1'
 $fixtureSource = @'
