@@ -40,5 +40,14 @@ async function load() {
     if (sequence === loadSequence) activeLoadController = null;
   }
 }
-async function init() { const config = await api('/api/config'); projectSelect.innerHTML = '<option value="">All projects</option>' + (config.projects || []).map(item => `<option value="${esc(item.id)}">${esc(item.name)}</option>`).join(''); projectSelect.addEventListener('change', load); document.querySelector('#refresh').addEventListener('click', load); await load(); }
+async function init() {
+  const config = await api('/api/config');
+  projectSelect.innerHTML = '<option value="">All projects</option>' + (config.projects || []).map(item => `<option value="${esc(item.id)}">${esc(item.name)}</option>`).join('');
+  projectSelect.addEventListener('change', load);
+  document.querySelector('#refresh').addEventListener('click', load);
+  await load();
+  window.setInterval(() => {
+    if (!activeLoadController) void load();
+  }, 30000);
+}
 init().catch(error => { document.querySelector('#scope').textContent = `Analytics unavailable: ${error.message}`; });

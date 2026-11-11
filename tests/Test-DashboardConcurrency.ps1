@@ -11,6 +11,10 @@ New-Item -ItemType Directory -Path $scripts,(Join-Path $state 'tasks/concurrency
 foreach ($name in @('Start-AgentDashboard.ps1','Get-AgentActivity.ps1')) {
     Copy-Item -LiteralPath (Join-Path $root "scripts/$name") -Destination (Join-Path $scripts $name)
 }
+# Exercise stale-while-refresh without a 30-second test delay.
+$serverPath = Join-Path $scripts 'Start-AgentDashboard.ps1'
+$serverSource = [IO.File]::ReadAllText($serverPath).Replace('TotalSeconds -lt 30', 'TotalSeconds -lt 0.1')
+[IO.File]::WriteAllText($serverPath, $serverSource, [Text.UTF8Encoding]::new($false))
 # Keep real configuration validation and activity reading, substituting only a
 # deterministic slow analytics worker in an isolated copy of the HTTP host.
 $module = Get-Content -LiteralPath (Join-Path $root 'scripts/AgentEcosystem.psm1') -Raw
@@ -22,6 +26,8 @@ $settings = Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json
 [IO.File]::WriteAllText((Join-Path $settings.runtime.stateRoot ('started-' + $ProjectId)), 'started')
 Start-Sleep -Seconds 4
 if ($ProjectId -eq 'lss') { throw 'Synthetic analytics failure' }
+# An expected optional read is handled by the worker; it is not an API failure.
+Get-Item -LiteralPath (Join-Path $settings.runtime.stateRoot 'missing-optional-file') -ErrorAction SilentlyContinue | Out-Null
 [pscustomobject]@{ projectId=$ProjectId; generatedAtUtc=[DateTime]::UtcNow.ToString('o'); workerId=[guid]::NewGuid().ToString('N'); analytics=@{summary=@{taskCount=1;totalTokens=123}} }
 '@
 $portProbe = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
@@ -81,14 +87,25 @@ try {
         $response.Dispose()
     }
     if ($bodies[0].workerId -ne $bodies[1].workerId -or $bodies[0].projectId -ne 'planning-space') { throw 'Same-project requests were not coalesced or lost their project binding.' }
+    Start-Sleep -Milliseconds 200
+    $cacheTimer = [Diagnostics.Stopwatch]::StartNew()
+    $cachedResponse = $client.GetAsync("$baseUrl/api/insights?projectId=planning-space").GetAwaiter().GetResult()
+    $cachedBody = $cachedResponse.Content.ReadAsStringAsync().GetAwaiter().GetResult() | ConvertFrom-Json
+    if ([int]$cachedResponse.StatusCode -ne 200 -or $cachedBody.workerId -ne $bodies[0].workerId -or $cacheTimer.Elapsed.TotalSeconds -gt 3) { throw 'Completed analytics projection was not immediately reusable.' }
+    $cachedResponse.Dispose()
     $failedResponse = $failed.GetAwaiter().GetResult()
     if ([int]$failedResponse.StatusCode -ne 500) { throw 'Analytics worker failure was not returned as an API error.' }
     $failedResponse.Dispose()
     $afterFailure = $client.GetAsync("$baseUrl/api/tasks/concurrency-task/agents/developer/log").GetAwaiter().GetResult()
     if ([int]$afterFailure.StatusCode -ne 200) { throw 'Analytics failure broke live activity.' }
     $afterFailure.Dispose()
+    Start-Sleep -Seconds 5
+    $refreshed = $client.GetAsync("$baseUrl/api/insights?projectId=planning-space").GetAwaiter().GetResult()
+    $refreshedBody = $refreshed.Content.ReadAsStringAsync().GetAwaiter().GetResult() | ConvertFrom-Json
+    if ([int]$refreshed.StatusCode -ne 200 -or $refreshedBody.workerId -eq $cachedBody.workerId) { throw 'Background analytics refresh did not replace the previously visible projection.' }
+    $refreshed.Dispose()
     $live.Dispose(); $health.Dispose()
-    [pscustomobject]@{Passed=$true;LiveAndHealthSeconds=[Math]::Round($elapsed,3);SlowAnalyticsSeconds=4;Coalesced=$true;CancellationIsolation=$true;FailureIsolation=$true;OutputRoot=$fixture}
+    [pscustomobject]@{Passed=$true;LiveAndHealthSeconds=[Math]::Round($elapsed,3);SlowAnalyticsSeconds=4;Coalesced=$true;CancellationIsolation=$true;FailureIsolation=$true;ProjectionCache=$true;OutputRoot=$fixture}
 }
 finally {
     $client.Dispose()

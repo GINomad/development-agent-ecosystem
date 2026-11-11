@@ -105,6 +105,28 @@ async function standaloneProjectRace() {
   assert.deepEqual(renders, ['lss'], 'Only the last selected project may render');
 }
 
+async function standalonePolling() {
+  const timers = [];
+  let loads = 0;
+  const context = vm.createContext({
+    activeLoadController: null,
+    projectSelect: { value: '', addEventListener() {} },
+    document: { querySelector: () => ({ addEventListener() {} }) },
+    window: { setInterval: (callback, milliseconds) => timers.push({ callback, milliseconds }) },
+    api: async () => ({ projects: [] }), load: async () => { loads++; }
+  });
+  vm.runInContext(extract('init', analyticsSource), context);
+  await context.init();
+  assert.equal(loads, 1);
+  assert.equal(timers[0].milliseconds, 30000);
+  context.activeLoadController = {};
+  timers[0].callback();
+  assert.equal(loads, 1, 'Automatic refresh must preserve a slow initial request');
+  context.activeLoadController = null;
+  timers[0].callback();
+  assert.equal(loads, 2, 'Standalone analytics must eventually fetch the refreshed projection');
+}
+
 async function agentSwitch() {
   const pending = [];
   const renders = [];
@@ -143,5 +165,6 @@ async function agentSwitch() {
   await agentSwitch();
   await concurrentAnalyticsAndActivity();
   await standaloneProjectRace();
+  await standalonePolling();
   console.log('passed: session refresh, concurrent reads, write non-replay, agent switching, stale response, error recovery, simultaneous analytics/activity, project races');
 })().catch(error => { console.error(error); process.exitCode = 1; });

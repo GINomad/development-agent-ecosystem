@@ -2,11 +2,31 @@
 param(
     [Parameter(Mandatory)][string] $Path,
     [AllowEmptyCollection()][object[]] $KnowledgeRecords = @(),
-    [string[]] $RepositoryRoots = @()
+    [string[]] $RepositoryRoots = @(),
+    [string] $CachePath
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+
+# Cache only the derived scan projection. Bind it to every input, including this
+# parser, so telemetry edits, source changes and transcript appends invalidate it.
+$cacheFingerprint = $null
+$transcriptStamp = $null
+if ($CachePath) {
+    $file = if ([IO.File]::Exists($Path)) { [IO.FileInfo]::new($Path) } else { $null }
+    $transcriptStamp = if ($file) { "$($file.Length):$($file.LastWriteTimeUtc.Ticks)" } else { 'missing' }
+    $inputJson = [ordered]@{ path=[IO.Path]::GetFullPath($Path); stamp=$transcriptStamp; knowledge=@($KnowledgeRecords); roots=@($RepositoryRoots); parser=[IO.File]::ReadAllText($PSCommandPath) } | ConvertTo-Json -Depth 24 -Compress
+    $hash = [Security.Cryptography.SHA256]::Create()
+    try { $cacheFingerprint = [Convert]::ToBase64String($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($inputJson))) } finally { $hash.Dispose() }
+    try {
+        if ([IO.File]::Exists($CachePath)) {
+            $cached = [Management.Automation.PSSerializer]::Deserialize([IO.File]::ReadAllText($CachePath))
+            if ($cached.Fingerprint -eq $cacheFingerprint -and $cached.Summary) { return $cached.Summary }
+        }
+    } catch { # A missing or invalid derived cache is rebuilt from source records.
+    }
+}
 
 function Get-Value($Record, [string] $Name, $Default = '') {
     if ($null -eq $Record -or -not $Record.PSObject.Properties[$Name]) { return $Default }
@@ -147,6 +167,14 @@ if (Test-Path -LiteralPath $Path -PathType Leaf) {
     # Stream only command and boundary records; do not materialize provider output.
     foreach ($line in [IO.File]::ReadLines($Path)) {
         if ($line -notmatch 'ecosystem-workflow-run|thread.started|command_execution') { continue }
+        # Provider command records contain large output strings. Inspect the small
+        # command value first so ordinary commands never deserialize that output.
+        if ($line -notmatch 'ecosystem-workflow-run|thread.started') {
+            $commandMatch = [regex]::Match($line, '"command"\s*:\s*("(?:[^"\\]|\\.)*")')
+            if (-not $commandMatch.Success) { continue }
+            try { $candidateCommand = $commandMatch.Groups[1].Value | ConvertFrom-Json -ErrorAction Stop } catch { continue }
+            if ($candidateCommand -notmatch '(?i)(\brg\b[^\r\n]*--files|\bls-files\b|\b(Get-ChildItem|gci|dir|ls)\b[^\r\n]*(?:-Recurse|-r\b|/s)|\bfind\s|\bfindstr\s)') { continue }
+        }
         try { $record = $line | ConvertFrom-Json -ErrorAction Stop } catch { continue }
         $type = [string](Get-Value $record 'type')
         if ($type -eq 'ecosystem-workflow-run') { $attemptId=[string](Get-Value $record 'attemptId'); $threadId=''; $segment++; continue }
@@ -179,9 +207,28 @@ if (Test-Path -LiteralPath $Path -PathType Leaf) {
         })
     }
 }
-[pscustomobject]@{
+$summary = [pscustomobject]@{
     Events=@($scanEvents); FullScanCount=$scanEvents.Count+$declaredScans.Count
     MapEventCount=$mapEventCount; ExcludedMapEventCount=$excludedMapEventCount
     CoveredAttemptCount=$coveredAttempts.Count; TargetedSearchCount=$targetedSearchCount
     ExcludedCommandCount=$excludedCommandCount; UnclassifiedCommandCount=$unclassifiedCommandCount
 }
+
+if ($CachePath) {
+    $temporaryCachePath = $null
+    try {
+        $file = if ([IO.File]::Exists($Path)) { [IO.FileInfo]::new($Path) } else { $null }
+        $currentStamp = if ($file) { "$($file.Length):$($file.LastWriteTimeUtc.Ticks)" } else { 'missing' }
+        if ($currentStamp -eq $transcriptStamp) {
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($CachePath)))
+            $temporaryCachePath = $CachePath + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
+            [IO.File]::WriteAllText($temporaryCachePath, [Management.Automation.PSSerializer]::Serialize(@{Fingerprint=$cacheFingerprint;Summary=$summary}), [Text.UTF8Encoding]::new($false))
+            if ([IO.File]::Exists($CachePath)) { [IO.File]::Replace($temporaryCachePath, $CachePath, $null) }
+            else { [IO.File]::Move($temporaryCachePath, $CachePath) }
+        }
+    } catch { # Cache availability must never affect authoritative analytics.
+    } finally {
+        if ($temporaryCachePath -and [IO.File]::Exists($temporaryCachePath)) { [IO.File]::Delete($temporaryCachePath) }
+    }
+}
+$summary

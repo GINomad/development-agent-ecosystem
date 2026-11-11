@@ -19,6 +19,7 @@ $stateRoot = Get-EcosystemStateRoot -Config $config -CodexHome $CodexHome
 $runspaceLogPath = Join-Path $stateRoot 'dashboard-runspaces.jsonl'
 $scriptRuns = [Collections.Generic.List[object]]::new()
 $insightRuns = @{}
+$insightCache = @{}
 $address = [string]$config.ui.listenAddress
 $port = [int]$config.ui.port
 if ($address -ne '127.0.0.1') { throw 'Dashboard is restricted to 127.0.0.1.' }
@@ -62,8 +63,9 @@ function Complete-InsightRequests {
         if (-not $run.Async.IsCompleted) { continue }
         try {
             $results = $run.PowerShell.EndInvoke($run.Async)
-            if ($run.PowerShell.HadErrors) { throw ($run.PowerShell.Streams.Error | Out-String) }
+            if ($run.PowerShell.Streams.Error.Count -gt 0) { throw ($run.PowerShell.Streams.Error | Out-String) }
             if ($results.Count -ne 1) { throw 'Analytics returned an unexpected result.' }
+            $insightCache[$key] = [pscustomobject]@{ Value=$results[0]; CompletedAtUtc=[DateTime]::UtcNow }
             foreach ($waitingResponse in $run.Responses) {
                 try { Send-Json -Response $waitingResponse -Value $results[0] }
                 catch { try { $waitingResponse.Abort() } catch { } }
@@ -86,6 +88,13 @@ function Complete-InsightRequests {
 function Start-InsightRequest {
     param([hashtable] $Parameters, $Response)
     $key = if ($Parameters.ContainsKey('ProjectId')) { [string]$Parameters.ProjectId } else { '*' }
+    # Keep the last successful projection visible while a slow refresh runs.
+    # The original generatedAtUtc remains intact, exposing the data's age.
+    $servedCached = $insightCache.ContainsKey($key)
+    if ($servedCached) {
+        Send-Json -Response $Response -Value $insightCache[$key].Value
+        if (([DateTime]::UtcNow - $insightCache[$key].CompletedAtUtc).TotalSeconds -lt 30 -or $insightRuns.ContainsKey($key) -or $insightRuns.Count -ge 8) { return }
+    }
     if ($insightRuns.ContainsKey($key)) {
         if ($insightRuns[$key].Responses.Count -ge 32) {
             Send-Json -Response $Response -Value @{ error='Too many pending analytics requests.' } -StatusCode 429
@@ -103,7 +112,7 @@ function Start-InsightRequest {
     try { $async = $runner.BeginInvoke() }
     catch { $runner.Dispose(); throw }
     $responses = [Collections.Generic.List[object]]::new()
-    $responses.Add($Response)
+    if (-not $servedCached) { $responses.Add($Response) }
     $insightRuns[$key] = [pscustomobject]@{ PowerShell=$runner; Async=$async; Responses=$responses }
 }
 

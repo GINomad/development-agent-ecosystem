@@ -182,7 +182,7 @@ if (Test-Path -LiteralPath $tasksRoot -PathType Container) {
                 if ($manifest) { $repositoryRoots += [string](Get-ObjectValue $manifest 'clonePath' '') }
             }
         }
-        $scanSummary = & (Join-Path $PSScriptRoot 'Get-RepositoryScanSummary.ps1') -Path (Join-Path $taskDirectory.FullName 'workflow-codex.jsonl') -KnowledgeRecords @($taskKnowledgeRecords) -RepositoryRoots $repositoryRoots
+        $scanSummary = & (Join-Path $PSScriptRoot 'Get-RepositoryScanSummary.ps1') -Path (Join-Path $taskDirectory.FullName 'workflow-codex.jsonl') -KnowledgeRecords @($taskKnowledgeRecords) -RepositoryRoots $repositoryRoots -CachePath (Join-Path $stateRoot "dashboard-cache/repository-scans/$($taskDirectory.Name).xml")
         $scanSummaries.Add($scanSummary)
         foreach ($scanEvent in $scanSummary.Events) {
             $scanEvent | Add-Member -NotePropertyName taskId -NotePropertyValue $taskId
@@ -200,10 +200,19 @@ if (Test-Path -LiteralPath $tasksRoot -PathType Container) {
             })
         }
 
+        # Task artifacts live at the task root and in immediate revision snapshots.
+        # Never recurse through isolated source workspaces or provider transcripts.
+        $knowledgeArtifactRoots = @($taskDirectory.FullName)
+        $revisionsRoot = Join-Path $taskDirectory.FullName 'revisions'
+        if (Test-Path -LiteralPath $revisionsRoot -PathType Container) {
+            $knowledgeArtifactRoots += @(Get-ChildItem -LiteralPath $revisionsRoot -Directory -Filter 'revision-*' -ErrorAction SilentlyContinue |
+                Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } |
+                ForEach-Object { $_.FullName })
+        }
         $knowledgeEntries = [Collections.Generic.List[object]]::new()
         $knowledgeSummaries = [Collections.Generic.List[object]]::new()
         $keeperOutcomes = [Collections.Generic.List[string]]::new()
-        foreach ($knowledgeFile in @(Get-ChildItem -LiteralPath $taskDirectory.FullName -Recurse -File -Filter 'knowledge-update.json' -ErrorAction SilentlyContinue)) {
+        foreach ($knowledgeFile in @(foreach ($artifactRoot in $knowledgeArtifactRoots) { $artifactPath = Join-Path $artifactRoot 'knowledge-update.json'; if (Test-Path -LiteralPath $artifactPath -PathType Leaf) { Get-Item -LiteralPath $artifactPath } })) {
             $document = Read-JsonDocument -Path $knowledgeFile.FullName
             if (-not $document) { continue }
             $relativeArtifact = (Get-EcosystemRelativePath -BasePath $taskDirectory.FullName -Path $knowledgeFile.FullName).Replace('\','/')
@@ -219,7 +228,7 @@ if (Test-Path -LiteralPath $tasksRoot -PathType Container) {
                 foreach ($update in @($document.humanReadable.updates)) { $knowledgeSummaries.Add($update) }
             }
         }
-        foreach ($summaryFile in @(Get-ChildItem -LiteralPath $taskDirectory.FullName -Recurse -File -Filter 'task-summary.json' -ErrorAction SilentlyContinue)) {
+        foreach ($summaryFile in @(foreach ($artifactRoot in $knowledgeArtifactRoots) { $artifactPath = Join-Path $artifactRoot 'task-summary.json'; if (Test-Path -LiteralPath $artifactPath -PathType Leaf) { Get-Item -LiteralPath $artifactPath } })) {
             $summary = Read-JsonDocument -Path $summaryFile.FullName
             if (-not $summary) { continue }
             foreach ($outcome in @($summary.outcomes | Where-Object { [string]$_.agentId -eq 'knowledge_keeper' })) {
