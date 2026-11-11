@@ -342,7 +342,10 @@ $ecosystemWorkingDirectorySelected = $agentWorkingDirectory.Equals([IO.Path]::Ge
 $roleAttemptId = [guid]::NewGuid().ToString('N')
 $contextPack = $null
 if (-not $PrepareOnly) {
-    $contextArtifactNames = if ($resumePlan) { @(@($resumePlan.ChangedArtifactNames) + @($resumePlan.UnchangedArtifactNames) | Select-Object -Unique) } else { @() }
+    # The context pack is a generated recipient envelope, never an immutable
+    # artifact it can summarize.  Exclude it before issuing a new pack; the
+    # issuer also enforces this invariant for other callers.
+    $contextArtifactNames = if ($resumePlan) { @(@($resumePlan.ChangedArtifactNames) + @($resumePlan.UnchangedArtifactNames) | Where-Object { [string]$_ -ne 'context-pack.json' } | Select-Object -Unique) } else { @() }
     $contextPack = & (Join-Path $PSScriptRoot 'Update-AgentContextPack.ps1') -TaskId $TaskId -RecipientAgentId $executedAgentId -ArtifactNames $contextArtifactNames -AttemptId $roleAttemptId -RunId ([string]$workspaceLease.RunId) -LeaseId ([string]$workspaceLease.LeaseId) -ConfigPath $ConfigPath -CodexHome $CodexHome
 }
 $modelRouteParameters = @{
