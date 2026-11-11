@@ -40,7 +40,12 @@ foreach ($agent in @($config.agents)) {
         $expectedProfiles[[string]$compatible.name] = Get-TextHash (New-AgentToml -Agent $compatible -Config $config -CodexHome $resolvedHome)
     }
 }
-$fingerprint = Get-TextHash (($sources | ConvertTo-Json -Depth 5 -Compress) + '|' + $configHash + '|' + [bool]$IncludeHostCompatibilityProfile + '|' + $sourceProvenance.Fingerprint)
+# The immutable launch contract is limited to the generated profiles and the
+# configured prompt/skill sources they consume.  The broader source-tree
+# fingerprint remains useful provenance in the manifest, but is deliberately
+# not an input to bundle reuse: ordinary workflow progress may change an
+# unrelated ecosystem file between agents in one run.
+$fingerprint = Get-TextHash (($sources | ConvertTo-Json -Depth 5 -Compress) + '|' + $configHash + '|' + [bool]$IncludeHostCompatibilityProfile)
 $manifestPath = Join-Path $bundleRoot 'manifest.json'
 $result = Invoke-EcosystemFileLock -LockPath ($bundleRoot + '.lock') -Action {
     $reused = Test-Path -LiteralPath $manifestPath -PathType Leaf
