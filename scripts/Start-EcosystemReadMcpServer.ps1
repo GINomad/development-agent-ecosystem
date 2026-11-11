@@ -35,8 +35,31 @@ function Get-SourcePage($Kind,$Arguments) {
     $limit=if($Arguments.PSObject.Properties['limit']){[int]$Arguments.limit}else{30}
     if($offset -lt 0 -or $limit -lt 1){throw 'Catalog offset/limit is out of range.'}
     $limit=[Math]::Min($limit,50)
-    $matches=@($session.sources|Where-Object{[string]$_.kind -eq $Kind -and (-not $query -or ([string]$_.id).IndexOf($query,[StringComparison]::OrdinalIgnoreCase) -ge 0)})
-    $items=@($matches|Select-Object -Skip $offset -First $limit|ForEach-Object{@{id=$_.id;source=$_.path;revision=$_.sha256}})
+    $matches=@($session.sources | Where-Object {
+        if ([string]$_.kind -ne $Kind) { return $false }
+        $source=$_
+        foreach ($filter in @('projectId','category','freshness','status')) {
+            $requested=[string](Get-KnowledgeProperty $Arguments $filter '')
+            if ($requested -and [string](Get-KnowledgeProperty $source $filter '') -ne $requested) { return $false }
+        }
+        $tags=@(Get-KnowledgeProperty $Arguments 'tags' @())
+        if (@($tags | Where-Object { $_ -notin @(Get-KnowledgeProperty $source 'tags' @()) }).Count) { return $false }
+        if ($query) {
+            $search="$($source.id) $(Get-KnowledgeProperty $source 'title' '') $(Get-KnowledgeProperty $source 'description' '') $(@(Get-KnowledgeProperty $source 'tags' @()) -join ' ')"
+            if ($search.IndexOf($query,[StringComparison]::OrdinalIgnoreCase) -lt 0) {
+                if (-not $source.PSObject.Properties['knowledgeId']) { return $false }
+                Assert-McpSourcePath -Path ([string]$source.path)
+                $record=Read-KnowledgeJson ([string]$source.path)
+                if (([string]$record.content).IndexOf($query,[StringComparison]::OrdinalIgnoreCase) -lt 0) { return $false }
+            }
+        }
+        return $true
+    })
+    $items=@($matches|Select-Object -Skip $offset -First $limit|ForEach-Object{
+        $item=@{id=$_.id;source=$_.path;revision=$_.sha256}
+        foreach ($field in @('knowledgeId','projectId','title','description','category','tags','freshness','status','version')) { if ($_.PSObject.Properties[$field]) { $item[$field]=$_.PSObject.Properties[$field].Value } }
+        $item
+    })
     Envelope 'context-pack.json' @{items=$items;total=$matches.Count;nextOffset=$(if($offset+$items.Count -lt $matches.Count){$offset+$items.Count}else{$null})} ($offset+$items.Count -lt $matches.Count)
 }
 function Read-SourcePage($Kind,$Arguments) {
@@ -47,14 +70,30 @@ function Read-SourcePage($Kind,$Arguments) {
     $bytes=[IO.File]::ReadAllBytes([string]$source.path)
     $sha=[Security.Cryptography.SHA256]::Create();try{$actual=([BitConverter]::ToString($sha.ComputeHash($bytes))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}
     if($actual -ne [string]$source.sha256){throw 'Source revision changed after session creation; refresh context or record a file fallback.'}
-    $lines=@([Text.Encoding]::UTF8.GetString($bytes).TrimStart([char]0xfeff) -split '\r?\n')
+    if ($source.PSObject.Properties['provenance']) {
+        foreach ($binding in @($source.provenance)) {
+            if (-not (Test-Path -LiteralPath $binding.path)) { throw 'Source revision changed: original knowledge source is missing; refresh the catalog.' }
+            Assert-McpSourcePath -Path ([string]$binding.path)
+            if ((FileSha ([string]$binding.path)) -ne [string]$binding.sha256) { throw 'Source revision changed: original knowledge source changed; refresh the catalog and session.' }
+        }
+    }
+    $decoded=[Text.Encoding]::UTF8.GetString($bytes).TrimStart([char]0xfeff)
+    $record=$null
+    if ($source.PSObject.Properties['knowledgeId']) { $record=$decoded|ConvertFrom-Json; $decoded=[string]$record.content }
+    $lines=@($decoded -split '\r?\n')
     $start=if($Arguments.PSObject.Properties['startLine']){[int]$Arguments.startLine}else{1}
     $count=if($Arguments.PSObject.Properties['maxLines']){[int]$Arguments.maxLines}else{120}
     if($start -lt 1 -or $count -lt 1 -or $start -gt $lines.Count){throw 'Source line range is out of bounds.'}
     $count=[Math]::Min($count,200)
     $page=@($lines|Select-Object -Skip ($start-1) -First $count)
     $next=$start+$page.Count
-    SourceEnvelope $source @{id=$source.id;startLine=$start;endLine=($next-1);totalLines=$lines.Count;nextLine=$(if($next -le $lines.Count){$next}else{$null});text=($page -join [Environment]::NewLine)} ($next -le $lines.Count)
+    $data=@{id=$source.id;startLine=$start;endLine=($next-1);totalLines=$lines.Count;nextLine=$(if($next -le $lines.Count){$next}else{$null});text=($page -join [Environment]::NewLine)}
+    if ($record) {
+        $data.knowledge=@{}
+        foreach ($field in @('knowledgeId','projectId','title','description','applicability','category','tags','status','version','updatedAtUtc','sourceBindings','revalidation','classificationSource')) { $data.knowledge[$field]=Get-KnowledgeProperty $record $field }
+        $data.knowledge.freshness=$source.freshness; $data.knowledge.provenance=@($source.provenance)
+    }
+    SourceEnvelope $source $data ($next -le $lines.Count)
 }
 function Get-McpToolErrorClass([string] $Message) {
     if($Message -match '(?i)(artifact|source|tool) is not (public|allowed) for this role|MCP session .*?(integrity|binding|lease|task)|MCP session agent is not actively running|requested path escapes task root|(artifact|source|context pack) revision changed|MCP role call limit|MCP response exceeds'){
@@ -104,6 +143,6 @@ function ToolResult($Name,$ToolArguments) {
  WriteMetric 'succeeded' $Name $started.ElapsedMilliseconds ([Text.Encoding]::UTF8.GetByteCount($text)) $null $script:requestBytes ([string]$value.revision);@{content=@(@{type='text';text=$text});isError=$false}
  } catch {WriteMetric 'failed' $Name $started.ElapsedMilliseconds 0 (Get-McpToolErrorClass $_.Exception.Message) $script:requestBytes;throw}
 }
-$tools=@(); foreach($tool in @($session.allowedTools)){ $tools += @{name=$tool;description=$(switch($tool){'get_context_pack'{'Read accepted knowledge, held scope and role-filtered artifact summaries first.'};'list_knowledge'{'Find global and task-repository knowledge; query matches source IDs. Paginate with offset/limit.'};'list_skills'{'List skills allowed for this role and task repository. Paginate with offset/limit.'};'read_knowledge'{'Read a catalog knowledge ID using name, startLine and maxLines; follow nextLine when truncated.'};'read_skill'{'Read a catalog skill ID using name, startLine and maxLines; follow nextLine when truncated.'};default{'Task-scoped read-only ecosystem data.'}});inputSchema=@{type='object';properties=@{name=@{type='string'};query=@{type='string'};offset=@{type='integer';minimum=0};limit=@{type='integer';minimum=1;maximum=50};startLine=@{type='integer';minimum=1};maxLines=@{type='integer';minimum=1;maximum=200}};additionalProperties=$false}} }
+$tools=@(); foreach($tool in @($session.allowedTools)){ $tools += @{name=$tool;description=$(switch($tool){'get_context_pack'{'Read accepted knowledge, held scope and role-filtered artifact summaries first.'};'list_knowledge'{'Find scoped knowledge by content, projectId, category, tags (all), freshness and status. Includes legacy source IDs. Paginate with offset/limit.'};'list_skills'{'List skills allowed for this role and task repository. Paginate with offset/limit.'};'read_knowledge'{'Read a catalog knowledge ID using name, startLine and maxLines; follow nextLine when truncated.'};'read_skill'{'Read a catalog skill ID using name, startLine and maxLines; follow nextLine when truncated.'};default{'Task-scoped read-only ecosystem data.'}});inputSchema=@{type='object';properties=@{projectId=@{type='string'};category=@{type='string';enum=@('architecture & design','coding standards and practices','business')};tags=@{type='array';items=@{type='string'}};freshness=@{type='string'};status=@{type='string'};name=@{type='string'};query=@{type='string'};offset=@{type='integer';minimum=0};limit=@{type='integer';minimum=1;maximum=50};startLine=@{type='integer';minimum=1};maxLines=@{type='integer';minimum=1;maximum=200}};additionalProperties=$false}} }
 $script:requestBytes=0
-while(($line=[Console]::In.ReadLine()) -ne $null){$id=$null;try{$script:requestBytes=[Text.Encoding]::UTF8.GetByteCount($line);$request=$line|ConvertFrom-Json;$id=if($request.PSObject.Properties['id']){$request.id}else{$null};switch([string]$request.method){'initialize'{Reply @{jsonrpc='2.0';id=$id;result=@{protocolVersion='2024-11-05';capabilities=@{tools=@{}};serverInfo=@{name='ecosystem-read';version='1.2.0'}}}}'notifications/initialized'{}'tools/list'{Reply @{jsonrpc='2.0';id=$id;result=@{tools=$tools}}}'tools/call'{Reply @{jsonrpc='2.0';id=$id;result=(ToolResult $request.params.name $request.params.arguments)}}default{Reply @{jsonrpc='2.0';id=$id;error=@{code=-32601;message='Method not found'}}}}}catch{Reply @{jsonrpc='2.0';id=$id;error=@{code=-32603;message=$_.Exception.Message}}}}
+while(($line=[Console]::In.ReadLine()) -ne $null){$id=$null;try{$script:requestBytes=[Text.Encoding]::UTF8.GetByteCount($line);$request=$line|ConvertFrom-Json;$id=if($request.PSObject.Properties['id']){$request.id}else{$null};switch([string]$request.method){'initialize'{Reply @{jsonrpc='2.0';id=$id;result=@{protocolVersion='2024-11-05';capabilities=@{tools=@{}};serverInfo=@{name='ecosystem-read';version='1.3.0'}}}}'notifications/initialized'{}'tools/list'{Reply @{jsonrpc='2.0';id=$id;result=@{tools=$tools}}}'tools/call'{Reply @{jsonrpc='2.0';id=$id;result=(ToolResult $request.params.name $request.params.arguments)}}default{Reply @{jsonrpc='2.0';id=$id;error=@{code=-32601;message='Method not found'}}}}}catch{Reply @{jsonrpc='2.0';id=$id;error=@{code=-32603;message=$_.Exception.Message}}}}

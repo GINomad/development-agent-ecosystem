@@ -1,0 +1,185 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Project knowledge catalog",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "generatedAtUtc",
+    "categories",
+    "tags",
+    "entries",
+    "coverage"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1.0"
+    },
+    "generatedAtUtc": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "categories": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "count"
+        ]
+      }
+    },
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "knowledgeId",
+          "projectId",
+          "title",
+          "description",
+          "applicability",
+          "category",
+          "tags",
+          "classificationSource",
+          "status",
+          "kind",
+          "version",
+          "fingerprint",
+          "updatedAtUtc",
+          "freshness",
+          "recordPath",
+          "history",
+          "provenance",
+          "sourceBindings"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^kn-[a-f0-9]{24}$"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "category": {
+            "enum": [
+              "architecture & design",
+              "coding standards and practices",
+              "business"
+            ]
+          },
+          "tags": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string"
+            }
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "freshness": {
+            "enum": [
+              "unvalidated",
+              "unreviewed",
+              "metadata-missing",
+              "review-due",
+              "source-missing",
+              "superseded"
+            ]
+          },
+          "history": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": [
+                "version",
+                "fingerprint",
+                "updatedAtUtc",
+                "title",
+                "category",
+                "tags",
+                "recordPath",
+                "source"
+              ],
+              "properties": {
+                "version": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "fingerprint": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "updatedAtUtc": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "category": {
+                  "enum": [
+                    "architecture & design",
+                    "coding standards and practices",
+                    "business"
+                  ]
+                },
+                "tags": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "recordPath": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "object",
+                  "required": [
+                    "path",
+                    "sha256",
+                    "relativePath",
+                    "taskId",
+                    "discussionIds",
+                    "revision",
+                    "published"
+                  ]
+                }
+              }
+            }
+          },
+          "provenance": {
+            "type": "array",
+            "minItems": 1
+          }
+        }
+      }
+    },
+    "coverage": {
+      "type": "object",
+      "required": [
+        "sourceFiles",
+        "entryCount",
+        "newVersions",
+        "issueCount",
+        "issues"
+      ]
+    }
+  }
+}

@@ -182,6 +182,21 @@ if ($ArtifactName -eq 'knowledge-update.json') {
     if ([string]$knowledge.taskId -ne $TaskId) { throw "knowledge-update.json must identify task '$TaskId'." }
     Assert-RequiredProperties -Document $knowledge.humanReadable -Names @('audience') -Label 'knowledge-update.json humanReadable'
     if ([string]::IsNullOrWhiteSpace([string]$knowledge.humanReadable.audience)) { throw 'knowledge-update.json humanReadable requires a reader audience.' }
+    if ($knowledge.PSObject.Properties['schemaVersion']) {
+        if ([string]$knowledge.schemaVersion -ne '2.0') { throw 'Unsupported knowledge-update schemaVersion.' }
+        foreach ($entry in @($knowledge.entries)) {
+            Assert-RequiredProperties -Document $entry -Names @('id','status','statement','source','revision','observedAtUtc','observedBy','targetPath','owner','sourceBindings','revalidation','title','description','applicability','category','tags','discussionIds') -Label 'Knowledge catalog entry'
+            foreach ($field in @('title','description','applicability')) { if ([string]::IsNullOrWhiteSpace([string]$entry.$field)) { throw "Knowledge entry requires $field." } }
+            if ([string]$entry.category -notin @('architecture & design','coding standards and practices','business')) { throw 'Unsupported knowledge category.' }
+            if (@($entry.tags | Where-Object { [string]::IsNullOrWhiteSpace([string]$_) -or ([string]$_).Length -gt 80 }).Count -or @($entry.tags | Select-Object -Unique).Count -ne @($entry.tags).Count) { throw 'Knowledge tags must be unique non-empty strings of at most 80 characters.' }
+            if ([string]::IsNullOrWhiteSpace([string]$entry.owner) -or -not @($entry.sourceBindings).Count) { throw 'Knowledge catalog entries require an owner and exact source bindings.' }
+            foreach ($binding in @($entry.sourceBindings)) {
+                Assert-RequiredProperties -Document $binding -Names @('repositoryId','path','revision') -Label 'Knowledge source binding'
+                foreach ($field in @('repositoryId','path','revision')) { if ([string]::IsNullOrWhiteSpace([string]$binding.$field)) { throw 'Knowledge source bindings must be non-empty.' } }
+            }
+            Assert-RequiredProperties -Document $entry.revalidation -Names @('lastVerifiedAtUtc','triggers') -Label 'Knowledge revalidation'
+        }
+    }
     $eligible = @(Get-EligibleKnowledgeEntries -Knowledge $knowledge -Label 'knowledge-update.json')
     $documented = @(Assert-DocumentationUpdates -Presentation $knowledge.humanReadable -UpdatesPropertyName 'updates' -Label 'knowledge-update.json humanReadable')
     Assert-ExactKnowledgeIds -Expected @($eligible | ForEach-Object { [string]$_.id }) -Actual @($documented | ForEach-Object { [string]$_.knowledgeId }) -Label 'knowledge-update.json humanReadable'

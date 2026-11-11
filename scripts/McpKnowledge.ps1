@@ -1,14 +1,10 @@
 Set-StrictMode -Version Latest
+. (Join-Path $PSScriptRoot 'KnowledgeCatalog.ps1')
 
 function Assert-McpSourcePath {
     param([Parameter(Mandatory)][string] $Path)
-    $item = Get-Item -LiteralPath ([IO.Path]::GetFullPath($Path)) -Force -ErrorAction Stop
-    while ($item) {
-        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'MCP sources must not traverse reparse points.' }
-        $parent = Split-Path -Parent $item.FullName
-        if (-not $parent -or $parent -eq $item.FullName) { break }
-        $item = Get-Item -LiteralPath $parent -Force -ErrorAction Stop
-    }
+    try { Assert-KnowledgePath -Path $Path }
+    catch { if ($_.Exception.Message -match 'reparse points') { throw 'MCP sources must not traverse reparse points.' }; throw }
 }
 
 function Get-McpKnowledgeSources {
@@ -37,6 +33,16 @@ function Get-McpKnowledgeSources {
             if ($relative -match '(^|/)skills/') { continue }
             Add-Source ($root.id+'/'+$relative) 'knowledge' $file.FullName
         }
+    }
+    $catalog = Get-KnowledgeCatalog -Config $Config -CodexHome $CodexHome
+    $scopedProjects = @('global') + @($Config.projects | Where-Object { $_.enabled -and @($_.repositoryIds | Where-Object { $_ -in $RepositoryIds }).Count } | ForEach-Object { [string]$_.id })
+    foreach ($entry in @(Find-KnowledgeEntries -Catalog $catalog -ProjectIds $scopedProjects)) {
+        $catalogRoot = [IO.Path]::GetFullPath((Get-KnowledgeCatalogRoot $Config $CodexHome)).TrimEnd('\','/')
+        $path = [IO.Path]::GetFullPath((Join-Path $catalogRoot $entry.recordPath))
+        if (-not $path.StartsWith($catalogRoot+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) { throw 'Knowledge path escapes catalog.' }
+        if (-not (Test-Path -LiteralPath $path)) { continue }
+        Assert-McpSourcePath -Path $path
+        $sources.Add([ordered]@{id=('entry/'+$entry.id);kind='knowledge';path=$path;sha256=(Get-EcosystemFileSha256 -Path $path);knowledgeId=$entry.knowledgeId;projectId=$entry.projectId;title=$entry.title;description=$entry.description;category=$entry.category;tags=@($entry.tags);freshness=$entry.freshness;status=$entry.status;version=$entry.version;provenance=@($entry.provenance)})
     }
     $skillPaths = @($agent.skillPaths | ForEach-Object { Resolve-EcosystemPath -Value ([string]$_) -Config $Config -CodexHome $CodexHome })
     $skillPaths += @(& (Join-Path $PSScriptRoot 'Get-ProjectSkillPaths.ps1') -Config $Config -AgentId $AgentId -RepositoryIds $RepositoryIds -CodexHome $CodexHome)

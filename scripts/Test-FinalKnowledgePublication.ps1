@@ -54,6 +54,17 @@ foreach ($binding in @(@{ Property='workflowAttemptId'; AgentProperty='workflowA
     if ($binding.AgentProperty -and (-not $task.PSObject.Properties[$binding.AgentProperty] -or [string]$task.$($binding.AgentProperty) -ne 'knowledge_keeper')) { return New-FinalPublicationDecision $false "knowledge-publication-binding-mismatch:$($binding.Property)" $outcome $summarySha256 }
     if (@($outcome.evidence) -notcontains ($binding.Prefix + [string]$task.$($binding.Property))) { return New-FinalPublicationDecision $false "knowledge-publication-binding-mismatch:$($binding.Property)" $outcome $summarySha256 }
 }
+if (@($outcome.evidence) -contains 'knowledge-catalog-required:1.0') {
+    $knowledgePath=Join-Path $taskRoot 'knowledge-update.json'
+    if (-not (Test-Path -LiteralPath $knowledgePath)) { return New-FinalPublicationDecision $false 'indexed-knowledge-artifact-missing' $outcome $summarySha256 }
+    $knowledgeHash=Get-EcosystemFileSha256 -Path $knowledgePath
+    $indexReceipt=@($events | Where-Object {
+        [string]$_.type -eq 'knowledge-indexed' -and [string]$_.actor -eq 'knowledge_keeper' -and
+        @($_.evidence) -contains ("knowledge-outcome:$([string]$outcome.eventId)") -and
+        @($_.evidence) -contains ("knowledge-update-sha256:$knowledgeHash")
+    })
+    if (-not $indexReceipt.Count) { return New-FinalPublicationDecision $false 'knowledge-index-publication-missing' $outcome $summarySha256 }
+}
 $reopenedAtUtc = if ($task.PSObject.Properties['reopenedAtUtc']) { ConvertTo-UtcTimestamp $task.reopenedAtUtc } else { $null }
 if ($reopenedAtUtc -and $reopenedAtUtc -gt $outcomeAtUtc) { return New-FinalPublicationDecision $false 'task-reopened-after-publication' $outcome $summarySha256 }
 $acknowledged = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)

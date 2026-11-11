@@ -47,6 +47,8 @@ foreach($project in @($projects|Select-Object -Skip 1)){$project.domainKnowledge
 $repositoryId=[string]$projects[0].repositoryIds[0]
 $roles=if($PSBoundParameters.ContainsKey('Roles')){@($Roles)}else{@($config.agents|ForEach-Object{[string]$_.id})}
 foreach($role in $roles){Assert-That ($role -in @($config.agents|ForEach-Object{[string]$_.id})) "Unknown fixture role '$role'."}
+. (Join-Path $root 'scripts/KnowledgeCatalog.ps1')
+Update-KnowledgeCatalog -Config $config | Out-Null
 $totalCalls=0
 foreach($role in $roles){
     $taskId='task-mcp-'+$role
@@ -133,6 +135,16 @@ foreach($role in $roles){
         Assert-That ($entry2.data.text -match 'Use evidence' -and $entry2.data.text -notmatch '# Standards') 'Knowledge continuation returned the wrong lines.'
         $oversizedRead=Rpc 'read_knowledge' @{name='global/oversized.md';startLine=1;maxLines=1000}
         Assert-That ($oversizedRead.data.startLine -eq 1 -and $oversizedRead.data.endLine -eq 200 -and $oversizedRead.data.nextLine -eq 201 -and $oversizedRead.truncated) 'Oversized source request was not safely capped and paginated.'
+        $indexed=Rpc 'list_knowledge' @{projectId=[string]$projects[0].id;category='business';tags=@('project-knowledge');query='Only the scoped project'}
+        Assert-That ($indexed.data.total -eq 1 -and $indexed.data.items[0].id -like 'entry/*') 'Indexed fulltext/category/tag query failed.'
+        $privateIndex=Rpc 'list_knowledge' @{projectId=[string]$projects[1].id}
+        Assert-That ($privateIndex.data.total -eq 0) 'MCP project filter escaped its task scope.'
+        $indexedRead=Rpc 'read_knowledge' @{name=$indexed.data.items[0].id;maxLines=2}
+        Assert-That ($indexedRead.data.text -match 'Only the scoped project' -and $indexedRead.data.knowledge.freshness -eq 'unreviewed' -and $indexedRead.data.knowledge.version -eq 1) 'Indexed read lost readable content or source validation state.'
+        [IO.File]::AppendAllText((Join-Path $projectRoot 'domain.md'),'Changed.')
+        $staleIndex=Rpc 'read_knowledge' @{name=$indexed.data.items[0].id}
+        Assert-That ($staleIndex.error.message -match 'Source revision changed') 'Indexed read served a changed original source under its old revision.'
+        [IO.File]::WriteAllText((Join-Path $projectRoot 'domain.md'),'Only the scoped project.')
         $skills=Rpc 'list_skills' @{}
         Assert-That ($skills.data.items.Count -gt 0) "No skills supplied to $role."
         $readSkill=Rpc 'read_skill' @{name=$skill.id;maxLines=3}
@@ -155,20 +167,20 @@ foreach($role in $roles){
         $process.Dispose()
     }
     $metrics=@(Get-Content -LiteralPath (Join-Path $taskRoot 'mcp-metrics.jsonl')|ForEach-Object{$_|ConvertFrom-Json})
-    $expectedSucceeded=9;if($role -eq 'reviewer'){$expectedSucceeded+=3};if($role -eq 'developer'){$expectedSucceeded+=1}
-    $expectedFailed=5;if($role -eq 'reviewer'){$expectedFailed+=1};if($role -eq 'developer'){$expectedFailed+=2}
+    $expectedSucceeded=12;if($role -eq 'reviewer'){$expectedSucceeded+=3};if($role -eq 'developer'){$expectedSucceeded+=1}
+    $expectedFailed=6;if($role -eq 'reviewer'){$expectedFailed+=1};if($role -eq 'developer'){$expectedFailed+=2}
     Assert-That (@($metrics|Where-Object status -eq 'succeeded').Count -eq $expectedSucceeded -and @($metrics|Where-Object status -eq 'failed').Count -eq $expectedFailed) "Real MCP call accounting failed for $role."
     $knowledgeMetrics=@(Get-Content -LiteralPath (Join-Path $taskRoot 'knowledge-usage.jsonl')|ForEach-Object{$_|ConvertFrom-Json})
-    Assert-That ($knowledgeMetrics.Count -eq 4 -and @($knowledgeMetrics|Where-Object{[string]$_.accessMode -ne 'read' -or -not $_.sourceRevision}).Count -eq 0) 'Actual MCP knowledge and skill reads were not recorded with source revisions.'
+    Assert-That ($knowledgeMetrics.Count -eq 5 -and @($knowledgeMetrics|Where-Object{[string]$_.accessMode -ne 'read' -or -not $_.sourceRevision}).Count -eq 0) 'Actual MCP knowledge and skill reads were not recorded with source revisions.'
     $summary=& (Join-Path $root 'scripts\Get-McpTranscriptSummary.ps1') -Path (Join-Path $taskRoot 'workflow-claude.jsonl') -AttemptId $attemptId
     Assert-That ($summary.CallCount -eq ($expectedSucceeded+$expectedFailed) -and $summary.SucceededCallCount -eq $expectedSucceeded -and @($summary.TransportFailedServers).Count -eq 0) 'Provider-independent accounting failed or a bounded source rejection incorrectly tripped server recovery.'
     if($role -in @('reviewer','developer')){Assert-That ('ecosystem-read' -in @($summary.AccessDeniedServers)) 'An access or stale-context denial was not classified as non-transport evidence.'}
     $clientLog=Join-Path $taskRoot 'workflow-codex.jsonl'
     $clientEntries=@(@{type='ecosystem-workflow-run';attemptId=$attemptId})
-    for($failure=0;$failure -lt 8;$failure++){$clientEntries+=@{type='item.completed';item=@{type='mcp_tool_call';server='ecosystem-read';status='failed'}}}
+    for($failure=0;$failure -lt ($expectedFailed+1);$failure++){$clientEntries+=@{type='item.completed';item=@{type='mcp_tool_call';server='ecosystem-read';status='failed'}}}
     [IO.File]::WriteAllLines($clientLog,@($clientEntries|ForEach-Object{$_|ConvertTo-Json -Depth 5 -Compress}))
     $clientSummary=& (Join-Path $root 'scripts\Get-McpTranscriptSummary.ps1') -Path $clientLog -AttemptId $attemptId
-    Assert-That ('ecosystem-read' -in @($clientSummary.TransportFailedServers) -and $clientSummary.CallCount -eq ($expectedSucceeded+8)) 'A client-side transport failure was hidden by earlier server metrics.'
+    Assert-That ('ecosystem-read' -in @($clientSummary.TransportFailedServers) -and $clientSummary.CallCount -eq ($expectedSucceeded+$expectedFailed+1)) 'A client-side transport failure was hidden by earlier server metrics.'
     $roleMetric=& (Join-Path $root 'scripts\Write-RoleAttemptMetric.ps1') -TaskRoot $taskRoot -TaskId $taskId -AgentId $role -RunId $runId -LeaseId $leaseId -AttemptId $attemptId -ConfiguredMode mcp -EffectiveMode mcp-with-tool-fallback -Status succeeded -DurationMs 10 -McpCallCount 10 -McpSucceededCallCount 7 -FallbackUsed -FallbackReasons @('read_knowledge: source revision changed')
     Assert-That ($roleMetric.Record.fallbackUsed -and $roleMetric.Record.fallbackReasons.Count -eq 1 -and $roleMetric.Record.server -eq 'ecosystem-read') 'Fallback reason or MCP server attribution was lost from role metrics.'
     $totalCalls+=$metrics.Count

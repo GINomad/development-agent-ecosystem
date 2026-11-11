@@ -160,6 +160,8 @@ if ($AgentId -eq 'reviewer') {
     $publicationEvidence.Add([string]$snapshot.SnapshotPath)
 }
 
+if ($AgentId -eq 'knowledge_keeper') { $publicationEvidence.Add('knowledge-catalog-required:1.0') }
+
 $primaryArtifact = if ($validated.Count) { $validated[$validated.Count - 1] } else { $null }
 if ($isPartialKnowledgePublication) {
     & (Join-Path $PSScriptRoot 'Add-TaskEvent.ps1') -TaskId $TaskId -Actor knowledge_keeper -Type knowledge-updated -Summary 'Knowledge Keeper published verified partial project-local knowledge; final task publication remains gated.' -Artifact (Join-Path $taskRoot 'knowledge-update.json') -Evidence (@('knowledge-publication:partial','task-summary:not-created','final-publication:deferred',"knowledge-update-sha256:$knowledgeUpdateSha256") + @($executionBindingEvidence) | Select-Object -Unique) -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
@@ -178,6 +180,19 @@ if ([bool]$config.workflow.automaticContinuation.enabled -and ($AgentId -in @('o
 }
 $continuationEvidence = if ($continuationRequest) { @("continuation-event:$([string]$continuationRequest.eventId)") } else { @() }
 $event = & (Join-Path $PSScriptRoot 'Add-TaskEvent.ps1') -TaskId $TaskId -Actor $AgentId -Type agent-result -Summary $Summary -Artifact $primaryArtifact -Evidence (@($validated) + @($publicationEvidence) + @($Evidence) + @($executionBindingEvidence) + $continuationEvidence | Select-Object -Unique) -ConfigPath $ConfigPath -CodexHome $CodexHome
+if ($AgentId -eq 'knowledge_keeper') {
+    try {
+        # Only exact-hash, durably published outcomes enter the shared index.
+        # Final closure additionally requires the matching indexing receipt.
+        $catalogPublication = & (Join-Path $PSScriptRoot 'Update-KnowledgeCatalog.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome -PublicationTaskId $TaskId -PublicationSha256 $knowledgeUpdateSha256
+        & (Join-Path $PSScriptRoot 'Add-TaskEvent.ps1') -TaskId $TaskId -Actor knowledge_keeper -Type knowledge-indexed -Summary 'Published knowledge is available in the project catalog.' -Artifact (Join-Path $taskRoot 'knowledge-update.json') -Evidence @("knowledge-outcome:$([string]$event.eventId)","knowledge-update-sha256:$knowledgeUpdateSha256",'knowledge-catalog-version:1.0') -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
+    }
+    catch {
+        $catalogError=$_
+        & (Join-Path $PSScriptRoot 'Set-AgentTaskStatus.ps1') -TaskId $TaskId -AgentId knowledge_keeper -AgentStatus failed -Stage knowledge_index_failed -Message 'Knowledge was published, but indexing failed. Final closure remains blocked; retry Knowledge Keeper publication.' -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
+        throw $catalogError
+    }
+}
 $checkpointPath = Join-Path (Join-Path $taskRoot 'agent-checkpoints') "$AgentId.json"
 if (Test-Path -LiteralPath $checkpointPath -PathType Leaf) {
     $checkpoint = Get-Content -LiteralPath $checkpointPath -Raw -Encoding UTF8 | ConvertFrom-Json
