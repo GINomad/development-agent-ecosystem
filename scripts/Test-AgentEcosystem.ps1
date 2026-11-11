@@ -29,7 +29,8 @@ function Add-Check {
 }
 $atomicWriteFixture = Join-Path $OutputRoot ('atomic-write-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $atomicWriteFixture -Force | Out-Null
-Add-Type -TypeDefinition @'
+if ($null -eq ('AtomicWriteTestHelper' -as [type])) {
+    Add-Type -TypeDefinition @'
 using System;
 using System.IO;
 using System.Threading;
@@ -39,6 +40,7 @@ public static class AtomicWriteTestHelper {
     }
 }
 '@
+}
 try {
     $atomicWriteTarget = Join-Path $atomicWriteFixture 'target.json'
     Write-Utf8NoBom -Path $atomicWriteTarget -Content 'before'
