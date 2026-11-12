@@ -226,6 +226,7 @@ function Update-CurrentWorkspaceLeaseHeartbeat {
     & $heartbeatScriptPath -TaskId $heartbeatTaskId -RunId $heartbeatRunId -LeaseId $heartbeatLeaseId -ConfigPath $HeartbeatConfigPath -CodexHome $CodexHome | Out-Null
 }
 try {
+$roleAttemptId = [guid]::NewGuid().ToString('N')
 Update-CurrentWorkspaceLeaseHeartbeat -HeartbeatConfigPath $ConfigPath
 $workspaceRecords = @($workspaceLease.Workspaces)
 if (-not $workspaceRecords.Count) { throw "Workspace lease for task '$TaskId' returned no repositories." }
@@ -263,7 +264,7 @@ $bootstrap = Invoke-EcosystemFileLock -LockPath $bootstrapLockPath -TimeoutSecon
     if (-not (Test-Path -LiteralPath $standardsPath -PathType Leaf)) { throw "Configured global coding standards were not found: $standardsPath" }
     $codexSelected=@($config.agents|Where-Object{[string]$_.provider -eq 'codex'}).Count -gt 0
     if($codexSelected){
-        $syncParameters = @{ TaskRoot=$task.TaskRoot; RunId=$ExecutionRunId; ConfigPath=$ConfigPath; CodexHome=$CodexHome }
+        $syncParameters = @{ TaskRoot=$task.TaskRoot; RunId=$ExecutionRunId; InvocationId=$roleAttemptId; ConfigPath=$ConfigPath; CodexHome=$CodexHome }
         if ($ElevatedApproved) { $syncParameters.IncludeHostCompatibilityProfile = $true }
         $syncResult = & (Join-Path $PSScriptRoot 'New-AgentLaunchBundle.ps1') @syncParameters
     }else{
@@ -339,7 +340,6 @@ if (Test-Path -LiteralPath $workflowRoutingPath -PathType Leaf) {
 }
 $agentWorkingDirectory = Resolve-AgentWorkingDirectory -ProductWorkspace $Workspace -AgentId $executedAgentId -WorkflowExecutionMode $workflowRouteExecutionMode
 $ecosystemWorkingDirectorySelected = $agentWorkingDirectory.Equals([IO.Path]::GetFullPath((Get-EcosystemRoot)), [StringComparison]::OrdinalIgnoreCase)
-$roleAttemptId = [guid]::NewGuid().ToString('N')
 $contextPack = $null
 if (-not $PrepareOnly) {
     # The context pack is a generated recipient envelope, never an immutable

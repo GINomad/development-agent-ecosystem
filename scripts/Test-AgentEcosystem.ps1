@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [string] $ConfigPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'config\agents.json'),
-    [string] $OutputRoot = (& (Join-Path $PSScriptRoot 'New-HealthValidationOutputRoot.ps1')),
+    [string] $OutputRoot,
     [string] $CodexHome
 )
 
@@ -14,6 +14,12 @@ $suiteGitConfig = ([string](& git -C $root rev-parse --git-path config)).Trim()
 if ($LASTEXITCODE -ne 0) { throw 'Unable to resolve ecosystem Git configuration for isolation checks.' }
 if (-not [IO.Path]::IsPathRooted($suiteGitConfig)) { $suiteGitConfig = Join-Path $root $suiteGitConfig }
 $suiteGitConfigHash = Get-EcosystemFileSha256 -Path $suiteGitConfig
+if ([string]::IsNullOrWhiteSpace($OutputRoot)) {
+    $OutputRoot = & (Join-Path $PSScriptRoot 'New-HealthValidationOutputRoot.ps1')
+}
+else {
+    $OutputRoot = & (Join-Path $PSScriptRoot 'New-HealthValidationOutputRoot.ps1') -BaseRoot $OutputRoot
+}
 $OutputRoot = [IO.Path]::GetFullPath($OutputRoot)
 $config = Get-EcosystemConfig -ConfigPath $ConfigPath -CodexHome $CodexHome
 $codexSelected = @($config.agents|Where-Object{[string]$_.provider -eq 'codex'}).Count -gt 0
@@ -2646,6 +2652,15 @@ $healthValidationBase = Join-Path $OutputRoot 'h'
 $healthValidationRootOne = [string](& $healthValidationRootGenerator -BaseRoot $healthValidationBase)
 $healthValidationRootTwo = [string](& $healthValidationRootGenerator -BaseRoot $healthValidationBase)
 if ($healthValidationRootOne -eq $healthValidationRootTwo -or -not $healthValidationRootOne.StartsWith(([IO.Path]::GetFullPath($healthValidationBase).TrimEnd('\','/') + [IO.Path]::DirectorySeparatorChar), [StringComparison]::OrdinalIgnoreCase)) { throw 'Health validation roots are not short, unique owned children of their base root.' }
+$null = New-Item -ItemType Directory -Path $healthValidationRootOne,$healthValidationRootTwo -Force
+$heldLockPath = Join-Path $healthValidationRootOne 'index.lock'
+$heldLock = [IO.File]::Open($heldLockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+try {
+    $independentFixture = Join-Path $healthValidationRootTwo 'independent-fixture.txt'
+    Write-Utf8NoBom -Path $independentFixture -Content 'independent validation root'
+    if (-not (Test-Path -LiteralPath $independentFixture -PathType Leaf)) { throw 'A held lock in one validation root blocked an independent fixture root.' }
+}
+finally { $heldLock.Dispose() }
 $healthReviewVerification = & (Join-Path $root 'tests\Test-ReviewVerification.ps1') -ConfigPath $ConfigPath -OutputRoot $healthValidationRootOne
 $healthDeepReviewHistory = Get-ChildItem -LiteralPath $healthReviewVerification.OutputRoot -Recurse -File -Filter 'review-*.json' | Sort-Object { $_.FullName.Length } -Descending | Select-Object -First 1
 if (-not $healthDeepReviewHistory -or $healthDeepReviewHistory.FullName.Length -ge 260) { throw 'Health validation root does not leave a safe budget for the actual nested review-history fixture.' }
