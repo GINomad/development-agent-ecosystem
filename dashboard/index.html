@@ -7,21 +7,37 @@
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
+  <a class="skip-link" href="#workflows">Skip to workflows</a>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="Agent Desk home"><span class="brand-mark" aria-hidden="true">a<span>·</span></span> Agent Desk</a>
+    <span class="topbar-label">DEVELOPMENT AGENT ECOSYSTEM</span>
+    <nav aria-label="Main navigation"><a href="/" aria-current="page">Workspace</a><a href="/knowledge">Knowledge ↗</a><a href="/analytics">Analytics ↗</a></nav>
+  </header>
   <main class="shell">
     <header class="hero">
       <div>
-        <p class="eyebrow">DEVELOPMENT AGENT ECOSYSTEM</p>
-        <h1>Development Agent Desk</h1>
-        <p class="lede">One entry point for tasks, Reviewer-agent notes, and the complete delivery workflow.</p>
+        <p class="eyebrow">YOUR DELIVERY WORKSPACE</p>
+        <h1>A clear view of your work.</h1>
+        <p class="lede">Follow your agents, review progress, and move the next task forward.</p>
       </div>
-      <div class="status-pill" id="connectionStatus">Connecting...</div>
+      <div class="status-pill" id="connectionStatus" role="status" aria-live="polite">Connecting...</div>
     </header>
 
-    <section class="card primary-card">
+    <section class="workspace-context" aria-label="Workspace project">
+      <label>
+        Project
+        <select id="projectPicker" aria-describedby="projectHint"></select>
+      </label>
+      <p class="hint" id="projectHint">Domain knowledge is shared only by repositories in the selected project.</p>
+    </section>
+
+    <details class="card primary-card" id="newWorkflow">
+      <summary class="workflow-launcher"><span class="launcher-icon" aria-hidden="true">+</span><span><strong>Start a new workflow</strong><span>Choose a project, add a task, and let your agents take it from here.</span></span><span class="launcher-action">Configure workflow <span aria-hidden="true">⌄</span></span></summary>
+      <div class="workflow-form">
       <div class="section-heading">
         <div>
-          <p class="step">01 - OPERATION MODE</p>
-          <h2>What should the ecosystem work on?</h2>
+          <p class="step">NEW WORKFLOW</p>
+          <h2>What are we working on?</h2>
         </div>
         <div class="segmented" role="group" aria-label="Operation mode">
           <button type="button" class="active" data-mode="manual">Manual</button>
@@ -29,11 +45,8 @@
         </div>
       </div>
 
-      <label>
-        Project
-        <select id="projectPicker" aria-describedby="projectHint"></select>
-      </label>
-      <p class="hint" id="projectHint">Domain knowledge is shared only by repositories in the selected project.</p>
+      <div class="workflow-scope">
+
 
       <div class="repository-field">
         <span class="field-label" id="repositoryLabel">Repositories</span>
@@ -44,6 +57,7 @@
         <p class="hint">Only repositories belonging to the selected project are available. The first selected repository is the primary workspace.</p>
       </div>
 
+      </div>
       <div id="manualFields">
         <label>
           Task
@@ -59,7 +73,7 @@
         The agents will load every active task assigned to the configured user and process up to the limit defined in JSON.
       </div>
 
-      <label>
+      <label class="workflow-instruction">
         Additional instruction <span class="optional">optional</span>
         <textarea id="instruction" rows="3" placeholder="Context for this run only"></textarea>
       </label>
@@ -68,14 +82,15 @@
         <button class="button primary" id="startWorkflow">Start workflow</button>
         <button class="button secondary" id="loadTasks">Show assigned tasks</button>
       </div>
-    </section>
+      </div>
+    </details>
 
-    <section class="card task-monitor-card">
+    <section class="card task-monitor-card" id="workflows" aria-labelledby="workflowsTitle">
       <div class="section-heading">
         <div>
-          <p class="step">02 - LIVE WORKFLOWS</p>
-          <h2>Task status and intervention</h2>
-          <p class="muted">Task history survives page reloads. Status is refreshed automatically at the configured interval.</p>
+          <p class="step">WORK IN PROGRESS</p>
+          <h2 id="workflowsTitle">Live workflows</h2>
+          <p class="muted">Your tasks, agents, and decisions — updated automatically.</p>
           <div class="capacity-status" id="capacityStatus">Scheduler capacity is loading...</div>
         </div>
         <div class="monitor-controls">
@@ -380,8 +395,8 @@
     <section class="card insights-card">
       <div class="section-heading">
         <div>
-          <p class="step">03 - ANALYTICS AND KNOWLEDGE</p>
-          <h2>Delivery telemetry and project knowledge</h2>
+          <p class="step">WORKSPACE INSIGHTS</p>
+          <h2>A little perspective on your progress</h2>
           <p class="muted" id="insightsScope">Loading insights for the selected project...</p>
         </div>
         <div class="monitor-controls">
@@ -427,7 +442,7 @@
 
     <div class="grid">
       <section class="card">
-        <p class="step">04 - REVIEWER NOTE</p>
+        <p class="step">REVIEW COLLABORATION</p>
         <h2>Send a note to the Reviewer agent</h2>
         <p class="muted">The note is added to the next review context together with active PR discussions.</p>
         <label>
@@ -445,7 +460,7 @@
       </section>
 
       <section class="card">
-        <p class="step">05 - TASK INBOX</p>
+        <p class="step">UP NEXT</p>
         <h2>Assigned tasks</h2>
         <div id="taskInbox" class="inbox empty">Select "Show assigned tasks" to load the inbox.</div>
       </section>
@@ -461,6 +476,7 @@
       </div>
       <pre id="activity" aria-live="polite">Ready.</pre>
     </section>
+    <footer class="workspace-footer"><span>Development Agent Ecosystem</span><span>One workspace. Shared knowledge. Clear next steps.</span></footer>
   </main>
   <script src="/api-client.js"></script>
   <script src="/app.js"></script>

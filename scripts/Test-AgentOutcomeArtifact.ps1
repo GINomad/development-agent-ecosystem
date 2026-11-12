@@ -411,9 +411,13 @@ if ($ArtifactName -eq 'review-result.json') {
                 $chainReview = Get-Content -LiteralPath $chainPath -Raw -Encoding UTF8 | ConvertFrom-Json
             }
             $priorVerificationPath = Join-Path $TaskRoot 'review-verification.json'
-            if (-not (Test-Path -LiteralPath $priorVerificationPath -PathType Leaf)) { throw 'Incremental reviewScope requires an independently passed prior full review.' }
+            if (-not (Test-Path -LiteralPath $priorVerificationPath -PathType Leaf)) { throw 'Incremental reviewScope requires an independently passed immediately prior review.' }
             $priorVerification = Get-Content -LiteralPath $priorVerificationPath -Raw -Encoding UTF8 | ConvertFrom-Json
-            if ([string]$priorVerification.verificationStatus -ne 'passed' -or [string]$priorVerification.reviewArtifactSha256 -ne [string]$chainSnapshot.sha256 -or [string]$priorVerification.reviewedRevision -ne [string]$chainReview.reviewedRevision) { throw 'Incremental reviewScope requires an independently passed prior full review bound to the exact full-chain artifact.' }
+            # The verifier artifact is necessarily for the immediately preceding review.  That
+            # review's SHA-linked scope is what carries the independently reviewed full anchor.
+            # Comparing the verifier directly to the older anchor makes a valid multi-step
+            # incremental chain impossible to publish.
+            if ([string]$priorVerification.verificationStatus -ne 'passed' -or [string]$priorVerification.reviewArtifactSha256 -ne [string]$priorSnapshot.sha256 -or [string]$priorVerification.reviewedRevision -ne [string]$priorReview.reviewedRevision) { throw 'Incremental reviewScope requires an independently passed immediately prior review bound to the exact preceding artifact.' }
             $priorRepositoryScopes = @($priorReview.reviewScope.repositories)
             $priorRepositoryIds = @($priorRepositoryScopes | ForEach-Object { [string]$_.repositoryId })
             $scopeRepositoryKey = @($scopeRepositoryIds | Sort-Object) -join '|'

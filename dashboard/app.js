@@ -2854,6 +2854,8 @@ document.querySelector('#loadTasks').addEventListener('click', async () => {
         document.querySelector('[data-mode="manual"]').click();
         document.querySelector('#taskSelector').value = item.url;
         document.querySelector('#taskId').value = `task-${item.id}`;
+        document.querySelector('#newWorkflow').open = true;
+        document.querySelector('#taskSelector').focus();
         log(`Selected task #${item.id}`);
       });
       inbox.append(button);

@@ -261,6 +261,16 @@ Assert-Throws -Pattern 'exact immediately preceding review artifact' -Action {
     & (Join-Path $root 'scripts\Test-AgentOutcomeArtifact.ps1') -TaskId $taskId -AgentId reviewer -ArtifactName 'review-result.json' -Path $reviewPath -TaskRoot $taskRoot
 }
 Write-JsonFile -Path $reviewPath -Value $reviewThree
+$staleAnchorVerification = $verifiedReviewOne | ConvertTo-Json -Depth 30 | ConvertFrom-Json
+Write-JsonFile -Path $verificationPath -Value $staleAnchorVerification
+Assert-Throws -Pattern 'immediately prior review bound to the exact preceding artifact' -Action {
+    & (Join-Path $root 'scripts\Test-AgentOutcomeArtifact.ps1') -TaskId $taskId -AgentId reviewer -ArtifactName 'review-result.json' -Path $reviewPath -TaskRoot $taskRoot
+}
+Write-JsonFile -Path $reviewPath -Value $reviewTwo
+$verifiedReviewTwo = New-Verification -Review $reviewTwo
+Write-JsonFile -Path $verificationPath -Value $verifiedReviewTwo
+& (Join-Path $root 'scripts\Test-AgentOutcomeArtifact.ps1') -TaskId $taskId -AgentId review_verifier -ArtifactName 'review-verification.json' -Path $verificationPath -TaskRoot $taskRoot
+Write-JsonFile -Path $reviewPath -Value $reviewThree
 & (Join-Path $root 'scripts\Test-AgentOutcomeArtifact.ps1') -TaskId $taskId -AgentId reviewer -ArtifactName 'review-result.json' -Path $reviewPath -TaskRoot $taskRoot
 & (Join-Path $root 'scripts\Save-ReviewArtifactSnapshot.ps1') -TaskId $taskId -ConfigPath $testConfigPath | Out-Null
 
