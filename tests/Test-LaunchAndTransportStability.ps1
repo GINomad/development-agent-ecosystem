@@ -42,8 +42,8 @@ $reused = & $bundleScript -TaskRoot $taskA -RunId 'run-aaaaaaaaaaaa' -ConfigPath
 if (-not $reused.Reused -or (Get-EcosystemFileSha256 -Path $a.ManifestPath) -ne $before -or [IO.File]::ReadAllText($sentinel) -ne 'user-owned-profile') { throw 'Bundle reuse rewrote immutable evidence or global profile.' }
 $bundleSource = Get-Content -LiteralPath $bundleScript -Raw -Encoding UTF8
 if ($bundleSource -match '\$fingerprint\s*=.*sourceProvenance\.Fingerprint') { throw 'Unrelated source-tree provenance still changes immutable launch-bundle identity.' }
-try { & $bundleScript -TaskRoot $taskA -RunId 'run-aaaaaaaaaaaa' -ConfigPath $bPath -CodexHome $testCodexHome -IncludeHostCompatibilityProfile | Out-Null; throw 'Changed bundle inputs accepted.' }
-catch { if ($_.Exception.Message -eq 'Changed bundle inputs accepted.') { throw } }
+$frozenReuse = & $bundleScript -TaskRoot $taskA -RunId 'run-aaaaaaaaaaaa' -ConfigPath $bPath -CodexHome $testCodexHome -IncludeHostCompatibilityProfile
+if (-not $frozenReuse.Reused -or $frozenReuse.Fingerprint -ne $a.Fingerprint -or $frozenReuse.ConfigSha256 -ne $a.ConfigSha256 -or (Get-EcosystemFileSha256 -Path $a.ManifestPath) -ne $before) { throw 'Same-run reuse did not preserve the original immutable launch bundle.' }
 Write-Utf8NoBom -Path $b.AgentFiles[0] -Content 'tampered'
 try { & $bundleScript -TaskRoot $taskB -RunId 'run-bbbbbbbbbbbb' -ConfigPath $bPath -CodexHome $testCodexHome -IncludeHostCompatibilityProfile | Out-Null; throw 'Tampered bundle accepted.' }
 catch { if ($_.Exception.Message -eq 'Tampered bundle accepted.') { throw } }
@@ -55,7 +55,7 @@ $manifest.agentFiles[0].sha256 = Get-EcosystemFileSha256 -Path $outside
 Write-Utf8NoBom -Path $a.ManifestPath -Content ($manifest|ConvertTo-Json -Depth 15)
 try { & $bundleScript -TaskRoot $taskA -RunId 'run-aaaaaaaaaaaa' -ConfigPath $aPath -CodexHome $testCodexHome -IncludeHostCompatibilityProfile | Out-Null; throw 'Escaped manifest accepted.' }
 catch { if ($_.Exception.Message -eq 'Escaped manifest accepted.') { throw } }
-$checks.Add('cross-config isolation; immutable reuse tolerates unrelated source provenance; content and manifest/path tampering; no global install')
+$checks.Add('cross-config isolation; immutable reuse preserves the original same-run snapshot; content and manifest/path tampering; no global install')
 
 $fixture = Join-Path $OutputRoot 'transport-fixture.ps1'
 $fixtureSource = @'

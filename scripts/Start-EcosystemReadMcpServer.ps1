@@ -92,6 +92,7 @@ function Read-SourcePage($Kind,$Arguments) {
         $data.knowledge=@{}
         foreach ($field in @('knowledgeId','projectId','title','description','applicability','category','tags','status','version','updatedAtUtc','sourceBindings','revalidation','classificationSource')) { $data.knowledge[$field]=Get-KnowledgeProperty $record $field }
         $data.knowledge.freshness=$source.freshness; $data.knowledge.provenance=@($source.provenance)
+        $data.knowledge.updatedAtUtc=ConvertTo-KnowledgeTimestamp $record.updatedAtUtc
     }
     SourceEnvelope $source $data ($next -le $lines.Count)
 }

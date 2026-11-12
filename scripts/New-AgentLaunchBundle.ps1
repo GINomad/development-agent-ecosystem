@@ -2,6 +2,7 @@
 param(
     [Parameter(Mandatory)][string] $TaskRoot,
     [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9._-]{12,128}$')][string] $RunId,
+    [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9._-]{12,128}$')][string] $InvocationId,
     [Parameter(Mandatory)][string] $ConfigPath,
     [string] $CodexHome,
     [switch] $IncludeHostCompatibilityProfile
@@ -12,7 +13,7 @@ Import-Module (Join-Path $PSScriptRoot 'AgentEcosystem.psm1') -Force
 $config = Get-EcosystemConfig -ConfigPath $ConfigPath -CodexHome $CodexHome
 $resolvedHome = Get-DefaultCodexHome -Override $CodexHome
 $root = Get-EcosystemRoot
-$bundleRoot = Join-Path $TaskRoot "execution-bundles\$RunId"
+$bundleRoot = Join-Path (Join-Path $TaskRoot "execution-bundles\$RunId") $InvocationId
 $sources = @(@($config.agents | ForEach-Object { @($_.promptPaths) + @($_.skillPaths) }) + @([string]$config.runtime.elevatedFallback.compatibilityPromptPath) | Where-Object { $_ } | Sort-Object -Unique | ForEach-Object {
     $path = Resolve-EcosystemPath -Value ([string]$_) -Config $config -CodexHome $resolvedHome
     [pscustomobject]@{ path=$path; sha256=Get-EcosystemFileSha256 -Path $path }
@@ -40,18 +41,14 @@ foreach ($agent in @($config.agents)) {
         $expectedProfiles[[string]$compatible.name] = Get-TextHash (New-AgentToml -Agent $compatible -Config $config -CodexHome $resolvedHome)
     }
 }
-# The immutable launch contract is limited to the generated profiles and the
-# configured prompt/skill sources they consume.  The broader source-tree
-# fingerprint remains useful provenance in the manifest, but is deliberately
-# not an input to bundle reuse: ordinary workflow progress may change an
-# unrelated ecosystem file between agents in one run.
-$fingerprint = Get-TextHash (($sources | ConvertTo-Json -Depth 5 -Compress) + '|' + $configHash + '|' + [bool]$IncludeHostCompatibilityProfile)
+$fingerprint = Get-TextHash (($sources | ConvertTo-Json -Depth 5 -Compress) + '|' + $configHash + '|' + [bool]$IncludeHostCompatibilityProfile + '|' + $sourceProvenance.Fingerprint)
 $manifestPath = Join-Path $bundleRoot 'manifest.json'
 $result = Invoke-EcosystemFileLock -LockPath ($bundleRoot + '.lock') -Action {
     $reused = Test-Path -LiteralPath $manifestPath -PathType Leaf
     if ($reused) {
         $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
-        if ([string]$manifest.fingerprint -ne $fingerprint) { throw 'Immutable agent launch bundle inputs changed for the same run.' }
+        if ([string]$manifest.fingerprint -ne $fingerprint) { throw 'Immutable agent launch bundle inputs changed for the same invocation.' }
+        if ([string]$manifest.invocationId -ne $InvocationId) { throw 'Immutable agent launch bundle invocation identity changed.' }
         if (@($manifest.agentFiles).Count -ne $expectedProfiles.Count) { throw 'Immutable agent launch bundle role set changed.' }
         $seen = @{}
         foreach ($file in @($manifest.agentFiles)) {
@@ -68,10 +65,10 @@ $result = Invoke-EcosystemFileLock -LockPath ($bundleRoot + '.lock') -Action {
         $revisionOutput = @(& git -C $root rev-parse HEAD 2>$null)
         $revision = if ($LASTEXITCODE -eq 0 -and $revisionOutput.Count) { [string]$revisionOutput[0] } else { $null }
         $files = @($sync.AgentFiles | ForEach-Object { [pscustomobject]@{ name=[IO.Path]::GetFileNameWithoutExtension($_); path=[string]$_; sha256=Get-EcosystemFileSha256 -Path ([string]$_) } })
-        $manifest = [pscustomobject][ordered]@{ schemaVersion=1; runId=$RunId; fingerprint=$fingerprint; configSha256=$configHash; ecosystemRevision=$revision; sourceTreeFingerprint=$sourceProvenance.Fingerprint; sourceWorktreeDirty=$sourceProvenance.Dirty; sourceFileCount=$sourceProvenance.FileCount; createdAtUtc=[DateTime]::UtcNow.ToString('o'); sources=$sources; agentFiles=$files }
+        $manifest = [pscustomobject][ordered]@{ schemaVersion=1; runId=$RunId; invocationId=$InvocationId; fingerprint=$fingerprint; configSha256=$configHash; ecosystemRevision=$revision; sourceTreeFingerprint=$sourceProvenance.Fingerprint; sourceWorktreeDirty=$sourceProvenance.Dirty; sourceFileCount=$sourceProvenance.FileCount; createdAtUtc=[DateTime]::UtcNow.ToString('o'); sources=$sources; agentFiles=$files }
         Write-Utf8NoBomAtomic -Path $manifestPath -Content (($manifest | ConvertTo-Json -Depth 12) + [Environment]::NewLine)
     }
     $overrides = @($manifest.agentFiles | ForEach-Object { 'agents.' + [string]$_.name + '.config_file=' + (ConvertTo-TomlString ([string]$_.path)) })
-    [pscustomobject]@{ OutputDirectory=$bundleRoot; Installed=$false; AgentFiles=@($manifest.agentFiles | ForEach-Object { [string]$_.path }); ManifestPath=$manifestPath; Fingerprint=$fingerprint; ConfigSha256=$configHash; Overrides=$overrides; Reused=[bool]$reused }
+    [pscustomobject]@{ OutputDirectory=$bundleRoot; Installed=$false; AgentFiles=@($manifest.agentFiles | ForEach-Object { [string]$_.path }); ManifestPath=$manifestPath; Fingerprint=[string]$manifest.fingerprint; ConfigSha256=[string]$manifest.configSha256; Overrides=$overrides; Reused=[bool]$reused }
 }
 $result
