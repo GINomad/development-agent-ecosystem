@@ -48,10 +48,16 @@ Assert-That ($first.coverage.entryCount -eq 5) "Expected 5 entries, got $($first
 Assert-That (@($first.entries|Where-Object knowledgeId -eq 'PRIVATE-FAILED').Count -eq 0) 'An unpublished failed task leaked.'
 Assert-That (@($first.entries|Where-Object kind -eq 'project-map').Count -eq 1) 'Repository map missing.'
 $rule=@($first.entries|Where-Object knowledgeId -eq 'RULE-1')[0]
+Assert-That ([DateTimeOffset]::Parse((Read-KnowledgeRecord -Config $config -Entry $rule).sourceObservedAtUtc).UtcDateTime -eq [DateTimeOffset]::Parse('2026-11-11T10:00:00Z').UtcDateTime) 'JSON DateTime conversion shifted the knowledge observation timezone.'
 Assert-That ($rule.provenance[0].taskId -eq 'published-task' -and $rule.provenance[0].discussionIds.Count -eq 1) 'Task/discussion provenance was lost.'
 Assert-That ($rule.freshness -eq 'unvalidated' -and $rule.tags.Count -eq 3) 'Source validation or tag semantics changed.'
 $second=Update-KnowledgeCatalog -Config $config
 Assert-That ($second.coverage.newVersions -eq 0 -and @($second.entries|Where-Object {$_.history.Count -ne 1}).Count -eq 0) 'Unchanged indexing created duplicate versions.'
+$changedMap=Read-KnowledgeJson $mapPath;$changedMap.edges=@(@{from='app';to='domain';kind='references'});Write-Json $mapPath $changedMap
+$mapUpdate=Update-KnowledgeCatalog -Config $config
+$mapEntry=@($mapUpdate.entries|Where-Object kind -eq 'project-map')[0]
+$mapRecord=Read-KnowledgeRecord -Config $config -Entry $mapEntry
+Assert-That ($mapEntry.version -eq 2 -and $mapRecord.map.edges[0].to -eq 'domain' -and $mapRecord.content -match 'app -> domain' -and (Read-KnowledgeRecord -Config $config -Entry $mapEntry -Version 1).map.edges[0].to -eq 'core') 'A dependency change at the same Git revision did not update the map and its immutable history.'
 $legacyRoot=Join-Path $config.runtime.stateRoot 'tasks/legacy-finished'
 Write-Json (Join-Path $legacyRoot 'task.json') @{taskId='legacy-finished';projectId=$project.id;status='completed';agentStatuses=@{knowledge_keeper=@{status='completed'}}}
 $legacyEntry=$entry|ConvertTo-Json -Depth 20|ConvertFrom-Json;$legacyEntry.id='LEGACY-FACT';$legacyEntry.tags=@('legacy-import')
@@ -136,4 +142,4 @@ try{
     $detail=Invoke-RestMethod -Uri "http://127.0.0.1:$port/api/knowledge?id=$($rule.id)&version=1&projectId=$($project.id)" -Headers @{'X-Ecosystem-Token'=$token}
     Assert-That ($detail.record.version -eq 1 -and $detail.record.tags -contains 'tech-debt') 'HTTP version history failed.'
 }finally{if(-not $process.HasExited){Stop-Process -Id $process.Id};$process.Dispose()}
-[pscustomobject]@{Status='passed';Checks=30;OutputRoot=$fixture}
+[pscustomobject]@{Status='passed';Checks=32;OutputRoot=$fixture}

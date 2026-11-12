@@ -14,6 +14,14 @@ function Get-KnowledgeHash([string] $Text) {
     finally { $hash.Dispose() }
 }
 
+function ConvertTo-KnowledgeTimestamp($Value, [string] $Default='') {
+    if ($Value -is [DateTimeOffset]) { return $Value.ToUniversalTime().ToString('o') }
+    if ($Value -is [DateTime]) { if($Value.Kind -eq [DateTimeKind]::Unspecified){return [DateTime]::SpecifyKind($Value,[DateTimeKind]::Utc).ToString('o')}; return $Value.ToUniversalTime().ToString('o') }
+    $parsed=[DateTimeOffset]::MinValue
+    if ([DateTimeOffset]::TryParse([string]$Value,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::AssumeUniversal,[ref]$parsed)) { return $parsed.ToUniversalTime().ToString('o') }
+    return $Default
+}
+
 function Assert-KnowledgePath([string] $Path) {
     $current = [IO.Path]::GetFullPath($Path)
     while ($current) {
@@ -109,7 +117,12 @@ function Get-KnowledgeCatalog($Config, [string] $CodexHome) {
     $path = Join-Path (Get-KnowledgeCatalogRoot $Config $CodexHome) 'index.json'
     if (-not (Test-Path -LiteralPath $path)) { return [pscustomobject]@{ schemaVersion='1.0'; generatedAtUtc=$null; entries=@(); coverage=@{}; tags=@(); categories=@('architecture & design','coding standards and practices','business') } }
     Assert-KnowledgePath $path
-    Read-KnowledgeJson $path
+    $catalog=Read-KnowledgeJson $path
+    foreach($entry in @($catalog.entries)) {
+        $entry.updatedAtUtc=ConvertTo-KnowledgeTimestamp $entry.updatedAtUtc
+        foreach($version in @($entry.history)) { $version.updatedAtUtc=ConvertTo-KnowledgeTimestamp $version.updatedAtUtc }
+    }
+    $catalog
 }
 
 function Update-KnowledgeCatalog {
@@ -159,7 +172,7 @@ function Update-KnowledgeCatalog {
                         $description = [string](Get-KnowledgeProperty $item 'description' (Get-KnowledgeProperty $human 'description' $statement))
                         $classification = Get-KnowledgeClassification "$title`n$description`n$statement" $Relative $item
                         $bindings = @(Get-KnowledgeProperty $item 'sourceBindings' @())
-                        $observed = [string](Get-KnowledgeProperty $item 'observedAtUtc' $file.LastWriteTimeUtc.ToString('o'))
+                        $observed = ConvertTo-KnowledgeTimestamp (Get-KnowledgeProperty $item 'observedAtUtc' $file.LastWriteTimeUtc) $file.LastWriteTimeUtc.ToString('o')
                         $candidates.Add([pscustomobject][ordered]@{
                             identity="$ProjectId/knowledge/$([string]$item.id)"; knowledgeId=[string]$item.id; projectId=$ProjectId; title=$title; description=$description; content=$statement
                             applicability=[string](Get-KnowledgeProperty $item 'applicability' (Get-KnowledgeProperty $human 'applicability' (Get-KnowledgeProperty $item 'scope' $ProjectId)))
@@ -177,8 +190,9 @@ function Update-KnowledgeCatalog {
                     $paragraphs = @($text -split '\r?\n\s*\r?\n' | Where-Object { $_.Trim() -and $_ -notmatch '^\s*(#|```|\{|\[)' })
                     $description = if ($paragraphs.Count) { $paragraphs[0].Trim() } else { $text.Trim() }
                     if ($document) {
-                        $title=[string](Get-KnowledgeProperty $document 'title' $title)
-                        $description=[string](Get-KnowledgeProperty $document 'description' '')
+                        $presentation=Get-KnowledgeProperty $document 'humanReadable'
+                        $title=[string](Get-KnowledgeProperty $document 'title' (Get-KnowledgeProperty $presentation 'title' $title))
+                        $description=[string](Get-KnowledgeProperty $document 'description' (Get-KnowledgeProperty $presentation 'overview' ''))
                         if (-not $description) {
                             if ($document -is [array]) { $description="Supporting reference with $($document.Count) recorded items. Open the entry to inspect the original structured content." }
                             else { $fieldNames=@($document.PSObject.Properties.Name|Select-Object -First 8);$description="Structured reference for $title. Fields include $($fieldNames -join ', ')." }
@@ -191,7 +205,7 @@ function Update-KnowledgeCatalog {
                         identity="$ProjectId/document/$Relative"; knowledgeId=$Relative; projectId=$ProjectId; title=$title; description=$description; content=$text; applicability=$ProjectId
                         category=$classification.category; tags=@($classification.tags); classificationSource=$classification.classificationSource
                         status='unreviewed'; kind='document';owner=''; sourceBindings=@(); revalidation=$null; observedAtUtc=$file.LastWriteTimeUtc.ToString('o')
-                        source=[pscustomobject]@{path=$Path;sha256=$sourceSha;relativePath=$Relative;taskId=$TaskId;discussionIds=@(if($Relative -match '(?i)conversation.history|discussion|\u043e\u0431\u0441\u0443\u0436\u0434\u0435\u043d'){$Relative});revision=$sourceSha;published=$false}; evidence=@(); supersedes=@(); map=$null
+                        source=[pscustomobject]@{path=$Path;sha256=$sourceSha;relativePath=$Relative;taskId=$(if($TaskId){$TaskId}else{[string](Get-KnowledgeProperty $document 'taskId' '')});discussionIds=@(@(Get-KnowledgeProperty $document 'discussionIds' @())+@(if($Relative -match '(?i)conversation.history|discussion|\u043e\u0431\u0441\u0443\u0436\u0434\u0435\u043d'){$Relative})|Sort-Object -Unique);revision=$sourceSha;published=$Published;publicationBinding=$(if($Published){'exact-sha256'}elseif($LegacyPublication){'legacy-summary-only'}else{'managed-root'})}; evidence=@(); supersedes=@(); map=$null
                     })
                 }
             }
@@ -251,7 +265,8 @@ function Update-KnowledgeCatalog {
                             $summaryHash=Get-EcosystemFileSha256 -Path $legacySummaryPath
                             if ([string]$legacySummary.taskId -eq [string]$task.taskId -and [string]$legacySummary.status -eq 'completed') {
                                 foreach($legacyEvent in $legacyPublications){
-                                    if (@($legacyEvent.evidence) -contains ("task-summary-sha256:$summaryHash") -and (Get-Item -LiteralPath $artifact).LastWriteTimeUtc -le [DateTimeOffset]::Parse([string]$legacyEvent.timestampUtc).UtcDateTime) { $isLegacy=$true;break }
+                                    $publicationTime=ConvertTo-KnowledgeTimestamp $legacyEvent.timestampUtc
+                                    if ($publicationTime -and @($legacyEvent.evidence) -contains ("task-summary-sha256:$summaryHash") -and (Get-Item -LiteralPath $artifact).LastWriteTimeUtc -le [DateTimeOffset]::Parse($publicationTime).UtcDateTime) { $isLegacy=$true;break }
                                 }
                             }
                         } catch { }
@@ -270,11 +285,12 @@ function Update-KnowledgeCatalog {
                 try {
                     Assert-KnowledgePath $mapFile[0].FullName
                     $map = Read-KnowledgeJson $mapFile[0].FullName
-                    $graph = [pscustomobject]@{repositoryId=[string]$repositoryId;revision=[string]$map.revision;summary=$map.summary;components=@($map.components);entryPoints=@($map.entryPoints);recommendedStart=@($map.recommendedStart);edges=@($map.edges | Where-Object kind -eq 'references' | Select-Object -First 200);truncated=@($map.edges | Where-Object kind -eq 'references').Count -gt 200}
-                    $body = @("# $repositoryId", "Revision: $($map.revision)", "Files: $($map.summary.fileCount); components: $($map.summary.componentCount)", '## Starting points') + @($map.recommendedStart | ForEach-Object { "- $_" }) + @('## Components') + @($map.components | ForEach-Object { "- $($_.name): $($_.manifest)" })
+                    $graph = [pscustomobject]@{repositoryId=[string]$repositoryId;revision=[string]$map.revision;sourceFingerprint=[string](Get-KnowledgeProperty $map 'sourceFingerprint' '');summary=$map.summary;components=@($map.components);entryPoints=@($map.entryPoints);recommendedStart=@($map.recommendedStart);edges=@($map.edges | Where-Object kind -eq 'references' | Select-Object -First 200);truncated=@($map.edges | Where-Object kind -eq 'references').Count -gt 200}
+                    $body = @("# $repositoryId", "Revision: $($map.revision)", "Source fingerprint: $($graph.sourceFingerprint)", "Files: $($map.summary.fileCount); components: $($map.summary.componentCount)", '## Starting points') + @($map.recommendedStart | ForEach-Object { "- $_" }) + @('## Components') + @($map.components | ForEach-Object { "- $($_.name): $($_.manifest)" }) + @('## Dependencies') + @($graph.edges | ForEach-Object { "- $($_.from) -> $($_.to)" })
+                    if($graph.truncated){$body+=@('Dependency preview is truncated; the original repository map retains all edges.')}
                     $candidates.Add([pscustomobject][ordered]@{
                         identity="$($project.id)/map/$repositoryId";knowledgeId="map/$repositoryId";projectId=[string]$project.id;title="$repositoryId project map";description="Repository structure, components, dependencies and starting points.";content=($body -join "`n");applicability=[string]$repositoryId
-                        category='architecture & design';tags=@('architecture','project-map');classificationSource='repository-map';status='unreviewed';kind='project-map';owner='knowledge_keeper';sourceBindings=@();revalidation=$null;observedAtUtc=[string]$map.generatedAtUtc
+                        category='architecture & design';tags=@('architecture','project-map');classificationSource='repository-map';status='unreviewed';kind='project-map';owner='knowledge_keeper';sourceBindings=@();revalidation=$null;observedAtUtc=(ConvertTo-KnowledgeTimestamp $map.generatedAtUtc $mapFile[0].LastWriteTimeUtc.ToString('o'))
                         source=[pscustomobject]@{path=$mapFile[0].FullName;sha256=(Get-EcosystemFileSha256 -Path $mapFile[0].FullName);relativePath="maps/$repositoryId";taskId=[string](Get-KnowledgeProperty (Get-KnowledgeProperty $map.audit 'knowledgeAudit') 'taskId' '');discussionIds=@();revision=[string]$map.revision;published=$false};evidence=@();supersedes=@();map=$graph
                     })
                 }
@@ -292,7 +308,7 @@ function Update-KnowledgeCatalog {
             $latest = $null
             $orderedCandidates=@($group.Group | Sort-Object { try { [DateTimeOffset]::Parse($_.observedAtUtc) } catch { [DateTimeOffset]::MinValue } }, { if($_.source.published){2}elseif((Get-KnowledgeProperty $_.source 'publicationBinding' '') -eq 'legacy-summary-only'){0}else{1} }, { $_.source.path })
             foreach ($candidate in $orderedCandidates) {
-                $classificationKey = [ordered]@{title=$candidate.title;description=$candidate.description;content=$candidate.content;category=$candidate.category;tags=@($candidate.tags);classificationSource=$candidate.classificationSource;status=$candidate.status;kind=$candidate.kind;applicability=$candidate.applicability;sourceBindings=@($candidate.sourceBindings);sourceRevision=$candidate.source.revision;revalidation=$candidate.revalidation;owner=$candidate.owner;evidence=@($candidate.evidence);supersedes=@($candidate.supersedes);discussions=@($candidate.source.discussionIds)} | ConvertTo-Json -Depth 12 -Compress
+                $classificationKey = [ordered]@{title=$candidate.title;description=$candidate.description;content=$candidate.content;category=$candidate.category;tags=@($candidate.tags);classificationSource=$candidate.classificationSource;status=$candidate.status;kind=$candidate.kind;applicability=$candidate.applicability;sourceBindings=@($candidate.sourceBindings);sourceRevision=$candidate.source.revision;revalidation=$candidate.revalidation;owner=$candidate.owner;evidence=@($candidate.evidence);supersedes=@($candidate.supersedes);discussions=@($candidate.source.discussionIds);map=$candidate.map} | ConvertTo-Json -Depth 12 -Compress
                 $fingerprint = Get-KnowledgeHash $classificationKey
                 $existingVersion = @($versions | Where-Object fingerprint -eq $fingerprint | Select-Object -First 1)
                 $isLatestCandidate = $candidate -eq $orderedCandidates[-1]
@@ -318,7 +334,7 @@ function Update-KnowledgeCatalog {
             elseif (-not $latest.sourceBindings.Count) { $freshness='metadata-missing' }
             else {
                 $due = Get-KnowledgeProperty $latest.revalidation 'nextReviewAtUtc' ''
-                if ($due) { try { if ([DateTimeOffset]::Parse([string]$due) -le [DateTimeOffset]::UtcNow) { $freshness='review-due' } } catch { $freshness='metadata-missing' } }
+                if ($due) { try { $reviewAt=ConvertTo-KnowledgeTimestamp $due; if(-not $reviewAt){throw 'Invalid review date.'}; if ([DateTimeOffset]::Parse($reviewAt) -le [DateTimeOffset]::UtcNow) { $freshness='review-due' } } catch { $freshness='metadata-missing' } }
             }
             $provenance = @($group.Group | ForEach-Object source | Sort-Object path,taskId -Unique)
             $entries.Add([pscustomobject][ordered]@{id=$id;knowledgeId=$latest.knowledgeId;projectId=$latest.projectId;title=$latest.title;description=$latest.description;applicability=$latest.applicability;category=$latest.category;tags=@($latest.tags);classificationSource=$latest.classificationSource;status=$latest.status;kind=$latest.kind;version=[int]$currentVersion.version;fingerprint=$fingerprint;updatedAtUtc=$currentVersion.updatedAtUtc;freshness=$freshness;recordPath=$currentVersion.recordPath;history=@($versions);provenance=$provenance;sourceBindings=@($latest.sourceBindings)})
@@ -366,5 +382,8 @@ function Read-KnowledgeRecord {
     $path = [IO.Path]::GetFullPath((Join-Path $root $history[0].recordPath))
     if (-not $path.StartsWith($root+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) { throw 'Knowledge path escapes catalog.' }
     Assert-KnowledgePath $path
-    Read-KnowledgeJson $path
+    $record=Read-KnowledgeJson $path
+    $record.updatedAtUtc=ConvertTo-KnowledgeTimestamp $record.updatedAtUtc
+    if($record.PSObject.Properties['sourceObservedAtUtc']){$record.sourceObservedAtUtc=ConvertTo-KnowledgeTimestamp $record.sourceObservedAtUtc}
+    $record
 }

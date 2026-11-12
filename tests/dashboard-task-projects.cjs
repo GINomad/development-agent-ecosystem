@@ -28,6 +28,26 @@ const tasks=[
   {taskId:'other-project',projectId:'lss',projectName:'Strive',selector:'LSS task',status:'running'},
   {taskId:'genuine-legacy',selector:'Unassigned historical task',status:'held'}
 ];
+
+test('knowledge provenance link opens the task project from the API task envelope',async()=>{
+  const f=fixture();let repositoryRefreshes=0;
+  f.context.window={location:{search:'?taskId=other-project'}};
+  f.context.URLSearchParams=URLSearchParams;
+  f.context.api=async path=>{assert.equal(path,'/api/tasks/other-project');return {task:tasks[1]};};
+  f.context.renderProjectRepositories=()=>{repositoryRefreshes++;};
+  f.context.document.querySelectorAll=()=>[];
+  f.context.log=message=>assert.fail(message);
+  const start=source.indexOf('    const linkedTaskId =');
+  const end=source.indexOf('    await loadTaskList();',start);
+  assert.ok(start>=0&&end>start,'Missing knowledge task-link bootstrap');
+  await vm.runInContext(`(async()=>{${source.slice(start,end)}})()`,f.context);
+  assert.equal(f.context.projectPicker.value,'lss');
+  assert.equal(f.context.selectedTaskId,'other-project');
+  assert.equal(f.context.taskFilter,'all');
+  assert.equal(repositoryRefreshes,1);
+  f.context.renderTaskList(tasks);
+  assert.equal(f.context.selectedTaskId,'other-project');
+});
 test('PlanningSpace card retains its configured display name and excludes LSS work',()=>{
   const f=fixture();f.context.renderTaskList(tasks);
   assert.deepEqual(f.list.children.map(button=>button.children[1].textContent),['[PlanningSpace] Excel audit','[legacy project] Unassigned historical task']);

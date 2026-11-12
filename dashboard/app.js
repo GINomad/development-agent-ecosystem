@@ -3008,7 +3008,8 @@ document.querySelector('#approveElevatedRecovery').addEventListener('click', asy
     const linkedTaskId = new URLSearchParams(window.location?.search || '').get('taskId');
     if (linkedTaskId) {
       try {
-        const linkedTask = await api(`/api/tasks/${encodeURIComponent(linkedTaskId)}`);
+        const { task: linkedTask } = await api(`/api/tasks/${encodeURIComponent(linkedTaskId)}`);
+        if (!linkedTask || linkedTask.taskId !== linkedTaskId) throw new Error('Linked task was not found.');
         if (configuredProjects.some(project => project.id === linkedTask.projectId)) {
           projectPicker.value = linkedTask.projectId;
           renderProjectRepositories();
