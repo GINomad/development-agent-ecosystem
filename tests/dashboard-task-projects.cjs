@@ -20,7 +20,7 @@ function fixture() {
     closeAgentLog(){}, renderEmptyTaskDetail(){},
     document:{querySelector:()=>list,createElement:element}
   });
-  vm.runInContext(extract('renderTaskList'),context);
+  vm.runInContext(extract('taskNeedsAttention') + '\n' + extract('renderTaskList'),context);
   return {list,context};
 }
 const tasks=[
@@ -50,17 +50,44 @@ test('knowledge provenance link opens the task project from the API task envelop
 });
 test('PlanningSpace card retains its configured display name and excludes LSS work',()=>{
   const f=fixture();f.context.renderTaskList(tasks);
-  assert.deepEqual(f.list.children.map(button=>button.children[1].textContent),['[PlanningSpace] Excel audit','[legacy project] Unassigned historical task']);
-  assert.equal(f.context.selectedTaskId,'task-1890164');
+  assert.deepEqual(f.list.children.map(button=>button.children[1].textContent),['[legacy project] Unassigned historical task','[PlanningSpace] Excel audit']);
+  assert.equal(f.context.selectedTaskId,'genuine-legacy');
 });
 test('switching project removes PlanningSpace and retains genuinely unassigned history',()=>{
   const f=fixture();f.context.renderTaskList(tasks);f.context.projectPicker.value='lss';f.context.renderTaskList(tasks);
-  assert.deepEqual(f.list.children.map(button=>button.children[1].textContent),['[Strive] LSS task','[legacy project] Unassigned historical task']);
-  assert.equal(f.context.selectedTaskId,'other-project');
+  assert.deepEqual(f.list.children.map(button=>button.children[1].textContent),['[legacy project] Unassigned historical task','[Strive] LSS task']);
+  assert.equal(f.context.selectedTaskId,'genuine-legacy');
 });
 test('unknown persisted project keeps its identity instead of becoming legacy',()=>{
   const f=fixture();f.context.projectPicker.value='retired';f.context.renderTaskList([{taskId:'old',projectId:'retired',selector:'Historical',status:'held'}]);
   assert.equal(f.list.children[0].children[1].textContent,'[retired] Historical');
+});
+
+test('attention filter is scoped to the project and reports its complete attention count',()=>{
+  const f=fixture();f.context.taskFilter='attention';f.context.renderTaskList(tasks);
+  assert.deepEqual(f.list.children.map(button=>button.children[0].children[0].textContent),['genuine-legacy']);
+  assert.equal(f.context.selectedTaskId,'genuine-legacy');
+  assert.match(f.list.textContent,/1 task needs attention/);
+});
+
+test('attention prioritization preserves an explicit task selection and input array order',()=>{
+  const f=fixture();f.context.selectedTaskId='task-1890164';f.context.renderTaskList(tasks);
+  assert.equal(f.context.selectedTaskId,'task-1890164');
+  assert.equal(tasks[0].taskId,'task-1890164');
+});
+
+test('an active task with questions needs attention, while completed task questions are historical',()=>{
+  const f=fixture();
+  assert.equal(f.context.taskNeedsAttention({status:'running',openQuestions:[{}]}),true);
+  assert.equal(f.context.taskNeedsAttention({status:'completed',openQuestions:[{}]}),false);
+  assert.equal(f.context.taskNeedsAttention({status:'waiting-for-input'}),true);
+  assert.equal(f.context.taskNeedsAttention({status:'running'}),false);
+});
+
+test('empty attention filter clears the previous task detail',()=>{
+  const f=fixture();f.context.taskFilter='attention';f.context.renderTaskList([tasks[0]]);
+  assert.equal(f.context.selectedTaskId,null);
+  assert.equal(f.list.textContent,'No tasks need attention in this project.');
 });
 test('stale list response cannot restore previous-project selection after revision changes',async()=>{
   let resolve;const renders=[];

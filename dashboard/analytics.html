@@ -8,22 +8,36 @@
   <link rel="stylesheet" href="/analytics.css">
 </head>
 <body>
+  <header class="topbar"><a class="brand" href="/">Agent Desk</a><span>DEVELOPMENT AGENT ECOSYSTEM</span><nav aria-label="Main navigation"><a href="/">Workspace</a><a href="/knowledge">Knowledge ↗</a><a href="/analytics" aria-current="page">Analytics</a></nav></header>
   <main class="shell">
     <header class="page-header">
       <div>
         <p class="eyebrow">DEVELOPMENT AGENT ECOSYSTEM</p>
         <h1>Analytics</h1>
-        <p class="muted" id="scope">Loading telemetry...</p>
+        <p class="muted" id="scope" role="status" aria-live="polite">Loading telemetry...</p>
       </div>
-      <nav><a href="/">Task desk</a><button id="refresh">Refresh</button></nav>
+      <button id="refresh" type="button">Refresh analytics</button>
     </header>
 
-    <section class="toolbar">
+    <section class="toolbar" aria-label="Analytics filters">
       <label>Project <select id="project"></select></label>
       <span class="muted" id="generated"></span>
     </section>
 
     <section class="cards" id="summary"></section>
+
+    <section class="panel skill-section" aria-labelledby="skillActivityTitle">
+      <h2 id="skillActivityTitle">Skill activity</h2>
+      <p class="muted">Selections record a skill being included in context. Read/use records are separately reported access events. One task can contribute several events; these counts do not prove that a skill's instructions were followed.</p>
+      <div class="cards" id="skillSummary"></div>
+      <div class="skill-controls">
+        <label>Find a skill<input id="skillSearch" type="search" placeholder="Search by skill name"></label>
+        <label>Rank by<select id="skillSort"><option value="selected">Context selections</option><option value="read">Recorded reads / uses</option><option value="name">Skill name</option></select></label>
+        <span class="muted" id="skillCount" role="status" aria-live="polite"></span>
+      </div>
+      <div class="table-wrap"><table class="skill-table"><thead><tr><th scope="col">Skill</th><th scope="col">Context selections</th><th scope="col">Share of selections</th><th scope="col">Read / use records</th><th scope="col">Agents with records</th></tr></thead><tbody id="skillsByUsage"><tr><td colspan="5" class="muted">Loading skill activity…</td></tr></tbody></table></div>
+      <button id="skillMore" type="button" hidden>Show more skills</button>
+    </section>
 
     <section class="grid two">
       <article class="panel"><h2>Knowledge and repository reuse</h2><div class="cards compact" id="knowledgeSummary"></div></article>

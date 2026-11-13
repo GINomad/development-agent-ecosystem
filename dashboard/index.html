@@ -17,10 +17,10 @@
     <header class="hero">
       <div>
         <p class="eyebrow">YOUR DELIVERY WORKSPACE</p>
-        <h1>A clear view of your work.</h1>
-        <p class="lede">Follow your agents, review progress, and move the next task forward.</p>
+        <h1>Delivery workspace</h1>
+        <p class="lede">Review tasks, resolve blockers, and follow your agents.</p>
       </div>
-      <div class="status-pill" id="connectionStatus" role="status" aria-live="polite">Connecting...</div>
+      <div class="hero-actions"><a class="button primary" href="#newWorkflow">New workflow</a><div class="status-pill" id="connectionStatus" role="status" aria-live="polite">Connecting...</div></div>
     </header>
 
     <section class="workspace-context" aria-label="Workspace project">
@@ -31,66 +31,14 @@
       <p class="hint" id="projectHint">Domain knowledge is shared only by repositories in the selected project.</p>
     </section>
 
-    <details class="card primary-card" id="newWorkflow">
-      <summary class="workflow-launcher"><span class="launcher-icon" aria-hidden="true">+</span><span><strong>Start a new workflow</strong><span>Choose a project, add a task, and let your agents take it from here.</span></span><span class="launcher-action">Configure workflow <span aria-hidden="true">⌄</span></span></summary>
-      <div class="workflow-form">
-      <div class="section-heading">
-        <div>
-          <p class="step">NEW WORKFLOW</p>
-          <h2>What are we working on?</h2>
-        </div>
-        <div class="segmented" role="group" aria-label="Operation mode">
-          <button type="button" class="active" data-mode="manual">Manual</button>
-          <button type="button" data-mode="automate">Automate</button>
-        </div>
-      </div>
-
-      <div class="workflow-scope">
-
-
-      <div class="repository-field">
-        <span class="field-label" id="repositoryLabel">Repositories</span>
-        <details class="multi-select" id="repositoryPicker">
-          <summary id="repositorySummary" aria-labelledby="repositoryLabel repositorySummary">Select repositories</summary>
-          <div class="multi-select-options" id="repositoryOptions" role="group" aria-labelledby="repositoryLabel"></div>
-        </details>
-        <p class="hint">Only repositories belonging to the selected project are available. The first selected repository is the primary workspace.</p>
-      </div>
-
-      </div>
-      <div id="manualFields">
-        <label>
-          Task
-          <input id="taskSelector" autocomplete="off" placeholder="ID, Azure DevOps URL, or exact task description">
-        </label>
-        <label>
-          Task ID for history <span class="optional">optional</span>
-          <input id="taskId" autocomplete="off" placeholder="For example, task-1839566">
-        </label>
-      </div>
-
-      <div id="automateFields" class="mode-note hidden">
-        The agents will load every active task assigned to the configured user and process up to the limit defined in JSON.
-      </div>
-
-      <label class="workflow-instruction">
-        Additional instruction <span class="optional">optional</span>
-        <textarea id="instruction" rows="3" placeholder="Context for this run only"></textarea>
-      </label>
-
-      <div class="actions">
-        <button class="button primary" id="startWorkflow">Start workflow</button>
-        <button class="button secondary" id="loadTasks">Show assigned tasks</button>
-      </div>
-      </div>
-    </details>
-
+    <div class="workspace-layout">
     <section class="card task-monitor-card" id="workflows" aria-labelledby="workflowsTitle">
       <div class="section-heading">
         <div>
           <p class="step">WORK IN PROGRESS</p>
-          <h2 id="workflowsTitle">Live workflows</h2>
-          <p class="muted">Your tasks, agents, and decisions — updated automatically.</p>
+          <h2 id="workflowsTitle">Tasks and agents</h2>
+          <p class="muted">Tasks needing your attention appear first. Updates are automatic.</p>
+          <p class="attention-summary" id="taskAttentionSummary" role="status" aria-live="polite">Loading task priorities…</p>
           <div class="capacity-status" id="capacityStatus">Scheduler capacity is loading...</div>
         </div>
         <div class="monitor-controls">
@@ -99,6 +47,7 @@
             <button type="button" data-review-tab="external">External PR reviews</button>
           </div>
           <div class="segmented" role="group" aria-label="Task filter">
+            <button type="button" data-task-filter="attention">Needs attention</button>
             <button type="button" class="active" data-task-filter="active">Active</button>
             <button type="button" data-task-filter="all">All</button>
           </div>
@@ -121,7 +70,8 @@
             </div>
             <p class="task-meta" id="selectedTaskMeta"></p>
             <p class="task-message" id="selectedTaskMessage"></p>
-            <section class="task-workspace-summary" aria-labelledby="taskWorkspaceTitle">
+            <details class="task-workspace-summary" aria-labelledby="taskWorkspaceTitle">
+              <summary>Workspace details</summary>
               <div class="task-workspace-heading">
                 <div>
                   <p class="detail-kicker">EXECUTION ISOLATION</p>
@@ -130,7 +80,7 @@
                 <span id="taskLeaseSummary"></span>
               </div>
               <div class="task-workspace-list" id="taskWorkspaceInfo"></div>
-            </section>
+            </details>
 
             <section class="input-required hidden" id="inputRequiredPanel" aria-live="polite">
               <h4>Input required</h4>
@@ -139,7 +89,7 @@
             </section>
 
             <h4>Agents</h4>
-            <div class="agent-status-grid" id="agentStatusGrid"></div>
+            <div class="agent-status-grid" id="agentStatusGrid" aria-label="Agent activity"></div>
             <section class="agent-outcome-panel hidden" id="agentOutcomePanel" aria-live="polite">
               <div class="agent-outcome-header">
                 <div>
@@ -392,11 +342,47 @@
       </section>
     </section>
 
+    <section class="card primary-card" id="newWorkflow" tabindex="-1" aria-labelledby="newWorkflowTitle">
+      <div class="workflow-heading">
+        <h2 id="newWorkflowTitle">New workflow</h2>
+        <div class="segmented" role="group" aria-label="Operation mode">
+          <button type="button" class="active" data-mode="manual">Manual</button>
+          <button type="button" data-mode="automate">Automate</button>
+        </div>
+      </div>
+      <div class="workflow-form">
+        <div class="repository-field">
+          <span class="field-label" id="repositoryLabel">Repositories</span>
+          <details class="multi-select" id="repositoryPicker">
+            <summary id="repositorySummary" aria-labelledby="repositoryLabel repositorySummary">Select repositories</summary>
+            <div class="multi-select-options" id="repositoryOptions" role="group" aria-labelledby="repositoryLabel"></div>
+          </details>
+        </div>
+        <div id="manualFields">
+          <label>Task<input id="taskSelector" autocomplete="off" placeholder="Task ID, URL, or description"></label>
+        </div>
+        <div id="automateFields" class="mode-note hidden">Process active tasks assigned to you, up to the configured limit.</div>
+        <div class="actions">
+          <button class="button primary" id="startWorkflow">Start workflow</button>
+          <button class="button secondary" id="loadTasks">Assigned tasks</button>
+        </div>
+        <details class="workflow-options" id="workflowOptions">
+          <summary>Additional options</summary>
+          <div class="workflow-options-fields">
+            <label>Task ID for history <span class="optional">optional</span><input id="taskId" autocomplete="off" placeholder="For example, task-1839566"></label>
+            <label>Additional instruction <span class="optional">optional</span><textarea id="instruction" rows="2" placeholder="Context for this run only"></textarea></label>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    </div>
+
     <section class="card insights-card">
       <div class="section-heading">
         <div>
           <p class="step">WORKSPACE INSIGHTS</p>
-          <h2>A little perspective on your progress</h2>
+          <h2>Usage and reliability</h2>
           <p class="muted" id="insightsScope">Loading insights for the selected project...</p>
         </div>
         <div class="monitor-controls">

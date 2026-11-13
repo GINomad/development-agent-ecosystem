@@ -1,7 +1,22 @@
+let dashboardPendingRequests = 0;
+function updateDashboardProgress(delta) {
+  dashboardPendingRequests = Math.max(0, dashboardPendingRequests + delta);
+  if (typeof document === 'undefined' || !document.body || !document.createElement) return;
+  let indicator = document.querySelector('#requestProgress');
+  if (!indicator) {
+    indicator = document.createElement('div'); indicator.id = 'requestProgress'; indicator.className = 'request-progress';
+    indicator.setAttribute('role', 'status'); indicator.setAttribute('aria-live', 'polite');
+    document.body.append(indicator);
+  }
+  indicator.hidden = dashboardPendingRequests === 0;
+  indicator.textContent = dashboardPendingRequests ? 'Loading data…' : '';
+}
 function createDashboardApi(initialToken) {
   let token = initialToken;
   let sessionRefresh = null;
   return async function api(path, options = {}) {
+    updateDashboardProgress(1);
+    try {
     const requestToken = token;
     const request = () => fetch(path, {
       ...options,
@@ -28,5 +43,6 @@ function createDashboardApi(initialToken) {
     }
     if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
     return body;
+    } finally { updateDashboardProgress(-1); }
   };
 }
