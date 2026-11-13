@@ -376,6 +376,16 @@ function statusClass(value) {
   return `status-${String(value || 'unknown').replaceAll('_', '-')}`;
 }
 
+function agentStatusLabel(status) {
+  const labels = {
+    pending: 'Pending', queued: 'Queued', running: 'Running', completed: 'Completed',
+    failed: 'Failed', interrupted: 'Interrupted', skipped: 'Skipped', held: 'On hold',
+    waiting: 'Waiting', waiting_for_input: 'Waiting for input', review_pending: 'Review pending'
+  };
+  const normalized = String(status || 'unknown').replaceAll('-', '_');
+  return labels[normalized] || normalized.replaceAll('_', ' ').replace(/^./, letter => letter.toUpperCase());
+}
+
 function agentDraftKey(taskId = selectedTaskId, agentId = selectedAgentId) {
   return taskId && agentId ? `${taskId}:${agentId}` : '';
 }
@@ -620,15 +630,22 @@ function renderTaskDetail(task) {
     const logButton = document.createElement('button');
     logButton.type = 'button';
     logButton.className = 'agent-state-main';
-    logButton.setAttribute('aria-label', `Open live activity for ${label}`);
+    logButton.setAttribute('aria-label', `Open live activity for ${label}. Status: ${agentStatusLabel(state.status)}`);
     const top = document.createElement('div');
     top.className = 'agent-state-top';
     const name = document.createElement('strong');
     name.textContent = label;
     const badge = document.createElement('span');
+    badge.className = `agent-status-badge ${statusClass(state.status)}`;
+    badge.textContent = agentStatusLabel(state.status);
+    const heading = document.createElement('div');
+    heading.className = 'agent-state-heading';
+    heading.append(name, badge);
+    const provider = document.createElement('span');
+    provider.className = 'agent-provider-meta';
     const unreadCommentCount = Number(state.unreadCommentCount) || 0;
-    badge.textContent = (state.provider || 'codex') + ' - ' + (unreadCommentCount ? state.status + ' - ' + unreadCommentCount + ' new' : state.status);
-    top.append(name, badge);
+    provider.textContent = (state.provider || 'codex') + (unreadCommentCount ? ` · ${unreadCommentCount} new` : '');
+    top.append(heading, provider);
     const message = document.createElement('p');
     message.textContent = state.message || 'No activity recorded.';
     const time = document.createElement('small');
