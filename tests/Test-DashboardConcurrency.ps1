@@ -57,6 +57,8 @@ try {
     } while (-not $sessionToken -and -not $process.HasExited -and [DateTime]::UtcNow -lt $deadline)
     if (-not $sessionToken) { throw ('Fixture server did not start: ' + (Get-Content $stderr -Raw)) }
     $client.DefaultRequestHeaders.Add('X-Ecosystem-Token',$sessionToken)
+    $uiConfig=$client.GetStringAsync("$baseUrl/api/config").GetAwaiter().GetResult()|ConvertFrom-Json
+    if(@($uiConfig.agents).Count-ne8-or@($uiConfig.agents|Where-Object id -eq 'wiki_curator').Count){throw 'Background Wiki was exposed as a task workflow agent in dashboard configuration.'}
     $first = $client.GetAsync("$baseUrl/api/insights?projectId=planning-space")
     $deadline = [DateTime]::UtcNow.AddSeconds(10)
     while (-not (Test-Path (Join-Path $state 'started-planning-space'))) {

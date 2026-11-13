@@ -50,7 +50,7 @@ switch($Provider){
     'codex'{
         $agentRoot=Join-Path $DestinationRoot 'agents'
         $sourceOverrides=@{orchestrator='development-workflow-orchestrator.agent.md';developer='development-implementer.agent.md'}
-        foreach($agent in @($config.agents)){
+        foreach($agent in @(Get-EcosystemWorkflowAgents -Config $config)){
             $target=Join-Path $agentRoot ($agent.name+'.toml')
             $sourceName=if($sourceOverrides.ContainsKey([string]$agent.id)){$sourceOverrides[[string]$agent.id]}else{'development-'+(([string]$agent.id)-replace '_','-')+'.agent.md'}
             $sourcePath=Join-Path $root ('.github\agents\'+$sourceName)

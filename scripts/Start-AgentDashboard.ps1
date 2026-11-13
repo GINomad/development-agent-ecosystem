@@ -408,7 +408,7 @@ try {
                     $safeRepositories = @($config.repositories | Where-Object { $_.enabled } | ForEach-Object {
                         [pscustomobject]@{ id=[string]$_.id; provider=[string]$_.provider; repository=[string]$_.repository; localWorkspace=[string]$_.localWorkspace }
                     })
-                    $safeAgents = @($config.agents | ForEach-Object { [pscustomobject]@{ id=[string]$_.id; name=[string]$_.name; provider=[string]$_.provider; description=[string]$_.description; responsibilities=@($_.responsibilities); requiredArtifacts=@($_.requiredArtifacts) } })
+                    $safeAgents = @(Get-EcosystemWorkflowAgents -Config $config | ForEach-Object { [pscustomobject]@{ id=[string]$_.id; name=[string]$_.name; provider=[string]$_.provider; description=[string]$_.description; responsibilities=@($_.responsibilities); requiredArtifacts=@($_.requiredArtifacts) } })
                     $safeProviders = @($config.providerRouting.providers.PSObject.Properties.Name)
                     Send-Json -Response $response -Value @{ mode=[string]$config.operation.mode; projects=$safeProjects; repositories=$safeRepositories; agents=$safeAgents; providers=$safeProviders; taskRefreshSeconds=[int]$config.ui.taskRefreshSeconds; agentLogRefreshSeconds=[int]$config.ui.agentLogRefreshSeconds; diffContextLines=[int]$config.ui.diffContextLines; diffMaxBytes=[int]$config.ui.diffMaxBytes }
                     continue
@@ -423,6 +423,16 @@ try {
                     if (-not [string]::IsNullOrWhiteSpace($CodexHome)) { $taskParameters.CodexHome = $CodexHome }
                     $result = & (Join-Path $PSScriptRoot 'Get-AgentTasks.ps1') @taskParameters
                     Send-Json -Response $response -Value @{ tasks=@($result.Tasks); scheduler=$result.Scheduler; generatedAtUtc=[string]$result.GeneratedAtUtc }
+                    continue
+                }
+                if ($request.HttpMethod -eq 'GET' -and $path -eq '/api/wiki') {
+                    $wikiParameters=@{ConfigPath=$ConfigPath;CodexHome=$CodexHome}
+                    foreach ($field in @('ProjectId','Id')) {
+                        $value=[string]$request.QueryString[$field]
+                        if ($value) { $wikiParameters[$field]=$value }
+                    }
+                    $result=& (Join-Path $PSScriptRoot 'Get-Wiki.ps1') @wikiParameters
+                    Send-Json -Response $response -Value $result
                     continue
                 }
                 if ($request.HttpMethod -eq 'GET' -and $path -eq '/api/knowledge') {
@@ -1034,6 +1044,11 @@ try {
                 '/knowledge.html' { Join-Path $dashboardRoot 'knowledge.html' }
                 '/knowledge.css' { Join-Path $dashboardRoot 'knowledge.css' }
                 '/knowledge.js' { Join-Path $dashboardRoot 'knowledge.js' }
+                '/wiki' { Join-Path $dashboardRoot 'wiki.html' }
+                '/wiki.html' { Join-Path $dashboardRoot 'wiki.html' }
+                '/wiki.css' { Join-Path $dashboardRoot 'wiki.css' }
+                '/wiki.js' { Join-Path $dashboardRoot 'wiki.js' }
+                '/wiki-markdown.js' { Join-Path $dashboardRoot 'wiki-markdown.js' }
                 '/analytics' { Join-Path $dashboardRoot 'analytics.html' }
                 '/analytics.html' { Join-Path $dashboardRoot 'analytics.html' }
                 '/analytics.css' { Join-Path $dashboardRoot 'analytics.css' }
@@ -1049,7 +1064,7 @@ try {
             }
             $contentType = if ($file.EndsWith('.css')) { 'text/css; charset=utf-8' } elseif ($file.EndsWith('.js')) { 'application/javascript; charset=utf-8' } else { 'text/html; charset=utf-8' }
             $content = [IO.File]::ReadAllText($file, [Text.Encoding]::UTF8)
-            if ($file.EndsWith('index.html') -or $file.EndsWith('analytics.html') -or $file.EndsWith('knowledge.html')) { $content = $content.Replace('__SESSION_TOKEN__', $token) }
+            if ($file.EndsWith('.html')) { $content = $content.Replace('__SESSION_TOKEN__', $token) }
             Send-Bytes -Response $response -Bytes ((New-Object Text.UTF8Encoding($false)).GetBytes($content)) -ContentType $contentType
         }
         catch {

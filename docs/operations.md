@@ -170,6 +170,7 @@ Allowed decisions are `approved`, `rejected`, `deferred`, and `bypassed`. Develo
 - `Development Ecosystem - Task PR Lifecycle`: synchronizes task PR state every `pipeline.pullRequests.pollIntervalMinutes` without model polling;
 - `Development Ecosystem - Continuation Recovery`: keeps one hidden resident host that reconciles missing durable continuations;
 - `Development Ecosystem - Knowledge Weekly Report`: renders the configured weekly evidence report without invoking AI.
+- `Development Ecosystem - Wiki Curator`: wakes hourly, then runs one guarded Codex curation on Friday at 18:00 `Europe/Kyiv`; it retains the previous Wiki if generation or validation fails.
 - `Development Ecosystem - Daily Incident Health Check`: at 23:55 local, scans the preceding bounded 24-hour failure window and runs local ecosystem-only recovery only when incidents exist.
 
 Review reports are local by default. The monitor writes Markdown and interactive HTML reports to `%LOCALAPPDATA%\Codex\development-agent-ecosystem\azure-pr-review-monitor\reports`; `latest-summary.md` points to the newest run state. Comment hashes are tracked per PR. A changed comment forces only that PR, and `pending-review-changes.json` keeps the change visible as `pending-ai-review` or `requires-human-intervention` until a successful review consumes it. Nothing is emailed or posted to Azure DevOps automatically; publishing a selected finding remains an explicit, approval-gated action.

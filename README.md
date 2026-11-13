@@ -123,4 +123,12 @@ With the default capacity of two, both tasks are admitted. Additional tasks rema
 
 ## MCP context integration
 
+## Knowledge Wiki
+
+See the [Wiki guide](docs/wiki.md) for the information architecture, curation runbook, visibility rules, and troubleshooting.
+
+`wiki_curator` is a background Codex role that turns the immutable local knowledge catalog into a readable Wiki. It runs once each Friday at 18:00 in `Europe/Kyiv`; the scheduler checks hourly so the trigger follows Kyiv daylight-saving changes even when the Windows host uses another time zone. The first run is manual: `scripts/Invoke-WikiCurator.ps1`.
+
+The published snapshot is private runtime state under `%LOCALAPPDATA%/Codex/development-agent-ecosystem/wiki/generations`; `current.json` atomically points to the current generation. It contains project pages grouped as Business, Technical Architecture/ADRs, standards, technical debt, and open questions. Every page stores exact `knowledge entry ID`, version, and fingerprint references. The runner rejects unknown, cross-project, or uncited sources, requires coverage for every catalog entry, and retains the preceding successful Wiki if generation fails. `scripts/Get-Wiki.ps1` exposes the snapshot to the loopback dashboard; it does not expose raw private catalog files.
+
 The optional local ecosystem-read MCP server provides task-scoped, read-only state, public JSON artifacts, and a bounded ledger tail. Role policies are deny-by-default; external MCP servers must be explicitly registered as read-only and selected per role during setup. An Azure server can provide bounded related work items, comments, and history to Requirements Analyst, which publishes revision-bound evidence for review. If a server is unhealthy, the workflow circuit opens and new runs use the existing classic context-pack path while Health Check probes recovery. See [configuration](docs/configuration.md), [the Azure adapter contract](docs/mcp-azure-adapter-contract.md), and `scripts/Get-McpMigrationReport.ps1` for baseline/canary gates.

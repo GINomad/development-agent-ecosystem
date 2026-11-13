@@ -36,7 +36,8 @@ $bundleScript = Join-Path $root 'scripts\New-AgentLaunchBundle.ps1'
 $taskA = Join-Path $OutputRoot 'task-a'; $taskB = Join-Path $OutputRoot 'task-b'
 $a = & $bundleScript -TaskRoot $taskA -RunId 'run-aaaaaaaaaaaa' -InvocationId 'attempt-aaaaaaaaaaaa' -ConfigPath $aPath -CodexHome $testCodexHome -IncludeHostCompatibilityProfile
 $b = & $bundleScript -TaskRoot $taskB -RunId 'run-bbbbbbbbbbbb' -InvocationId 'attempt-bbbbbbbbbbbb' -ConfigPath $bPath -CodexHome $testCodexHome -IncludeHostCompatibilityProfile
-if ($a.Fingerprint -eq $b.Fingerprint -or @($a.AgentFiles).Count -ne 16 -or @($a.Overrides).Count -ne 16) { throw 'Separate config bundles collided or missed roles.' }
+$expectedProfiles=2*@($config.agents).Count
+if ($a.Fingerprint -eq $b.Fingerprint -or @($a.AgentFiles).Count -ne $expectedProfiles -or @($a.Overrides).Count -ne $expectedProfiles) { throw 'Separate config bundles collided or missed roles.' }
 $before = Get-EcosystemFileSha256 -Path $a.ManifestPath
 $reused = & $bundleScript -TaskRoot $taskA -RunId 'run-aaaaaaaaaaaa' -InvocationId 'attempt-aaaaaaaaaaaa' -ConfigPath $aPath -CodexHome $testCodexHome -IncludeHostCompatibilityProfile
 if (-not $reused.Reused -or (Get-EcosystemFileSha256 -Path $a.ManifestPath) -ne $before -or [IO.File]::ReadAllText($sentinel) -ne 'user-owned-profile') { throw 'Bundle reuse rewrote immutable evidence or global profile.' }

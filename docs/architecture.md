@@ -39,6 +39,8 @@ The repository-level diagram shows how source-controlled configuration, prompts,
 | `scripts/Start-AgentHealthRecovery.ps1` | One-attempt, ecosystem-only automatic source recovery using a bounded recent-log diagnostic bundle |
 | `scripts/Save-AgentCheckpoint.ps1` | Private per-role context for running, waiting, or failed attempts; not shared with Knowledge Keeper |
 | `scripts/Update-RepositoryKnowledgeMap.ps1` | Revision-bound structural graph of files, components, entry points, tests, and dependency edges; unchanged fingerprints are reused without another full scan |
+| `scripts/Invoke-WikiCurator.ps1` | Guarded background Codex run that snapshots every catalog record, validates page citations and coverage, then atomically publishes the private project Wiki |
+| `scripts/Get-Wiki.ps1` | Scoped read model for the dashboard Wiki index and page details; only published snapshots are returned |
 | `scripts/Finalize-RepositoryKnowledgeMaps.ps1` | Final Knowledge Keeper publication hook that atomically records verified knowledge references against each task repository map |
 | `scripts/Publish-AgentOutcome.ps1` | Validates configured artifacts, completes the role, and only then publishes its shared outcome |
 | `scripts/Save-ReviewArtifactSnapshot.ps1` | Persists an immutable hash-addressed Reviewer snapshot and deterministic lifecycle index before Review Verifier starts |
@@ -51,6 +53,23 @@ The repository-level diagram shows how source-controlled configuration, prompts,
 | `%LOCALAPPDATA%/Codex/development-agent-ecosystem` | Mutable task ledgers, review prompts, notes, reports, and scheduler backups |
 
 ### Extension points shown on the diagram
+
+## Wiki curation boundary
+
+```mermaid
+flowchart LR
+    Schedule[Friday 18:00 Europe/Kyiv] --> Curator[Background Wiki Curator]
+    Catalog[Versioned knowledge catalog] --> Snapshot[Immutable source snapshot]
+    Snapshot --> Curator
+    Curator --> Validation[Citations, project scope and coverage]
+    Validation --> Published[Atomic generation pointer]
+    Published --> Reader[Project Wiki reader]
+    Reader --> Sources[Exact original entry versions]
+```
+
+The Wiki Curator is a ninth configured role but sits outside the task delivery chain. It takes one immutable catalog snapshot and partitions it deterministically by project and source category into batches of at most 25 records or 250 KiB; a single oversized record remains its own batch. Each guarded Codex invocation can write only its batch staging directory. The runner validates batch-local citations, one primary coverage assignment per source, version/fingerprint bindings, project boundaries, and complete catalog coverage before publication. A failed, interrupted, or overlapping run leaves the previous published Wiki untouched. Pages may use Markdown tables and simple evidence-bound Mermaid diagrams; the dashboard renders only its restricted Markdown and diagram subset.
+
+The scheduler calls the runner hourly with `-DueOnly`. The runner converts UTC to `Europe/Kyiv`, runs at most once for the Friday `18:00` local date, and records a weekly-period receipt. This avoids a Windows task trigger becoming an hour early or late at the DST boundary.
 
 Dashed green `+` badges identify supported extension points:
 

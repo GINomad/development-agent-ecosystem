@@ -25,6 +25,7 @@ Open `config/agents.json` and verify:
 - `operation.mode`, set to `manual` or `automate`;
 - `projects[]`, including exclusive repository membership and one `domainKnowledgeRoot` per project;
 - `knowledge.technicalRoot`, `knowledge.globalStandardsPath`, and project-tagged `knowledge.seedSources[]`;
+- `knowledge.wiki`: enabled, `Friday`, `18:00`, `Europe/Kyiv`, and its private runtime output root. The configured `wiki_curator` uses the existing Codex CLI authentication and does not require an API key;
 - `workflow.workspaceScheduling`: `maxActiveTasks` is at least two, `queueWhenBusy=true`, `maxActiveAgentsPerTask=1`, and `workspaceRoot` plus `coordinatorStatePath` resolve outside every `repositories[].localWorkspace`;
 - `leaseHeartbeatSeconds` and `staleLeaseGraceSeconds`; stale grace must be at least three heartbeat intervals and no more than one hour;
 - `pipeline.ownership` and every `pipeline.repositories[]` observed, auto-queue, and deployment definition list; compare them with the [pipeline monitoring matrix](pipeline-monitoring.md).
@@ -40,7 +41,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\Install-AgentEcosystem.ps1
 The installer:
 
 1. performs an idempotent, read-only import of the initial knowledge base;
-2. compiles eight standard custom agents from the latest JSON configuration; workflow startup or Health Check compiles the eight derived host-compatible profiles when needed by the standing execution policy;
+2. compiles the configured custom agents, including the background Wiki Curator, from the latest JSON configuration; workflow startup or Health Check compiles the derived host-compatible profiles when needed by the standing execution policy;
 3. creates a derived Review Monitor configuration under `%LOCALAPPDATA%`;
 4. runs local validation;
 5. registers this repository as a Codex marketplace and installs the plugin.
@@ -62,7 +63,23 @@ The UI is available only on loopback. Its URL contains a random session token, a
 .\scripts\Install-EcosystemScheduledTasks.ps1 -Action Install
 ```
 
-`Install` first runs the new monitor with `-DryRun`. It then registers seven `Development Ecosystem - ...` tasks (review polling, daily review, review dashboard, task PR lifecycle, a hidden resident durable-continuation host, the weekly knowledge report, and the 23:55 daily incident Health Check), verifies that they exist, and only then disables the legacy `Codex PR Review - ...` tasks. Legacy task XML is saved under `%LOCALAPPDATA%\Codex\development-agent-ecosystem\scheduled-task-backup`.
+`Install` first runs the new monitor with `-DryRun`. It then registers the review, dashboard, lifecycle, continuation, weekly-report, Wiki, and incident-health tasks, verifies that they exist, and only then disables the legacy `Codex PR Review - ...` tasks. Legacy task XML is saved under `%LOCALAPPDATA%\Codex\development-agent-ecosystem\scheduled-task-backup`.
+
+To add or refresh only the Wiki schedule on a live ecosystem, without rewriting its other scheduled tasks, use:
+
+```powershell
+.\scripts\Install-WikiSchedule.ps1 -Action Preview
+.\scripts\Install-WikiSchedule.ps1 -Action Install -Disabled
+```
+
+The task wakes hourly and calls `Invoke-WikiCurator.ps1 -DueOnly`; that script makes the Friday 18:00 decision in `Europe/Kyiv` and records one receipt per scheduled Friday period. The full installer also leaves Wiki disabled until a published generation exists. Authorize the configured model destination for private source data and run the first full catalog curation manually after installation:
+
+The [Wiki guide](wiki.md) describes expected pages, citations, statuses, and recovery behavior.
+
+```powershell
+.\scripts\Invoke-WikiCurator.ps1
+Enable-ScheduledTask -TaskName 'Development Ecosystem - Wiki Curator'
+```
 
 ## Verify the installation
 
