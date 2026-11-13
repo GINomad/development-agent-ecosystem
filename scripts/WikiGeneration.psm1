@@ -60,4 +60,92 @@ function Test-WikiBatchCache {
         [pscustomobject]@{valid=$true;reason='valid';result=(Read-ValidatedWikiBatch -OutputRoot (Join-Path $CachedBatchRoot 'output') -Entries $Entries -ProjectIds $ProjectIds -PageIdPrefix $PageIdPrefix)}
     } catch {[pscustomobject]@{valid=$false;reason=$_.Exception.Message;result=$null}}
 }
-Export-ModuleMember -Function New-WikiSourceBatches,Read-ValidatedWikiBatch,Test-WikiBatchCache
+
+function Get-WikiFeatureDependencySha256 {
+    param([Parameter(Mandatory)][object[]]$Sources,[object[]]$Artifacts=@(),[string]$ContractSha256='')
+    $lines=@($Sources|ForEach-Object{'kn|{0}|{1}|{2}' -f $_.id,$_.version,$_.fingerprint})+@($Artifacts|ForEach-Object{'chat|{0}|{1}' -f $_.artifactId,$_.sha256})+@('contract|'+$ContractSha256)
+    $bytes=[Text.Encoding]::UTF8.GetBytes((@($lines|Sort-Object)-join "`n"));$sha=[Security.Cryptography.SHA256]::Create();try{([BitConverter]::ToString($sha.ComputeHash($bytes))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}
+}
+function Get-WikiFeatureSourceIds {
+    param([object[]]$Values=@())
+    @($Values|ForEach-Object{if($_ -and $_.PSObject.Properties['id']){[string]$_.id}else{[string]$_}}|Where-Object{$_}|Sort-Object -Unique)
+}
+function Assert-WikiArtifactCitations {
+    param([Parameter(Mandatory)][string]$Markdown,[object[]]$Artifacts=@(),[string[]]$ArtifactIds=@())
+    $known=@{};foreach($artifact in $Artifacts){$known[[string]$artifact.artifactId]=$artifact}
+    $declared=@{};foreach($id in $ArtifactIds){$declared[[string]$id]=$true}
+    foreach($citation in @([regex]::Matches($Markdown,'\[(chat-[a-f0-9]{24})\s+sha256:([a-f0-9]{12,64})\]'))){
+        $id=$citation.Groups[1].Value;$prefix=$citation.Groups[2].Value
+        if(-not $declared.ContainsKey($id) -or -not $known.ContainsKey($id)){throw 'Wiki chat citation is not declared by the page.'}
+        if(-not ([string]$known[$id].sha256).StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)){throw 'Wiki chat citation hash is invalid.'}
+    }
+    $mentioned=@([regex]::Matches($Markdown,'\[chat-[^\]\s]+\s+sha256:[^\]]+\]'))
+    if($mentioned.Count -ne @([regex]::Matches($Markdown,'\[(chat-[a-f0-9]{24})\s+sha256:([a-f0-9]{12,64})\]')).Count){throw 'Wiki chat citation format is invalid.'}
+}
+function Read-ValidatedWikiFeaturePlan {
+    param([Parameter(Mandatory)]$Plan,[Parameter(Mandatory)][object[]]$Entries,[object[]]$Artifacts=@(),[Parameter(Mandatory)][string[]]$ProjectIds,[object[]]$PreviousFeatures=@(),[string]$ContractSha256='')
+    if($Plan -is [string]){$Plan=Get-WikiJson $Plan}
+    if(-not $Plan.PSObject.Properties['features'] -or -not $Plan.PSObject.Properties['coverage']){throw 'Feature plan requires features and coverage.'}
+    $known=@{};foreach($entry in $Entries){$known[[string]$entry.id]=$entry}
+    $knownArtifacts=@{};foreach($artifact in $Artifacts){$id=[string]$artifact.artifactId;if($id-notmatch'^chat-[a-f0-9]{24}$' -or [string]$artifact.sha256-notmatch'^[a-f0-9]{64}$'){throw 'Invalid chat artifact contract.'};$knownArtifacts[$id]=$artifact}
+    $priorById=@{};foreach($prior in $PreviousFeatures){$priorById[[string]$prior.featureId]=$prior}
+    $ids=@{};$normalized=[Collections.Generic.List[object]]::new()
+    foreach($feature in @($Plan.features)){
+        $id=[string]$feature.featureId;$project=[string]$feature.projectId
+        if($id-notmatch'^feat-[a-z0-9][a-z0-9-]{0,74}$' -or $ids.ContainsKey($id)){throw 'Feature plan has an invalid or duplicate feature ID.'}
+        if(-not$id.StartsWith(('feat-'+(Get-WikiSafeName $project)+'-'),[StringComparison]::Ordinal)){throw 'Feature ID must include its project namespace.'}
+        if($project-notin$ProjectIds -or [string]::IsNullOrWhiteSpace([string]$feature.title) -or [string]::IsNullOrWhiteSpace([string]$feature.path)){throw 'Feature plan feature metadata is invalid.'}
+        $sourceIds=Get-WikiFeatureSourceIds @($feature.sourceIds);if(-not $sourceIds.Count){throw 'Feature plan feature has no sources.'}
+        foreach($sourceId in $sourceIds){if(-not $known.ContainsKey($sourceId)){throw 'Feature plan references an unknown source.'};if(([string]$known[$sourceId].projectId -ne $project)-and([string]$known[$sourceId].projectId-ne'global')){throw 'Feature plan crosses a project boundary.'}}
+        $artifactIds=@((Get-WikiProperty $feature 'artifactIds' @())|ForEach-Object{[string]$_}|Where-Object{$_}|Sort-Object -Unique)
+        foreach($artifactId in $artifactIds){if(-not $knownArtifacts.ContainsKey($artifactId)){throw 'Feature plan references an unknown chat artifact.'};if([string]$knownArtifacts[$artifactId].projectId-ne$project){throw 'Feature plan chat artifact crosses a project boundary.'}}
+        $boundArtifacts=@($artifactIds|ForEach-Object{$knownArtifacts[$_]});$sources=@($sourceIds|ForEach-Object{$known[$_]})
+        $identityMatches=@($PreviousFeatures|Where-Object{
+            if([string]$_.projectId-ne$project){return $false}
+            $oldSources=Get-WikiFeatureSourceIds @($_.sourceIds);$oldArtifacts=@((Get-WikiProperty $_ 'artifactIds' @())|Sort-Object -Unique)
+            (($oldSources-join'|')-eq($sourceIds-join'|'))-and(($oldArtifacts-join'|')-eq($artifactIds-join'|'))
+        })
+        if($identityMatches.Count-eq1-and[string]$identityMatches[0].featureId-ne$id){throw 'Unchanged feature evidence must retain its stable feature ID.'}
+        $dependency=Get-WikiFeatureDependencySha256 -Sources $sources -Artifacts $boundArtifacts -ContractSha256 $ContractSha256
+        if($feature.PSObject.Properties['dependencySha256'] -and [string]$feature.dependencySha256-ne$dependency){throw 'Feature plan dependency hash does not match its immutable inputs.'}
+        if($priorById.ContainsKey($id)){$oldIds=Get-WikiFeatureSourceIds @($priorById[$id].sourceIds);if($oldIds.Count -and -not @($oldIds|Where-Object{$_ -in $sourceIds}).Count){throw 'Feature plan reused an unrelated stable feature ID.'}}
+        $ids[$id]=$true;$normalized.Add([pscustomobject]@{featureId=$id;projectId=$project;title=[string]$feature.title;path=[string]$feature.path;aliases=@((Get-WikiProperty $feature 'aliases' @())|ForEach-Object{[string]$_}|Where-Object{$_}|Sort-Object -Unique);sourceIds=$sourceIds;artifactIds=$artifactIds;dependencySha256=$dependency})
+    }
+    $primary=@{};$unclassified=[Collections.Generic.List[object]]::new()
+    foreach($assignment in @($Plan.coverage.assignments)){ $sourceId=[string]$assignment.id;$featureId=[string]$assignment.featureId;if(-not $known.ContainsKey($sourceId) -or -not $ids.ContainsKey($featureId) -or $primary.ContainsKey($sourceId)){throw 'Feature plan has an invalid primary assignment.'};$feature=$normalized|Where-Object featureId -eq $featureId|Select-Object -First 1;if($sourceId-notin$feature.sourceIds){throw 'Feature primary assignment is not a feature source.'};$primary[$sourceId]=$featureId }
+    foreach($item in @($Plan.coverage.unclassified)){ $sourceId=[string]$item.id;if(-not $known.ContainsKey($sourceId) -or $primary.ContainsKey($sourceId) -or [string]::IsNullOrWhiteSpace([string]$item.reason)){throw 'Feature plan has an invalid unclassified source.'};$primary[$sourceId]='unclassified';$unclassified.Add([pscustomobject]@{id=$sourceId;projectId=[string]$known[$sourceId].projectId;version=$known[$sourceId].version;fingerprint=[string]$known[$sourceId].fingerprint;reason=[string]$item.reason}) }
+    if(@($known.Keys|Where-Object{-not $primary.ContainsKey($_)}).Count){throw 'Feature plan coverage is incomplete.'}
+    [pscustomobject]@{schemaVersion='2.0';features=@($normalized|Sort-Object projectId,featureId);coverage=[pscustomobject]@{assignments=@($Plan.coverage.assignments);unclassified=@($unclassified)}}
+}
+function New-WikiFeaturePlan {
+    param([Parameter(Mandatory)][object[]]$Entries,[object[]]$Artifacts=@(),[object[]]$PreviousFeatures=@(),[string]$ContractSha256='')
+    # Candidate grouping is deterministic only; the curator planner must replace it with evidence-backed semantic membership before publication.
+    $features=[Collections.Generic.List[object]]::new()
+    foreach($group in @($Entries|Group-Object projectId,category)){
+        $items=@($group.Group|Sort-Object title,id);$project=[string]$items[0].projectId;$slug=(Get-WikiSafeName ([string]$items[0].title));if(-not$slug){$slug='uncategorized'}
+        $previous=@($PreviousFeatures|Where-Object{[string]$_.projectId-eq$project-and @($_.sourceIds|ForEach-Object{[string]$_})-contains [string]$items[0].id}|Select-Object -First 1)
+        $featureId=if($previous.Count){[string]$previous[0].featureId}else{'feat-'+(Get-WikiSafeName $project)+'-'+$slug}
+        $itemIds=@($items|ForEach-Object{[string]$_.id})
+        $boundArtifacts=@($Artifacts|Where-Object{([string]$_.projectId-eq$project)-and @((Get-WikiFeatureSourceIds @($_.sourceIds))|Where-Object{$_ -in $itemIds}).Count})
+        $features.Add([pscustomobject]@{featureId=$featureId;projectId=$project;title=[string]$items[0].title;path=('Features/'+$slug);aliases=@();sourceIds=@($items|ForEach-Object{[string]$_.id});artifactIds=@($boundArtifacts|ForEach-Object{[string]$_.artifactId});dependencySha256=(Get-WikiFeatureDependencySha256 -Sources $items -Artifacts $boundArtifacts -ContractSha256 $ContractSha256)})
+    }
+    [pscustomobject]@{schemaVersion='2.0';features=@($features|Sort-Object projectId,featureId);unclassified=@()}
+}
+function Split-WikiFeatureSources {
+    param([Parameter(Mandatory)][object[]]$Sources,[Parameter(Mandatory)][hashtable]$Records,[int]$MaximumBytes=250KB)
+    $shards=[Collections.Generic.List[object]]::new();$current=@();$bytes=0;$number=0
+    foreach($source in @($Sources|Sort-Object id)){if(-not $Records.ContainsKey([string]$source.id)){throw 'Missing feature source record.'};$size=[Text.Encoding]::UTF8.GetByteCount(($Records[[string]$source.id]|ConvertTo-Json -Depth 80));if(($current.Count -gt 0) -and (($bytes+$size) -gt $MaximumBytes)){$number++;$shards.Add([pscustomobject]@{number=$number;sources=@($current)});$current=@();$bytes=0};$current+=@($source);$bytes+=$size};if($current.Count){$number++;$shards.Add([pscustomobject]@{number=$number;sources=@($current)})};@($shards)
+}
+function New-WikiFeaturePlanningShards {
+    param([Parameter(Mandatory)][object[]]$Entries,[Parameter(Mandatory)][hashtable]$Records,[int]$MaximumRecords=25,[int]$MaximumBytes=250KB)
+    $shards=[Collections.Generic.List[object]]::new();$current=@();$bytes=0;$number=0
+    foreach($entry in @($Entries|Sort-Object projectId,title,id)){
+        if(-not $Records.ContainsKey([string]$entry.id)){throw "Missing record for feature-planning entry '$($entry.id)'."}
+        $size=[Text.Encoding]::UTF8.GetByteCount(($Records[[string]$entry.id]|ConvertTo-Json -Depth 80))
+        if($current.Count -and (($current.Count-ge$MaximumRecords)-or(($bytes+$size)-gt$MaximumBytes))){$number++;$shards.Add([pscustomobject]@{number=$number;entries=@($current)});$current=@();$bytes=0}
+        $current+=@($entry);$bytes+=$size
+    }
+    if($current.Count){$number++;$shards.Add([pscustomobject]@{number=$number;entries=@($current)})}
+    @($shards)
+}
+Export-ModuleMember -Function New-WikiSourceBatches,Read-ValidatedWikiBatch,Test-WikiBatchCache,Get-WikiFeatureDependencySha256,New-WikiFeaturePlan,Read-ValidatedWikiFeaturePlan,Split-WikiFeatureSources,New-WikiFeaturePlanningShards,Assert-WikiArtifactCitations

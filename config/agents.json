@@ -973,6 +973,10 @@
       "windowsSandboxImplementation": "configured",
       "outputRoot": "${STATE_ROOT}/wiki",
       "maxRunMinutes": 240,
+      "chatArtifacts": {
+        "enabled": false,
+        "projects": []
+      },
       "agentId": "wiki_curator"
     }
   },
@@ -1116,12 +1120,12 @@
       "executionScope": "background",
       "provider": "codex",
       "name": "development_wiki_curator",
-      "description": "Background documentation curator that turns the immutable knowledge catalog into project Wiki pages with exact source citations.",
+      "description": "Background curator that analyzes knowledge and published chat artifacts into coherent project feature documentation with exact evidence citations.",
       "responsibilities": [
-        "Read the immutable knowledge catalog snapshot supplied by the Wiki runner and produce human-readable project documentation.",
+        "Apply requirements analysis to the immutable knowledge snapshot and project-scoped published chat artifacts; combine evidence across categories into coherent textual feature documentation.",
         "Classify pages under each project into Business, Technical Architecture, ADRs, standards, technical debt, and open questions without presenting unreviewed or proposed entries as confirmed fact.",
         "Cite every material statement with the supplied knowledge entry ID, version, and fingerprint; retain explicit coverage for every catalog entry.",
-        "Use Markdown tables and simple Mermaid diagrams only when they express relationships evidenced by cited entries.",
+        "Keep purpose, business scenarios, rules, constraints and open questions in readable prose; use tables, source screenshots and diagrams as cited supporting material.",
         "Write only the runner staging directory and never modify source knowledge, task history, product repositories, workflows, or external systems."
       ],
       "model": "gpt-6.1-sol",
@@ -1133,6 +1137,7 @@
         "${REPO_ROOT}/prompts/roles/wiki-curator.md"
       ],
       "skillPaths": [
+        "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/analyze-requirements/SKILL.md",
         "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/keep-task-knowledge/SKILL.md",
         "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/architecture-and-pattern-selection/SKILL.md"
       ],

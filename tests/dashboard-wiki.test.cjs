@@ -40,6 +40,14 @@ test('Version-bound inline citations match the cited Knowledge Keeper version', 
   const root = new Element('div'); reader().render(root, 'Current [kn-entry v2], missing [kn-entry v3].', [{ id: 'kn-entry', version: 2 }]);
   const anchors = descendants(root).filter(item => item.tagName === 'a'); assert.equal(anchors.length, 1); assert.equal(anchors[0].href, '#source-1'); assert.equal(anchors[0].textContent, '[1]'); assert.match(anchors[0].attributes['aria-label'], /kn-entry, version 2/); assert.ok(root.textContent.includes('[kn-entry v3]'));
 });
+
+test('Chat artifact citations bind both identity and immutable content hash', () => {
+  const root = new Element('div');
+  reader().render(root, 'Evidence [chat-abcdef123456 sha256:123456789abc], changed [chat-abcdef123456 sha256:ffffffffffff].', [{ artifactId: 'chat-abcdef123456', sha256: '123456789abc' + '0'.repeat(52), title: 'Business requirements' }]);
+  const links = descendants(root).filter(item => item.tagName === 'a');
+  assert.equal(links.length, 1); assert.equal(links[0].href, '#source-1'); assert.match(links[0].attributes['aria-label'], /Business requirements/);
+  assert.ok(root.textContent.includes('sha256:ffffffffffff'));
+});
 test('Unsupported diagram commands never execute and retain readable source', () => {
   const root = new Element('div'); reader().render(root, '```mermaid\nflowchart TD\nA[Request]\nclick A "javascript:alert(1)"\n```');
   assert.equal(descendants(root).some(item => item.tagName === 'svg'), false); assert.ok(root.textContent.includes('javascript:alert(1)'));
@@ -86,6 +94,46 @@ test('A detail error exposes retry and a subsequent successful read replaces the
   let fail = true; const { context, elements } = ui(async () => { if (fail) throw new Error('Temporary read failure'); return fixturePage('reports'); });
   await context.openPage('reports'); assert.ok(elements['#page'].textContent.includes('Temporary read failure')); assert.ok(descendants(elements['#page']).some(item => item.textContent === 'Try again')); assert.equal(elements['#article'].attributes['aria-busy'], 'false');
   fail = false; await context.openPage('reports', true); assert.ok(elements['#page'].textContent.includes('ReportDesigner')); assert.ok(!elements['#page'].textContent.includes('Temporary read failure')); assert.equal(elements['#article'].focused, true); assert.equal(elements['#article'].scrolledIntoView, true);
+});
+
+test('Published artifact text remains readable and screenshot requests retain session authentication', async () => {
+  const page = fixturePage('reports'); const hash = 'a'.repeat(64);
+  page.page.artifacts = [{ artifactId: 'chat-abc', threadId: 'thread', sha256: hash, title: 'Original requirements', text: '<script>inert evidence</script>' }];
+  page.page.media = [{ relativePath: `media/${hash}.png`, mimeType: 'image/png', caption: 'Insurance screen' }, { relativePath: 'https://evil/image.png', mimeType: 'image/png' }];
+  let request; const revoked = [];
+  const { context, elements } = ui(async (url, options) => { if (url.startsWith('/api/wiki-media')) { request = { url, options }; return { type: 'image/png', size: 10 }; } return page; });
+  context.document.documentElement.dataset.sessionToken = 'fixture-only';
+  context.URL = { createObjectURL: () => 'blob:screenshot', revokeObjectURL: value => revoked.push(value) };
+  await context.openPage('reports'); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(request.options.responseType, 'blob'); assert.ok(!request.url.includes('fixture-only'));
+  const nodes = descendants(elements['#page']); assert.equal(nodes.filter(node => node.tagName === 'img').length, 1);
+  assert.ok(nodes.some(node => node.tagName === 'pre' && node.textContent.includes('<script>'))); assert.equal(nodes.some(node => node.tagName === 'script'), false);
+  context.renderOverview(); assert.deepEqual(revoked, ['blob:screenshot']);
+});
+
+test('A screenshot finishing after navigation never attaches or creates a blob URL', async () => {
+  const page = fixturePage('reports'); page.page.media = [{ relativePath: `media/${'b'.repeat(64)}.jpg`, mimeType: 'image/jpeg' }];
+  let finish; let created = false;
+  const { context } = ui(async url => url.startsWith('/api/wiki-media') ? new Promise(resolve => { finish = resolve; }) : page);
+  context.URL = { createObjectURL: () => { created = true; }, revokeObjectURL() {} };
+  await context.openPage('reports'); context.renderOverview();
+  finish({ type: 'image/jpeg', size: 4 }); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(created, false);
+});
+
+test('Authenticated screenshot reads refresh an expired dashboard session and return binary content', async () => {
+  const requests = [], blob = { type: 'image/png', size: 20 };
+  const context = vm.createContext({ document: {}, DOMParser: class { parseFromString() { return { documentElement: { dataset: { sessionToken: 'new-fixture' } } }; } }, fetch: async (url, options) => {
+    requests.push({ url, options });
+    if (url === '/') return { ok: true, text: async () => 'session page' };
+    if (options.headers['X-Ecosystem-Token'] === 'old-fixture') return { status: 403, ok: false, json: async () => ({ error: 'Invalid dashboard session token.' }) };
+    return { status: 200, ok: true, blob: async () => blob };
+  } });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../dashboard/api-client.js'), 'utf8'), context);
+  const api = context.createDashboardApi('old-fixture');
+  assert.equal(await api('/api/wiki-media?id=fixture', { responseType: 'blob' }), blob);
+  assert.equal(requests.length, 3); assert.equal(requests[2].options.headers['X-Ecosystem-Token'], 'new-fixture');
+  assert.equal('responseType' in requests[2].options, false);
 });
 test('Index refresh opens an initial deep link and retains a selected unchanged page', async () => {
   let reads = 0, instance; instance = ui(async url => { if (url === '/api/wiki') return instance.context.fixture; reads++; return fixturePage('reports'); });

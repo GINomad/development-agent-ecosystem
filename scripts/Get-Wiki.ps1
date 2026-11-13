@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([string]$ProjectId,[string]$Id,[string]$ConfigPath,[string]$CodexHome)
+param([string]$ProjectId,[string]$Id,[ValidatePattern('^[a-f0-9]{64}\.(png|jpg|webp)$')][string]$MediaId,[string]$ConfigPath,[string]$CodexHome)
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 if(-not $ConfigPath){$ConfigPath=Join-Path (Split-Path -Parent $PSScriptRoot) 'config/agents.json'}
@@ -17,6 +17,23 @@ $index=Get-Content $indexPath -Raw -Encoding UTF8|ConvertFrom-Json
 $allowed=@($config.projects|Where-Object enabled|ForEach-Object{[string]$_.id})+@('global')
 if($ProjectId -and $ProjectId -notin $allowed){throw 'Project is not enabled or does not exist.'}
 $pages=@($index.pages|Where-Object{[string]$_.projectId -in $allowed -and (-not $ProjectId -or [string]$_.projectId -eq $ProjectId)})
+if($MediaId){
+    $relative='media/'+$MediaId;$declared=$null
+    foreach($summary in $pages){$safe=(([string]$summary.id-replace'[^A-Za-z0-9._-]','-').Trim('-')).ToLowerInvariant();$document=Get-Content -LiteralPath (Join-Path $current ('pages/'+$safe+'.json')) -Raw -Encoding UTF8|ConvertFrom-Json
+        if($document.PSObject.Properties['media']){$declared=@($document.media|Where-Object{[string]$_.relativePath-eq$relative}|Select-Object -First 1);if($declared.Count){$declared=$declared[0];break}}
+    }
+    if(-not$declared){throw 'Wiki media is not referenced by published documentation.'}
+    $mediaPath=Join-Path $current $relative;$absolute=[IO.Path]::GetFullPath($mediaPath)
+    if([IO.Path]::GetDirectoryName($absolute)-ne[IO.Path]::GetFullPath((Join-Path $current 'media'))){throw 'Invalid Wiki media location.'}
+    $check=Get-Item -LiteralPath $absolute -Force
+    while($check){if($check.Attributes-band[IO.FileAttributes]::ReparsePoint){throw 'Wiki media cannot contain reparse points.'};$parent=Split-Path -Parent $check.FullName;if(-not$parent-or$parent-eq$check.FullName){break};$check=Get-Item -LiteralPath $parent -Force}
+    $info=Get-Item -LiteralPath $absolute;if($info.Length-gt8388608-or$info.Length-ne[long]$declared.bytes){throw 'Wiki media size mismatch.'}
+    if((Get-FileHash -LiteralPath $absolute -Algorithm SHA256).Hash.ToLowerInvariant()-ne[string]$declared.sha256-or-not$MediaId.StartsWith([string]$declared.sha256+'.')){throw 'Wiki media hash mismatch.'}
+    $data=[IO.File]::ReadAllBytes($absolute);$mime=[string]$declared.mimeType
+    $valid=($MediaId.EndsWith('.png')-and$mime-eq'image/png'-and$data.Length-ge8-and[BitConverter]::ToString($data[0..7])-eq'89-50-4E-47-0D-0A-1A-0A')-or($MediaId.EndsWith('.jpg')-and$mime-eq'image/jpeg'-and$data.Length-ge3-and$data[0]-eq255-and$data[1]-eq216-and$data[2]-eq255)-or($MediaId.EndsWith('.webp')-and$mime-eq'image/webp'-and$data.Length-ge12-and[Text.Encoding]::ASCII.GetString($data,0,4)-eq'RIFF'-and[Text.Encoding]::ASCII.GetString($data,8,4)-eq'WEBP')
+    if(-not$valid){throw 'Wiki media signature mismatch.'}
+    return [pscustomobject]@{Bytes=$data;ContentType=$mime}
+}
 $runPath=Join-Path $root 'wiki-run.json';$run=if(Test-Path -LiteralPath $runPath){Get-Content $runPath -Raw -Encoding UTF8|ConvertFrom-Json}else{$null}
 if($Id){$summary=@($pages|Where-Object{[string]$_.id -eq $Id}|Select-Object -First 1);if(-not $summary.Count){throw 'Wiki page was not found in the selected project.'};$safe=(([string]$summary[0].id -replace '[^A-Za-z0-9._-]','-').Trim('-')).ToLowerInvariant();$pagePath=Join-Path $current ('pages/'+$safe+'.json');if(-not(Test-Path -LiteralPath $pagePath)){throw 'Wiki page content is missing.'};$page=Get-Content $pagePath -Raw -Encoding UTF8|ConvertFrom-Json;return [pscustomobject]@{schemaVersion=$index.schemaVersion;generatedAtUtc=$index.generatedAtUtc;runId=$index.runId;run=$run;schedule=$index.schedule;projects=$configuredProjects;categories=@($pages|ForEach-Object category|Sort-Object -Unique);page=$page;coverage=$index.coverage}}
 [pscustomobject]@{schemaVersion=$index.schemaVersion;generatedAtUtc=$index.generatedAtUtc;runId=$index.runId;run=$run;schedule=$index.schedule;projects=$configuredProjects;categories=@($pages|ForEach-Object category|Sort-Object -Unique);pages=$pages;coverage=$index.coverage}

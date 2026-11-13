@@ -8,7 +8,7 @@ globalThis.WikiMarkdown = (() => {
   }
   function inline(target, text, sources = [], depth = 0) {
     if (depth > 6) { target.append(node('span', text)); return; }
-    const pattern = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|\[[^\]\n]+\]\([^\s)]+\)|\[(?:kn-[a-zA-Z0-9_-]+(?: v\d+)?|\d+)\])/g;
+    const pattern = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|\[[^\]\n]+\]\([^\s)]+\)|\[(?:kn-[a-zA-Z0-9_-]+(?: v\d+)?|chat-[a-f0-9]+ sha256:[a-f0-9]{12,64}|\d+)\])/g;
     let offset = 0;
     for (const match of text.matchAll(pattern)) {
       if (match.index > offset) target.append(node('span', text.slice(offset, match.index)));
@@ -17,12 +17,12 @@ globalThis.WikiMarkdown = (() => {
       else if (token.startsWith('**') || token.startsWith('*')) { const width = token.startsWith('**') ? 2 : 1; const emphasis = node(width === 2 ? 'strong' : 'em'); inline(emphasis, token.slice(width, -width), sources, depth + 1); target.append(emphasis); }
       else {
         const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(token);
-        const key = token.slice(1, -1), citation = /^(kn-[a-zA-Z0-9_-]+)(?: v(\d+))?$/.exec(key);
-        const index = /^\d+$/.test(key) ? Number(key) - 1 : sources.findIndex(source => source.id === citation?.[1] && (!citation[2] || Number(source.version) === Number(citation[2])));
+        const key = token.slice(1, -1), citation = /^(kn-[a-zA-Z0-9_-]+)(?: v(\d+))?$/.exec(key), artifact = /^(chat-[a-f0-9]+) sha256:([a-f0-9]{12,64})$/.exec(key);
+        const index = /^\d+$/.test(key) ? Number(key) - 1 : sources.findIndex(source => artifact ? source.artifactId === artifact[1] && String(source.sha256 || '').startsWith(artifact[2]) : source.id === citation?.[1] && (!citation?.[2] || Number(source.version) === Number(citation[2])));
         const href = link ? safeLink(link[2]) : index >= 0 && index < sources.length ? `#source-${index + 1}` : null;
         if (href) {
           const anchor = node('a', link ? link[1] : `[${index + 1}]`); anchor.href = href;
-          if (!link && sources[index]) { const source = sources[index]; const description = `Source ${index + 1}: ${source.title || source.id}${source.version ? `, version ${source.version}` : ''}`; anchor.setAttribute('title', description); anchor.setAttribute('aria-label', description); }
+          if (!link && sources[index]) { const source = sources[index]; const description = `Source ${index + 1}: ${source.title || source.id || source.artifactId}${source.version ? `, version ${source.version}` : ''}`; anchor.setAttribute('title', description); anchor.setAttribute('aria-label', description); }
           if (/^https?:/.test(href)) { anchor.target = '_blank'; anchor.rel = 'noreferrer noopener'; } target.append(anchor);
         }
         else target.append(node('span', token));

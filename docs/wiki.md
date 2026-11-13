@@ -34,6 +34,12 @@ The reader supports headings, emphasis, code, nested lists, block quotations, ta
 
 `wiki_curator` is a separate background documentation role. It reads a complete immutable catalog snapshot, synthesizes pages from the full record content, and reports coverage. It uses the existing configured Codex CLI authentication and model configuration. It does not join the normal product delivery sequence or change source knowledge, products, tasks, or delivery approvals.
 
+Wiki v2 plans documentation by project feature before it generates pages. A feature may use evidence from several Knowledge categories and bounded synthesis shards, but it publishes one narrative page with a stable feature ID. The plan persists feature aliases and immutable dependency hashes so unchanged features can be reused after an interrupted run while affected features regenerate. Category and keyword matches only form candidates; the curator must review supplied evidence before membership is published.
+
+Selected chat artifacts are a separate private input. They contain immutable text hashes and, where permitted, content-addressed PNG, JPEG, or WebP media under `chat-artifacts/media`. An artifact carries either exact Knowledge bindings or an explicit project/thread/workspace binding. Chat text and visuals may support a page but never replace the primary narrative or promote an unverified claim. Pages cite them as `[chat-… sha256:<at least 12 hash characters>]`; media paths are never arbitrary local or remote URLs.
+
+Published pages retain only the selected artifacts in an `artifacts` list and selected image metadata in `media`. Before publication, the runner copies each declared `media/<sha256>.<extension>` into the generation root and checks its SHA-256, byte count, MIME signature, containment, and non-reparse path. The reader serves media only when that page declares the same item. This makes a readable screenshot available without turning the private chat directory into a file browser.
+
 The role belongs to the full ecosystem runtime. Chat-only IDE packs contain the eight workflow roles; weekly Wiki curation uses the runtime's guarded runner and Windows schedule.
 
 The host limits source groups by project and input size. Each group's generated pages and citations are validated before the complete generation is published. An entry can support several pages; coverage records one primary assignment or an explicit classification question. Unknown references, project boundary violations, missing coverage, and invalid output fail publication. The previous successful generation remains available during processing and after a failure.
@@ -42,7 +48,7 @@ Wiki output and source snapshots are private runtime data under the configured `
 
 ## Schedule and manual operation
 
-The weekly schedule is **Friday at 18:00, Europe/Kyiv**. The runner evaluates Kyiv time with daylight-saving adjustment. A lightweight scheduled check starts the model only when an update is due. A successful weekly receipt prevents duplicate runs; a process lock prevents overlapping scheduled and manual runs. A computer that was unavailable at the scheduled time catches up when the check next runs.
+The weekly schedule is **Friday at 18:00, Europe/Kyiv**. The runner evaluates Kyiv time with daylight-saving adjustment. A lightweight scheduled check starts the model only when an update is due. A successful weekly receipt prevents duplicate runs; a process lock prevents overlapping scheduled and manual runs. A computer that was unavailable at the scheduled time catches up at the next due check after the user signs in.
 
 Preview or install only the Wiki schedule:
 
@@ -53,7 +59,7 @@ Preview or install only the Wiki schedule:
 
 This prepares the task without permitting it to run.
 
-Windows requires an elevated PowerShell session to register this S4U task. Canceling UAC leaves the task unregistered; the agent definition and manual runner remain available. The installer reports a registration error rather than claiming that the schedule was installed.
+The Wiki task runs with the signed-in Windows user's interactive, limited session so it can use that user's existing Codex/ChatGPT sign-in. Locking the session is fine; signing out pauses scheduled checks until the next sign-in. An administrator may be required to replace a task previously installed by an administrator. Canceling UAC leaves the task unregistered; the agent definition and manual runner remain available. The installer reports a registration error rather than claiming that the schedule was installed.
 
 After the model destination for private source data is authorized and the first full update succeeds, enable the prepared schedule:
 
@@ -82,7 +88,9 @@ Scripts accept `-ConfigPath` and `-CodexHome` for an alternate installation. The
 
 The Wiki page shows the current processing or failure state and the time of the last successful publication. Run metadata and guarded model logs stay under the Wiki runtime root. Inspect the failed group and guard artifact before rerunning; do not edit source entry versions or invent references to satisfy coverage. Scheduled checks hold a failed weekly run for attention instead of repeatedly submitting the same data. To continue a retained run, use `Invoke-WikiCurator.ps1 -ResumeFromRunId <32-character-run-id>` with the `runId` from `wiki-run.json`.
 
-The host saves the complete source snapshot before starting the model. Resume verifies record hashes and reuses completed groups only when their source versions, fingerprints, prompt, model, coverage, and citations still match. It generates remaining groups into new staging and publishes the complete result atomically. The five most recent staging directories are retained. A successful receipt uses the completion period, including when a manual run crosses Friday's cutoff.
+The host saves the complete source and project-scoped chat snapshot before starting the model. Discovery reads bounded evidence shards and the repository's actual requirements-analysis skill; a project reducer merges their semantic findings into a persisted feature plan. Small features are written directly from their evidence. Large features first produce cited internal notes, then one feature document. Execution shards are never published as separate pages. Feature IDs include a project namespace, and published page IDs derive from the feature ID.
+
+Resume verifies the saved record bytes, chat text hashes and selected media, then reuses discovery, planning, map and writing stages only when their immutable inputs, prompts, skill, model, output hashes, coverage and citations still match. The original prior-feature map is pinned for the interrupted run. It generates remaining stages into new staging and publishes the complete result atomically. The five most recent staging directories are retained. A successful receipt uses the completion period, including when a manual run crosses Friday's cutoff. Knowledge and chat coverage are reported separately, with explicit reasons for unclassified inputs.
 
 On Windows, `knowledge.wiki.windowsSandboxImplementation` may be `configured` (the default) or `mxc`. The latter selects Codex's native MXC sandbox for this agent while retaining `workspace-write` permissions and managed policy. Use it with a compatible installed Codex runtime; unsupported runtimes fail without falling back to unrestricted execution. Other agents and the global Codex configuration remain unchanged.
 
