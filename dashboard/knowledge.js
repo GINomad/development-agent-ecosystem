@@ -195,7 +195,12 @@ $('#detail').addEventListener('cancel', () => { detailSequence++; detailControll
 async function init() {
   const config = await api('/api/config'); state.projects = config.projects;
   for (const project of state.projects) { const option = el('option', project.name); option.value = project.id; $('#project').append(option); }
-  const initialProject = new URLSearchParams(location.search).get('projectId'); if (initialProject && state.projects.some(item => item.id === initialProject)) $('#project').value = initialProject;
+  const initialParams = new URLSearchParams(location.search);
+  const initialProject = initialParams.get('projectId'); if (initialProject && (initialProject === 'global' || state.projects.some(item => item.id === initialProject))) $('#project').value = initialProject;
+  const updateWikiLink = () => { $('#wikiLink').href = `/wiki${$('#project').value ? `?${new URLSearchParams({ projectId: $('#project').value })}` : ''}`; };
+  updateWikiLink(); $('#project').addEventListener('change', updateWikiLink);
   await load();
+  const initialId = initialParams.get('id'), initialVersion = initialParams.get('version');
+  if (initialId) await showDetail(initialId, /^\d+$/.test(initialVersion || '') ? Number(initialVersion) : undefined);
 }
 void init().catch(report);

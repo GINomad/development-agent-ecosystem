@@ -83,6 +83,16 @@ function Get-EcosystemConfig {
     }
     try { $config = Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json }
     catch { throw "Configuration is not valid JSON: $($_.Exception.Message)" }
+    # Existing task snapshots predate Wiki and must keep their original role set.
+    if (-not $config.knowledge.PSObject.Properties['wiki']) {
+        $config.knowledge | Add-Member -NotePropertyName wiki -NotePropertyValue ([pscustomobject]@{enabled=$false;dayOfWeek='Friday';localTime='18:00';timeZone='Europe/Kyiv';outputRoot='${STATE_ROOT}/wiki';maxRunMinutes=240;agentId='wiki_curator';windowsSandboxImplementation='configured'})
+    }
+    foreach ($agent in @($config.agents)) {
+        if (-not $agent.PSObject.Properties['executionScope']) {
+            $scope = if ([string]$agent.id -eq 'wiki_curator') { 'background' } else { 'workflow' }
+            $agent | Add-Member -NotePropertyName executionScope -NotePropertyValue $scope
+        }
+    }
     Assert-EcosystemConfig -Config $config -ConfigPath $ConfigPath -CodexHome $CodexHome
     return $config
 }
@@ -93,6 +103,11 @@ function Get-EcosystemStateRoot {
     $resolvedCodexHome = Get-DefaultCodexHome -Override $CodexHome
     $value = Expand-EcosystemValue -Value ([string]$Config.runtime.stateRoot) -RepositoryRoot $repositoryRoot -CodexHome $resolvedCodexHome
     return [IO.Path]::GetFullPath(($value -replace '/', [IO.Path]::DirectorySeparatorChar))
+}
+
+function Get-EcosystemWorkflowAgents {
+    param([Parameter(Mandatory)] $Config)
+    return @($Config.agents | Where-Object { [string]$_.executionScope -eq 'workflow' })
 }
 
 function Resolve-EcosystemPath {
@@ -194,6 +209,13 @@ function Assert-EcosystemConfig {
     if ([string]$Config.knowledge.weeklyReport.localTime -notmatch '^(?:[01][0-9]|2[0-3]):[0-5][0-9]$') { throw 'knowledge.weeklyReport.localTime must use 24-hour HH:mm format.' }
     if ([string]$Config.knowledge.weeklyReport.dayOfWeek -notin @('Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday')) { throw 'knowledge.weeklyReport.dayOfWeek is invalid.' }
     if ([int]$Config.knowledge.weeklyReport.lookbackDays -lt 1 -or [int]$Config.knowledge.weeklyReport.lookbackDays -gt 31) { throw 'knowledge.weeklyReport.lookbackDays must be between 1 and 31.' }
+    if ($Config.knowledge.PSObject.Properties['wiki'] -and [bool]$Config.knowledge.wiki.enabled) {
+        if ([string]$Config.knowledge.wiki.dayOfWeek -notin @('Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday')) { throw 'knowledge.wiki.dayOfWeek is invalid.' }
+        if ([string]$Config.knowledge.wiki.localTime -notmatch '^(?:[01][0-9]|2[0-3]):[0-5][0-9]$') { throw 'knowledge.wiki.localTime must use 24-hour HH:mm format.' }
+        if ([string]$Config.knowledge.wiki.timeZone -ne 'Europe/Kyiv') { throw 'knowledge.wiki.timeZone must be Europe/Kyiv.' }
+        if ($Config.knowledge.wiki.PSObject.Properties['windowsSandboxImplementation'] -and [string]$Config.knowledge.wiki.windowsSandboxImplementation -notin @('configured','mxc')) { throw 'knowledge.wiki.windowsSandboxImplementation must be configured or mxc.' }
+        if ([int]$Config.knowledge.wiki.maxRunMinutes -lt 5 -or [int]$Config.knowledge.wiki.maxRunMinutes -gt 1440) { throw 'knowledge.wiki.maxRunMinutes is outside the supported range.' }
+    }
     $globalStandardsPath = Resolve-EcosystemPath -Value ([string]$Config.knowledge.globalStandardsPath) -Config $Config -CodexHome $CodexHome
     if (-not (Test-Path -LiteralPath $globalStandardsPath -PathType Leaf)) { throw "Global coding standards are missing: $globalStandardsPath" }
     $globalStandardsRoot = Split-Path -Parent $globalStandardsPath
@@ -293,12 +315,14 @@ function Assert-EcosystemConfig {
     foreach ($agent in @($Config.agents)) {
         if (-not $agent.id -or $agentIds.ContainsKey([string]$agent.id)) { throw 'Agent IDs must be unique and non-empty.' }
         if (-not $agent.name -or $agentNames.ContainsKey([string]$agent.name)) { throw 'Agent names must be unique and non-empty.' }
+        if ([string]$agent.executionScope -notin @('workflow','background')) { throw "Agent '$($agent.id)' has an invalid executionScope." }
         $agentIds[[string]$agent.id] = $true
         $agentNames[[string]$agent.name] = $true
     }
     foreach ($requiredId in @('orchestrator','knowledge_keeper','requirements_analyst','developer','reviewer','review_verifier','pipeline_monitor','health_check')) {
         if (-not $agentIds.ContainsKey($requiredId)) { throw "Required agent '$requiredId' is missing." }
     }
+    if ($Config.knowledge.PSObject.Properties['wiki'] -and [bool]$Config.knowledge.wiki.enabled -and (-not $agentIds.ContainsKey([string]$Config.knowledge.wiki.agentId) -or [string]$Config.knowledge.wiki.agentId -ne 'wiki_curator')) { throw 'knowledge.wiki.agentId must reference wiki_curator.' }
     $pipelineOwners = [ordered]@{
         monitorAgentId = 'pipeline_monitor'
         productRemediationAgentId = 'developer'
@@ -686,4 +710,4 @@ function Get-TaskWorkspaceLayout {
         RepositoryKey = $repositoryKey
     }
 }
-Export-ModuleMember -Function Resolve-EcosystemConfigPath, Get-EcosystemRoot, Get-DefaultCodexHome, Resolve-CodexCliPath, Resolve-RipgrepPath, Expand-EcosystemValue, Get-EcosystemConfig, Get-EcosystemStateRoot, Resolve-EcosystemPath, Test-EcosystemRootInsideProductWorkspace, Resolve-AgentWorkingDirectory, Assert-EcosystemConfig, ConvertTo-TomlString, New-AgentToml, Write-Utf8NoBom, Get-EcosystemFileSha256, Write-Utf8NoBomAtomic, Get-EcosystemRelativePath, Invoke-EcosystemFileLock, Add-EcosystemUtf8Line, New-WorkspaceLeaseHeartbeatAction, Resolve-TaskWorkspaceLeaseContext, New-TaskBranchName, Test-TaskBranchName, Assert-TaskDeliveryBranch, Get-TaskWorkspaceLayout
+Export-ModuleMember -Function Resolve-EcosystemConfigPath, Get-EcosystemRoot, Get-DefaultCodexHome, Resolve-CodexCliPath, Resolve-RipgrepPath, Expand-EcosystemValue, Get-EcosystemConfig, Get-EcosystemStateRoot, Get-EcosystemWorkflowAgents, Resolve-EcosystemPath, Test-EcosystemRootInsideProductWorkspace, Resolve-AgentWorkingDirectory, Assert-EcosystemConfig, ConvertTo-TomlString, New-AgentToml, Write-Utf8NoBom, Get-EcosystemFileSha256, Write-Utf8NoBomAtomic, Get-EcosystemRelativePath, Invoke-EcosystemFileLock, Add-EcosystemUtf8Line, New-WorkspaceLeaseHeartbeatAction, Resolve-TaskWorkspaceLeaseContext, New-TaskBranchName, Test-TaskBranchName, Assert-TaskDeliveryBranch, Get-TaskWorkspaceLayout

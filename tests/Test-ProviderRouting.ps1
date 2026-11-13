@@ -54,6 +54,7 @@ $overrideRoute=& (Join-Path $root 'scripts\Resolve-AgentProviderRoute.ps1') -Tas
 if([string]$overrideRoute.provider -ne 'copilot' -or [string]$overrideRoute.model -ne 'gpt-4.1' -or [string]$overrideRoute.reasoningEffort -ne 'medium'){throw 'Task-scoped Copilot override or tier mapping failed.'}
 $taskView=& (Join-Path $root 'scripts\Get-AgentTasks.ps1') -TaskId $taskId -IncludeCompleted -ConfigPath $testConfigPath
 if([string]$taskView.Tasks[0].AgentStatuses.developer.provider -ne 'copilot'){throw 'Task view did not expose the effective provider override.'}
+if($taskView.Tasks[0].AgentStatuses.PSObject.Properties['wiki_curator']){throw 'Background Wiki Curator was rendered as a task workflow agent.'}
 $routingArtifact=Get-Content -LiteralPath (Join-Path $config.runtime.stateRoot "tasks\$taskId\provider-routing.json") -Raw -Encoding UTF8|ConvertFrom-Json
 if(@($routingArtifact.decisions).Count -ne 3){throw 'Provider routing decisions were not persisted exactly once per changed route.'}
 if(-not [bool]$config.providerRouting.limitFallback.enabled -or [string]$config.providerRouting.limitFallback.provider -ne 'codex'){throw 'Codex provider-limit fallback is not enabled behind the Claude-first assignment.'}
@@ -108,6 +109,7 @@ foreach($provider in @('codex','copilot','claude')){
     if($provider -eq 'codex'){
         $codexAgent=Get-Content -LiteralPath (Join-Path $preview.DestinationRoot 'agents\development_implementer.toml') -Raw -Encoding UTF8
         if($codexAgent -notmatch 'standalone Codex agent-only mode' -or $codexAgent -match 'standalone GitHub Copilot'){throw 'Codex chat-only agent still depends on another provider profile.'}
+        if(Test-Path -LiteralPath (Join-Path $preview.DestinationRoot 'agents\development_wiki_curator.toml')){throw 'Background Wiki Curator must not be installed as a chat-only Codex agent.'}
     }
 }
 $daily=& (Join-Path $root 'scripts\Invoke-DailyHealthIncidentScan.ps1') -ConfigPath $testConfigPath

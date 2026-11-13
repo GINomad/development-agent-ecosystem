@@ -240,6 +240,12 @@
         "maximumTier": "standard"
       },
       {
+        "agentId": "wiki_curator",
+        "defaultTier": "complex",
+        "minimumTier": "standard",
+        "maximumTier": "critical"
+      },
+      {
         "agentId": "requirements_analyst",
         "defaultTier": "standard",
         "minimumTier": "standard",
@@ -958,6 +964,16 @@
       "localTime": "10:00",
       "lookbackDays": 7,
       "outputRoot": "${STATE_ROOT}/reports/knowledge-weekly"
+    },
+    "wiki": {
+      "enabled": true,
+      "dayOfWeek": "Friday",
+      "localTime": "18:00",
+      "timeZone": "Europe/Kyiv",
+      "windowsSandboxImplementation": "configured",
+      "outputRoot": "${STATE_ROOT}/wiki",
+      "maxRunMinutes": 240,
+      "agentId": "wiki_curator"
     }
   },
   "gates": {
@@ -1093,6 +1109,39 @@
         "context-pack.json",
         "knowledge-update.json",
         "task-summary.json"
+      ]
+    },
+    {
+      "id": "wiki_curator",
+      "executionScope": "background",
+      "provider": "codex",
+      "name": "development_wiki_curator",
+      "description": "Background documentation curator that turns the immutable knowledge catalog into project Wiki pages with exact source citations.",
+      "responsibilities": [
+        "Read the immutable knowledge catalog snapshot supplied by the Wiki runner and produce human-readable project documentation.",
+        "Classify pages under each project into Business, Technical Architecture, ADRs, standards, technical debt, and open questions without presenting unreviewed or proposed entries as confirmed fact.",
+        "Cite every material statement with the supplied knowledge entry ID, version, and fingerprint; retain explicit coverage for every catalog entry.",
+        "Use Markdown tables and simple Mermaid diagrams only when they express relationships evidenced by cited entries.",
+        "Write only the runner staging directory and never modify source knowledge, task history, product repositories, workflows, or external systems."
+      ],
+      "model": "gpt-6.1-sol",
+      "reasoningEffort": "high",
+      "sandboxMode": "workspace-write",
+      "promptPaths": [
+        "${REPO_ROOT}/prompts/common/evidence-first.md",
+        "${REPO_ROOT}/prompts/common/approval-boundaries.md",
+        "${REPO_ROOT}/prompts/roles/wiki-curator.md"
+      ],
+      "skillPaths": [
+        "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/keep-task-knowledge/SKILL.md",
+        "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/architecture-and-pattern-selection/SKILL.md"
+      ],
+      "handoffs": [
+        "knowledge_keeper",
+        "health_check"
+      ],
+      "requiredArtifacts": [
+        "wiki-run.json"
       ]
     },
     {

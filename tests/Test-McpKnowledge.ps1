@@ -45,8 +45,17 @@ Assert-That ($projects.Count -ge 2) 'Fixture requires two projects.'
 $projects[0].domainKnowledgeRoot=$projectRoot
 foreach($project in @($projects|Select-Object -Skip 1)){$project.domainKnowledgeRoot=$otherRoot}
 $repositoryId=[string]$projects[0].repositoryIds[0]
-$roles=if($PSBoundParameters.ContainsKey('Roles')){@($Roles)}else{@($config.agents|ForEach-Object{[string]$_.id})}
-foreach($role in $roles){Assert-That ($role -in @($config.agents|ForEach-Object{[string]$_.id})) "Unknown fixture role '$role'."}
+$mcpEnabledRoles=@($config.mcp.rolePolicies.PSObject.Properties | Where-Object {
+    @($_.Value | Where-Object { [string]$_.server -eq 'ecosystem-read' -and @($_.tools).Count -gt 0 }).Count -gt 0
+} | ForEach-Object { [string]$_.Name })
+$roles=if($PSBoundParameters.ContainsKey('Roles')){@($Roles)}else{$mcpEnabledRoles}
+foreach($role in $roles){
+    Assert-That ($role -in @($config.agents|ForEach-Object{[string]$_.id})) "Unknown fixture role '$role'."
+    Assert-That ($role -in $mcpEnabledRoles) "Role '$role' is not MCP-enabled and must not enter the MCP knowledge fixture."
+}
+Assert-That ($mcpEnabledRoles.Count -eq 8) 'The MCP knowledge fixture must cover all eight configured MCP-enabled roles.'
+$wikiPolicy=$config.mcp.rolePolicies.PSObject.Properties['wiki_curator']
+if($wikiPolicy){Assert-That (@($wikiPolicy.Value | ForEach-Object tools).Count -eq 0) 'The background Wiki Curator must not receive MCP tools.'}
 . (Join-Path $root 'scripts/KnowledgeCatalog.ps1')
 Update-KnowledgeCatalog -Config $config | Out-Null
 $totalCalls=0

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en" data-session-token="__SESSION_TOKEN__">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Project Wiki · Knowledge library</title>
+  <link rel="stylesheet" href="/knowledge.css"><link rel="stylesheet" href="/wiki.css">
+  <script src="/api-client.js" defer></script><script src="/wiki-markdown.js" defer></script><script src="/wiki.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#article">Skip to documentation</a>
+  <header class="topbar"><a href="/">← Agent Desk</a><span>DEVELOPMENT AGENT ECOSYSTEM</span><nav aria-label="Main navigation"><a href="/knowledge">Knowledge</a><a href="/wiki" aria-current="page">Wiki</a><a href="/analytics">Analytics ↗</a></nav></header>
+  <main>
+    <header class="hero"><div><p class="eyebrow">FROM SHARED KNOWLEDGE TO SHARED UNDERSTANDING</p><h1>Project Wiki</h1><p>Business context, architecture and decisions — connected to their original evidence.</p></div><button id="refresh" type="button">Refresh Wiki</button></header>
+    <nav class="library-tabs" aria-label="Knowledge library"><a href="/knowledge">Knowledge entries</a><a href="/wiki" aria-current="page">Wiki documentation</a></nav>
+    <div class="wiki-status"><p id="notice" role="status" aria-live="polite">Loading documentation…</p><p id="schedule" class="muted"></p></div>
+    <section class="toolbar" aria-label="Wiki filters"><label>Project<select id="project"><option value="">All projects</option></select></label><label class="search">Find a page<input id="query" type="search" placeholder="Search titles, topics and summaries…"></label><p id="pageCount" class="muted"></p></section>
+    <div class="wiki-layout">
+      <aside class="wiki-directory"><h2>Documentation</h2><nav id="tree" aria-label="Project and category tree"></nav></aside>
+      <section id="article" class="wiki-article" aria-label="Documentation page" tabindex="-1"><div id="welcome"></div><div id="page" hidden></div></section>
+      <aside id="outline" class="wiki-outline" hidden><h2>On this page</h2><nav id="toc" aria-label="Page contents"></nav><a href="#sources">Sources and evidence ↓</a></aside>
+    </div>
+    <footer>Wiki pages are generated from a versioned knowledge snapshot. Source status and open questions remain visible. Original knowledge entries remain the source of truth.</footer>
+  </main>
+</body>
+</html>

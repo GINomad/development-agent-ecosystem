@@ -1,5 +1,9 @@
 # Configuration
 
+## Wiki documentation
+
+`knowledge.wiki` configures the standalone `wiki_curator` background role, private output root, maximum guarded run time, and weekly publication schedule. The default is Friday at `18:00` in `Europe/Kyiv`; the runner converts the current UTC instant into that zone rather than assuming the host's local offset. `enabled: false` disables generation. Use `scripts/Install-WikiSchedule.ps1` to preview or install only this task without changing existing delivery schedules. See [Project Wiki](wiki.md) for reading, classification, source references, manual updates, and recovery.
+
 The tracked `config/agents.json` contains examples. Store real organizational
 and repository settings in ignored `config/agents.local.json`; the default
 runtime selects that file when present. Explicit custom configuration paths
