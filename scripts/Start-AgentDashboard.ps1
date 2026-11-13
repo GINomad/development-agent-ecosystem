@@ -425,6 +425,13 @@ try {
                     Send-Json -Response $response -Value @{ tasks=@($result.Tasks); scheduler=$result.Scheduler; generatedAtUtc=[string]$result.GeneratedAtUtc }
                     continue
                 }
+                if ($request.HttpMethod -eq 'GET' -and $path -eq '/api/wiki-media') {
+                    $media=& (Join-Path $PSScriptRoot 'Get-Wiki.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome -MediaId ([string]$request.QueryString['id'])
+                    $response.Headers['X-Content-Type-Options']='nosniff'
+                    $response.Headers['Cache-Control']='no-store'
+                    Send-Bytes -Response $response -Bytes $media.Bytes -ContentType $media.ContentType
+                    continue
+                }
                 if ($request.HttpMethod -eq 'GET' -and $path -eq '/api/wiki') {
                     $wikiParameters=@{ConfigPath=$ConfigPath;CodexHome=$CodexHome}
                     foreach ($field in @('ProjectId','Id')) {

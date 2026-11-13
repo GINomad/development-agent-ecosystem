@@ -5,6 +5,27 @@ const wiki = { index: null, project: '', query: '', selected: '', sequence: 0, c
 const el = (tag, text, className) => { const node = document.createElement(tag); if (text !== undefined) node.textContent = text; if (className) node.className = className; return node; };
 const projectName = id => wiki.index?.projects?.find(project => project.id === id)?.name || (id === 'global' ? 'Shared engineering' : id);
 const date = value => value && !Number.isNaN(Date.parse(value)) ? new Date(value).toLocaleString() : 'Not yet generated';
+const mediaUrls = new Set();
+function clearMedia() { for (const url of mediaUrls) URL.revokeObjectURL(url); mediaUrls.clear(); }
+function appendMedia(article, page) {
+  const media = (page.media || []).filter(item => /^media\/[a-f0-9]{64}\.(png|jpg|webp)$/.test(item.relativePath) && ['image/png', 'image/jpeg', 'image/webp'].includes(item.mimeType));
+  if (!media.length) return;
+  const section = el('section', undefined, 'wiki-media'); section.append(el('h2', 'Screenshots and supporting visuals')); article.append(section);
+  const sequence = wiki.sequence;
+  for (const item of media) {
+    const figure = el('figure'), status = el('p', 'Loading screenshot…', 'detail-loading');
+    figure.append(status, el('figcaption', item.caption || 'Source screenshot')); section.append(figure);
+    void (async () => {
+      try {
+        const blob = await api(`/api/wiki-media?${new URLSearchParams({ id: item.relativePath.slice(6) })}`, { responseType: 'blob' });
+        if (sequence !== wiki.sequence) return;
+        if (blob.type !== item.mimeType || blob.size > 8388608) throw new Error('Invalid screenshot');
+        const url = URL.createObjectURL(blob); mediaUrls.add(url); const image = el('img'); image.src = url; image.alt = item.caption || 'Source screenshot'; image.loading = 'lazy';
+        status.replaceChildren(image); status.className = '';
+      } catch (error) { if (sequence === wiki.sequence) { status.className = 'muted'; status.textContent = error.message; } }
+    })();
+  }
+}
 function pagePath(page) { return Array.isArray(page.path) ? [...page.path] : String(page.path || page.category || '').split('/').filter(Boolean); }
 function navigateUrl(id = '') { const params = new URLSearchParams(); if (wiki.project) params.set('projectId', wiki.project); if (id) params.set('id', id); history.replaceState(null, '', `/wiki${params.size ? `?${params}` : ''}`); }
 function filteredPages() {
@@ -34,6 +55,7 @@ function renderDirectory() {
   if (!pages.length) tree.append(el('p', 'No matching pages.', 'muted'));
 }
 function renderOverview() {
+  clearMedia();
   wiki.sequence++; wiki.controller?.abort(); $('#article').setAttribute('aria-busy', 'false');
   wiki.selected = ''; $('#page').hidden = true; $('#outline').hidden = true; const welcome = $('#welcome'); welcome.hidden = false; welcome.replaceChildren();
   const pages = filteredPages();
@@ -48,6 +70,7 @@ function renderOverview() {
     const included = coverage.considered ?? coverage.includedCount ?? coverage.coveredEntries ?? coverage.coveredCount ?? coverage.covered;
     const total = coverage.totalEntries ?? coverage.totalCount ?? coverage.inputCount ?? coverage.catalogEntries;
     if (total !== undefined) welcome.append(el('p', `Source coverage: ${included ?? total} of ${total} knowledge entries considered.${coverage.documented !== undefined ? ` ${coverage.documented} represented in documentation.` : ''}`, 'wiki-coverage'));
+    if (coverage.chatArtifacts !== undefined) welcome.append(el('p', `Chat evidence: ${coverage.documentedArtifacts ?? coverage.chatArtifacts} of ${coverage.chatArtifacts} captured artifacts represented in documentation.`, 'wiki-coverage'));
     const pending = (coverage.unclassifiedEntries || []).filter(item => !wiki.project || item.projectId === wiki.project);
     if (pending.length) {
       const details = el('details', undefined, 'wiki-coverage'); details.append(el('summary', `${pending.length} entries awaiting classification`)); const list = el('ul');
@@ -57,6 +80,7 @@ function renderOverview() {
   }
 }
 function renderPage(page, generatedAtUtc) {
+  clearMedia();
   const container = $('#page'); container.replaceChildren(); container.hidden = false; $('#welcome').hidden = true;
   const article = el('article', undefined, 'wiki-document'), breadcrumbs = el('nav', undefined, 'wiki-breadcrumbs'); breadcrumbs.setAttribute('aria-label', 'Breadcrumb');
   const home = el('a', 'Wiki'); home.href = '/wiki'; home.addEventListener('click', event => { event.preventDefault(); renderOverview(); renderDirectory(); navigateUrl(); }); breadcrumbs.append(home);
@@ -69,14 +93,26 @@ function renderPage(page, generatedAtUtc) {
   const markdown = String(page.markdown || '').trimStart();
   const titleHeading = /^#\s+([^\r\n]+)\r?\n?/.exec(markdown);
   const readingText = titleHeading && titleHeading[1].trim() === page.title.trim() ? markdown.slice(titleHeading[0].length) : markdown;
-  const body = el('div', undefined, 'content'); const headings = WikiMarkdown.render(body, readingText, sources); article.append(body);
+  const artifacts = page.artifacts || [], allSources = [...sources, ...artifacts];
+  const body = el('div', undefined, 'content'); const headings = WikiMarkdown.render(body, readingText, allSources); article.append(body);
+  appendMedia(article, page);
   const sourceHeading = el('h2', 'Sources and evidence'); sourceHeading.id = 'sources'; article.append(sourceHeading, el('p', 'Open a source to read the exact Knowledge Keeper version used for this page.', 'muted'));
   const list = el('ol', undefined, 'wiki-source-list');
   sources.forEach((source, i) => { const item = el('li'); item.id = `source-${i + 1}`; const link = el('a', `[${i + 1}] ${source.title || source.id}`); link.href = `/knowledge?${new URLSearchParams({ projectId: source.projectId, id: source.id, version: String(source.version) })}`; item.append(link, el('span', source.status || 'unreviewed', `state ${source.status || 'unreviewed'}`), el('small', `${source.id} · version ${source.version} · ${projectName(source.projectId)}`), el('small', `Fingerprint: ${source.fingerprint}`)); list.append(item); });
-  article.append(list); container.append(article);
+  article.append(list);
+  if (artifacts.length) {
+    article.append(el('h2', 'Chat artifacts'), el('p', 'Published chat answers and documentation captured for this generation. These sources retain their original evidence state.', 'muted'));
+    artifacts.forEach((artifact, index) => {
+      const details = el('details', undefined, 'wiki-chat-artifact'); details.id = `source-${sources.length + index + 1}`;
+      details.append(el('summary', `[${sources.length + index + 1}] ${artifact.title || artifact.artifactId}`), el('small', `${artifact.threadId} · ${date(artifact.capturedAt)} · SHA-256 ${artifact.sha256}`));
+      const text = el('pre', artifact.text || 'Screenshot source; see the supporting visuals above.'); text.className = 'wiki-artifact-text'; details.append(text); article.append(details);
+    });
+  }
+  container.append(article);
   const toc = $('#toc'); toc.replaceChildren(); for (const heading of headings.filter(item => item.level <= 3)) { const link = el('a', heading.title); link.href = `#${heading.id}`; toc.append(link); } $('#outline').hidden = false;
 }
 async function openPage(id, focus = false) {
+  clearMedia();
   const sequence = ++wiki.sequence; wiki.controller?.abort(); wiki.controller = new AbortController(); wiki.selected = id; renderDirectory(); navigateUrl(id);
   $('#welcome').hidden = true; $('#page').hidden = false; $('#page').replaceChildren(el('p', 'Loading documentation…', 'detail-loading')); $('#article').setAttribute('aria-busy', 'true'); $('#outline').hidden = true;
   try { const query = new URLSearchParams({ id }); if (wiki.project) query.set('projectId', wiki.project); const result = await api(`/api/wiki?${query}`, { signal: wiki.controller.signal }); if (sequence !== wiki.sequence) return; renderPage(result.page, result.generatedAtUtc); if (focus) { $('#article').focus({ preventScroll: true }); $('#article').scrollIntoView({ block: 'start' }); } }
@@ -86,7 +122,7 @@ async function openPage(id, focus = false) {
 function renderRunStatus(index) {
   const run = index.run || {}, running = ['running', 'queued', 'processing'].includes(run.status);
   $('#notice').classList.toggle('wiki-run-active', running);
-  const progress = run.currentBatch && run.batchCount ? ` Processing source group ${run.currentBatch} of ${run.batchCount}.` : '';
+  const progress = run.phase === 'planning' && run.currentBatch ? ` Analyzing evidence group ${run.currentBatch}.` : run.phase === 'writing' && run.batchCount ? ` Writing feature ${run.currentBatch} of ${run.batchCount}.` : run.currentBatch && run.batchCount ? ` Processing source group ${run.currentBatch} of ${run.batchCount}.` : '';
   $('#notice').textContent = running ? `Wiki curator is ${run.status}.${progress}${index.generatedAtUtc ? ' The last published documentation remains available.' : ' Preparing the first documentation.'}` : run.status === 'failed' ? `The latest Wiki update failed. ${run.error || 'Use Refresh Wiki to check its status.'}` : index.generatedAtUtc ? `Published ${date(index.generatedAtUtc)} · ${(index.pages || []).length} documentation pages` : 'Awaiting the first successful Wiki generation.';
   const schedule = index.schedule; $('#schedule').textContent = schedule ? `${schedule.dayOfWeek || 'Friday'} · ${schedule.localTime || '18:00'} · ${schedule.timeZone || schedule.timeZoneId || 'Europe/Kyiv'}` : '';
   return running;

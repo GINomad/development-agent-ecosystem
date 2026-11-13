@@ -6,7 +6,7 @@ if(-not $ConfigPath){$ConfigPath=Join-Path (Split-Path -Parent $PSScriptRoot) 'c
 Import-Module (Join-Path $PSScriptRoot 'AgentEcosystem.psm1') -Force
 $config=Get-EcosystemConfig -ConfigPath $ConfigPath -CodexHome $CodexHome
 $taskName='Development Ecosystem - Wiki Curator';$script=Join-Path $PSScriptRoot 'Invoke-WikiCurator.ps1';$policy=$config.knowledge.wiki
-$spec=[pscustomobject]@{Action=$Action;TaskName=$taskName;Enabled=([bool]$policy.enabled -and -not $Disabled);DayOfWeek=[string]$policy.dayOfWeek;LocalTime=[string]$policy.localTime;TimeZone=[string]$policy.timeZone;Cadence='hourly due-check';Script=$script}
+$spec=[pscustomobject]@{Action=$Action;TaskName=$taskName;Enabled=([bool]$policy.enabled -and -not $Disabled);LogonType='Interactive';DayOfWeek=[string]$policy.dayOfWeek;LocalTime=[string]$policy.localTime;TimeZone=[string]$policy.timeZone;Cadence='hourly due-check';Script=$script}
 if($Action -eq 'Preview'){return $spec}
 if($Action -eq 'Rollback'){if(Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue){Unregister-ScheduledTask -TaskName $taskName -Confirm:$false};return [pscustomobject]@{Removed=$true;TaskName=$taskName}}
 if(-not [bool]$policy.enabled){throw 'Wiki curator is disabled.'}
@@ -17,7 +17,7 @@ $nextHour=(Get-Date).Date.AddHours((Get-Date).Hour + 1)
 $trigger=New-ScheduledTaskTrigger -Once -At $nextHour -RepetitionInterval (New-TimeSpan -Hours 1)
 $settings=New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 12) -MultipleInstances IgnoreNew
 $settings.Enabled=(-not $Disabled)
-$principal=New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType S4U -RunLevel Limited
+$principal=New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Limited
 Register-ScheduledTask -TaskName $taskName -Action $scheduledAction -Trigger $trigger -Settings $settings -Principal $principal -Description 'Runs the configured Codex Wiki Curator once on Friday at 18:00 Europe/Kyiv; hourly due checks preserve Kyiv DST timing.' -Force -ErrorAction Stop|Out-Null
 if($Disabled){Disable-ScheduledTask -TaskName $taskName -ErrorAction Stop|Out-Null}
 $installedTask=Get-ScheduledTask -TaskName $taskName -ErrorAction Stop

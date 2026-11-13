@@ -3113,6 +3113,8 @@ Add-Check -Name 'agent-token-usage' -Detail 'Per-task iteration/agent usage, act
 & (Join-Path $root 'tests/Test-WikiCurator.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
 & (Join-Path $root 'tests/Test-WikiGeneration.ps1') -OutputRoot $OutputRoot | Out-Null
 & (Join-Path $root 'tests/Test-WikiResume.ps1') -OutputRoot $OutputRoot | Out-Null
+& (Join-Path $root 'tests/Test-WikiChatArtifacts.ps1') | Out-Null
+& (Join-Path $root 'tests/Test-WikiMedia.ps1') -ConfigPath $ConfigPath | Out-Null
 & node --test (Join-Path $root 'tests/dashboard-wiki.test.cjs') | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Wiki reader behavioral tests failed.' }
 Add-Check -Name 'project-wiki' -Detail 'Wiki scope, immutable source references, generation contracts, safe Markdown, tables and diagrams'

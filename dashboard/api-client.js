@@ -18,12 +18,14 @@ function createDashboardApi(initialToken) {
     updateDashboardProgress(1);
     try {
     const requestToken = token;
+    const { responseType, ...fetchOptions } = options;
+    const readBody = response => responseType === 'blob' && response.ok ? response.blob() : response.json();
     const request = () => fetch(path, {
-      ...options,
+      ...fetchOptions,
       headers: { 'Content-Type': 'application/json', 'X-Ecosystem-Token': token, ...(options.headers || {}) }
     });
     let response = await request();
-    let body = await response.json();
+    let body = await readBody(response);
     if (response.status === 403 && body.error === 'Invalid dashboard session token.' && (options.method || 'GET').toUpperCase() === 'GET') {
       if (token === requestToken) {
         if (!sessionRefresh) {
@@ -39,7 +41,7 @@ function createDashboardApi(initialToken) {
         await sessionRefresh;
       }
       response = await request();
-      body = await response.json();
+      body = await readBody(response);
     }
     if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
     return body;
