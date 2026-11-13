@@ -698,3 +698,14 @@ details.task-workspace-summary[open] > summary { margin-bottom: 12px; }
 
 
 .request-progress{position:fixed;right:24px;bottom:24px;z-index:2147483647;display:flex;align-items:center;gap:10px;padding:12px 18px;border:1px solid #8aa99d;border-radius:9px;background:#fff;color:#172c31;box-shadow:0 4px 20px #172c311a;font:14px/1.5 "Segoe UI",system-ui,sans-serif;pointer-events:none}.request-progress[hidden]{display:none}.request-progress::before,.detail-loading::before{content:"";display:inline-block;flex-shrink:0;width:18px;height:18px;border:2px solid #dbe4e2;border-top-color:#126653;border-radius:50%;animation:request-spin .8s linear infinite}.detail-loading::before{vertical-align:middle;margin-right:10px}@keyframes request-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.request-progress::before,.detail-loading::before{animation:none;border-color:#126653;border-style:dotted}}@media(max-width:600px){.request-progress{right:12px;bottom:12px;left:12px;justify-content:center}}
+
+/* State remains explicit when colors are unavailable. */
+.agent-state-heading{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;min-width:0}
+.agent-state-heading strong{min-width:0;overflow-wrap:anywhere}
+.agent-state-top .agent-state-heading .agent-status-badge{display:inline-flex;align-items:center;flex:0 0 auto;max-width:100%;margin:0;padding:3px 8px;border:1px solid #c7d3ce;border-radius:999px;background:#eef2f0;color:#455b60;font-size:11px;font-weight:650;line-height:1.4;text-transform:none;white-space:normal;overflow-wrap:anywhere}
+.agent-state-top .agent-state-heading .agent-status-badge.status-running{background:#e6f3e8;color:#126653;border-color:#aacdb9}
+.agent-state-top .agent-state-heading .agent-status-badge.status-completed{background:#eaf2fb;color:#285d89;border-color:#b7cde0}
+.agent-state-top .agent-state-heading .agent-status-badge:is(.status-failed,.status-interrupted){background:#fff0f1;color:#9c263b;border-color:#e4b0b8}
+.agent-state-top .agent-state-heading .agent-status-badge:is(.status-waiting,.status-waiting-for-input,.status-review-pending,.status-held){background:#fff4de;color:#80500c;border-color:#dec492}
+.agent-state-top .agent-state-heading .agent-status-badge.status-skipped{background:#f4f5f4;color:#597075;border-color:#d0d8d3}
+.agent-state .agent-state-top .agent-provider-meta{color:var(--muted);font-size:11px;margin-top:6px}
