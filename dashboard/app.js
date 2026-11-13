@@ -51,6 +51,7 @@ let reviewerDecisions = [];
 let reviewerTechDebtItems = [];
 let reviewerFeedbackRequestInFlight = false;
 const agentCommentDrafts = new Map();
+const expandedAgentMessages = new Set();
 
 function log(value) {
   const text = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
@@ -448,15 +449,26 @@ async function selectReviewTab(tab) {
   if (external) await loadExternalReviews();
 }
 
+function taskNeedsAttention(task) {
+  const status = String(task.status || '').replaceAll('-', '_');
+  if (['completed', 'skipped', 'closed'].includes(status)) return false;
+  return ['waiting_for_input', 'held', 'review_pending', 'failed', 'interrupted'].includes(status)
+    || (Array.isArray(task.openQuestions) && task.openQuestions.length > 0);
+}
+
 function renderTaskList(tasks) {
   tasks = Array.isArray(tasks) ? tasks : [];
   const projectId = projectPicker.value;
   tasks = tasks.filter(item => !projectId || !item.projectId || item.projectId === projectId);
+  const attentionCount = tasks.filter(taskNeedsAttention).length;
+  document.querySelector('#taskAttentionSummary').textContent = `${attentionCount} task${attentionCount === 1 ? '' : 's'} need${attentionCount === 1 ? 's' : ''} attention in this project`;
+  if (taskFilter === 'attention') tasks = tasks.filter(taskNeedsAttention);
+  tasks.sort((left, right) => Number(taskNeedsAttention(right)) - Number(taskNeedsAttention(left)));
   const list = document.querySelector('#taskList');
   list.replaceChildren();
   if (!tasks.length) {
     list.className = 'task-list empty';
-    list.textContent = taskFilter === 'active' ? 'No active tasks.' : 'No persisted tasks.';
+    list.textContent = taskFilter === 'attention' ? 'No tasks need attention in this project.' : taskFilter === 'active' ? 'No active tasks.' : 'No persisted tasks.';
     selectedTaskId = null;
     closeAgentLog();
     renderEmptyTaskDetail();
@@ -468,6 +480,7 @@ function renderTaskList(tasks) {
     const button = document.createElement('button');
     button.className = `tracked-task ${item.taskId === selectedTaskId ? 'selected' : ''}`;
     button.type = 'button';
+    if (taskNeedsAttention(item)) button.className += ' needs-attention';
     const heading = document.createElement('span');
     heading.className = 'tracked-task-heading';
     const id = document.createElement('strong');
@@ -519,6 +532,7 @@ function renderEmptyTaskDetail() {
 }
 
 function renderTaskDetail(task) {
+  if (selectedTask?.taskId !== task.taskId) expandedAgentMessages.clear();
   selectedTask = task;
   document.querySelector('#taskDetailEmpty').classList.add('hidden');
   document.querySelector('#taskDetailContent').classList.remove('hidden');
@@ -596,7 +610,9 @@ function renderTaskDetail(task) {
 
   const agentGrid = document.querySelector('#agentStatusGrid');
   agentGrid.replaceChildren();
-  Object.entries(agentLabels).forEach(([id, label]) => {
+  Object.entries(agentLabels).sort(([left], [right]) =>
+    Number(taskNeedsAttention(task.agentStatuses?.[right] || {})) - Number(taskNeedsAttention(task.agentStatuses?.[left] || {}))
+  ).forEach(([id, label]) => {
     const state = task.agentStatuses?.[id] || { status: 'pending', message: '', updatedAtUtc: null };
     const card = document.createElement('article');
     card.className = `agent-state ${statusClass(state.status)} ${selectedAgentId === id ? 'selected' : ''} ${selectedOutcomeAgentId === id ? 'outcome-selected' : ''}`;
@@ -618,14 +634,27 @@ function renderTaskDetail(task) {
     const time = document.createElement('small');
     const providerRoute = state.providerRoute;
     time.textContent = formatDate(state.updatedAtUtc) + (providerRoute ? ` - ${providerRoute.tier}: ${providerRoute.model} / ${providerRoute.reasoningEffort}` : '');
-    logButton.append(top, message, time);
+    const summary = document.createElement('span');
+    summary.className = 'agent-state-summary';
+    summary.textContent = state.message || 'No activity recorded.';
+    logButton.append(top, summary, time);
     logButton.addEventListener('click', () => openAgentLog(id));
     const outcomeButton = document.createElement('button');
     outcomeButton.type = 'button';
     outcomeButton.className = 'agent-outcome-button';
     outcomeButton.textContent = 'View outcome';
     outcomeButton.addEventListener('click', () => openAgentOutcome(id));
-    card.append(logButton, outcomeButton);
+    const details = document.createElement('details');
+    details.className = 'agent-state-details';
+    const detailsToggle = document.createElement('summary');
+    detailsToggle.textContent = 'Full message';
+    details.append(detailsToggle, message);
+    details.open = expandedAgentMessages.has(id);
+    details.addEventListener('toggle', () => {
+      if (details.open) expandedAgentMessages.add(id);
+      else expandedAgentMessages.delete(id);
+    });
+    card.append(logButton, outcomeButton, details);
     agentGrid.append(card);
   });
   if (selectedOutcomeAgentId) renderAgentOutcome();
@@ -2854,7 +2883,7 @@ document.querySelector('#loadTasks').addEventListener('click', async () => {
         document.querySelector('[data-mode="manual"]').click();
         document.querySelector('#taskSelector').value = item.url;
         document.querySelector('#taskId').value = `task-${item.id}`;
-        document.querySelector('#newWorkflow').open = true;
+        document.querySelector('#workflowOptions').open = true;
         document.querySelector('#taskSelector').focus();
         log(`Selected task #${item.id}`);
       });

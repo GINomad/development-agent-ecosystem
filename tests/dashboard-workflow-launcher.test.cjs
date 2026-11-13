@@ -4,7 +4,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const test = require('node:test');
 
-test('choosing an assigned task reveals its launch form and focuses the selected task', async () => {
+test('choosing an assigned task reveals its optional history fields and focuses the selected task', async () => {
   const source = fs.readFileSync(path.join(__dirname, '../dashboard/app.js'), 'utf8');
   const start = source.indexOf("document.querySelector('#loadTasks').addEventListener");
   const end = source.indexOf("document.querySelector('#saveReviewerNote')", start);
@@ -15,7 +15,7 @@ test('choosing an assigned task reveals its launch form and focuses the selected
     addEventListener(type, handler) { this[type] = handler; },
     focus() { this.focused = true; }
   });
-  const elements = Object.fromEntries(['#loadTasks', '#taskInbox', '#taskSelector', '#taskId', '#newWorkflow', '[data-mode="manual"]'].map(id => [id, element()]));
+  const elements = Object.fromEntries(['#loadTasks', '#taskInbox', '#taskSelector', '#taskId', '#workflowOptions', '[data-mode="manual"]'].map(id => [id, element()]));
   let manualSelected = false;
   elements['[data-mode="manual"]'].click = () => { manualSelected = true; };
   const item = {id: 42, title: 'Example task', url: 'https://example.test/tasks/42', type: 'Task', state: 'Active'};
@@ -27,7 +27,7 @@ test('choosing an assigned task reveals its launch form and focuses the selected
   await elements['#loadTasks'].click();
   elements['#taskInbox'].children[0].click();
   assert.equal(manualSelected, true);
-  assert.equal(elements['#newWorkflow'].open, true);
+  assert.equal(elements['#workflowOptions'].open, true);
   assert.equal(elements['#taskSelector'].focused, true);
   assert.equal(elements['#taskSelector'].value, item.url);
   assert.equal(elements['#taskId'].value, 'task-42');
