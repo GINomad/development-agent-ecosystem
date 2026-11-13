@@ -863,8 +863,18 @@ $localPocBoundTask | Add-Member -NotePropertyName workspaceLeaseId -NoteProperty
 $localPocBoundTask | Add-Member -NotePropertyName workflowAttemptId -NotePropertyValue ('a' * 32) -Force
 $localPocBoundTask | Add-Member -NotePropertyName workflowAttemptAgentId -NotePropertyValue knowledge_keeper -Force
 Write-Utf8NoBom -Path $localPocTask.TaskPath -Content (($localPocBoundTask | ConvertTo-Json -Depth 20) + [Environment]::NewLine)
-# Regression: an explicit user-routed branch endpoint may complete without a queued or discovered pipeline.
-$noRunEndpointRoute = [ordered]@{ routingId=[guid]::NewGuid().ToString('N'); taskId=$localPocTaskId; sourceEventId=[guid]::NewGuid().ToString('N'); sourceType='user-comment'; inputKind='workflow-comment'; targets=@('knowledge_keeper'); rationale='User explicitly chooses the pushed branch endpoint and explicitly prohibits pipeline execution.'; confidence='high'; requiresUserInput=$false; executionMode='knowledge-only'; agentSequence=@('knowledge_keeper'); codeChangesAllowed=$false; continueAutomatically=$false; routedEventIds=@(); preservedDirectTarget=$false; createdAtUtc=[DateTime]::UtcNow.ToString('o') }
+# Keep an independently restorable open-task fixture for the on-demand partial
+# knowledge regressions below.  The manual closure fixture intentionally added
+# next must not leak its terminal closure state into those scenarios.
+$openPartialKnowledgeBaselineTask = Get-Content -LiteralPath $localPocTask.TaskPath -Raw -Encoding UTF8
+$openPartialKnowledgeBaselineSummary = Get-Content -LiteralPath (Join-Path $localPocTask.TaskRoot 'task-summary.json') -Raw -Encoding UTF8
+$openPartialKnowledgeBaselineLedger = Get-Content -LiteralPath (Join-Path $localPocTask.TaskRoot 'task-ledger.jsonl') -Raw -Encoding UTF8
+$openPartialKnowledgeBaselineKnowledge = Get-Content -LiteralPath (Join-Path $localPocTask.TaskRoot 'knowledge-update.json') -Raw -Encoding UTF8
+$openPartialKnowledgeBaselineRouting = Get-Content -LiteralPath (Join-Path $localPocTask.TaskRoot 'workflow-routing.jsonl') -Raw -Encoding UTF8
+# Regression: an explicit manual closure may retain a truthful no-CI residual
+# without having to claim that the user prohibited pipeline execution.
+& (Join-Path $root 'scripts\Request-TaskClosure.ps1') -TaskId $localPocTaskId -Kind manual -Reason 'User explicitly requested manual closure; the local POC has no configured cloud CI.' -ConfigPath $routingConfigPath | Out-Null
+$noRunEndpointRoute = [ordered]@{ routingId=[guid]::NewGuid().ToString('N'); taskId=$localPocTaskId; sourceEventId=[guid]::NewGuid().ToString('N'); sourceType='user-comment'; inputKind='workflow-comment'; targets=@('knowledge_keeper'); rationale='User explicitly requested manual closure with the pushed branch endpoint; no configured cloud CI exists and the residual remains documented.'; confidence='high'; requiresUserInput=$false; executionMode='knowledge-only'; agentSequence=@('knowledge_keeper'); codeChangesAllowed=$false; continueAutomatically=$false; routedEventIds=@(); preservedDirectTarget=$false; createdAtUtc=[DateTime]::UtcNow.ToString('o') }
 $noRunPipeline = [ordered]@{ taskId=$localPocTaskId; branch='synthetic'; commit='synthetic'; queuedDefinitionIds=@(); runs=@(); overallResult='no-run' }
 [IO.File]::AppendAllText((Join-Path $localPocTask.TaskRoot 'workflow-routing.jsonl'), (($noRunEndpointRoute | ConvertTo-Json -Depth 12 -Compress) + [Environment]::NewLine), (New-Object Text.UTF8Encoding($false)))
 $laterRecoveryRoute = [ordered]@{ routingId=[guid]::NewGuid().ToString('N'); taskId=$localPocTaskId; sourceEventId=[guid]::NewGuid().ToString('N'); sourceType='health-recovery'; inputKind='recovery'; targets=@('knowledge_keeper'); rationale='A later recovery route resumes the failed publisher without changing the user delivery decision.'; confidence='high'; requiresUserInput=$false; executionMode='targeted-recovery'; agentSequence=@('knowledge_keeper'); codeChangesAllowed=$false; continueAutomatically=$true; routedEventIds=@(); preservedDirectTarget=$true; createdAtUtc=[DateTime]::UtcNow.AddSeconds(1).ToString('o') }
@@ -872,8 +882,8 @@ $laterRecoveryRoute = [ordered]@{ routingId=[guid]::NewGuid().ToString('N'); tas
 Write-Utf8NoBom -Path (Join-Path $localPocTask.TaskRoot 'pipeline-result.json') -Content (($noRunPipeline | ConvertTo-Json -Depth 12) + [Environment]::NewLine)
 $localPocPublication = & (Join-Path $root 'scripts\Publish-AgentOutcome.ps1') -TaskId $localPocTaskId -AgentId knowledge_keeper -Summary 'Synthetic local POC final publication completed.' -ConfigPath $routingConfigPath
 $publishedLocalPocTask = Get-Content -LiteralPath $localPocTask.TaskPath -Raw -Encoding UTF8 | ConvertFrom-Json
-if ([string]$localPocRoute.Routing.executionMode -ne 'local-poc-delivery' -or [string]$publishedLocalPocTask.agentStatuses.pipeline_monitor.status -ne 'skipped' -or [string]$localPocPublication.AgentId -ne 'knowledge_keeper' -or [string]$publishedLocalPocTask.agentStatuses.knowledge_keeper.status -ne 'completed' -or [string]$laterRecoveryRoute.executionMode -ne 'targeted-recovery') { throw 'Local POC final publication did not retain the explicit user no-run endpoint after a later recovery route.' }
-Add-Check -Name 'execution-mode-aware-final-publication' -Detail 'Knowledge Keeper final publication accepts the latest applicable explicit user no-run endpoint even when a later recovery route follows it'
+if ([string]$localPocRoute.Routing.executionMode -ne 'local-poc-delivery' -or [string]$publishedLocalPocTask.agentStatuses.pipeline_monitor.status -ne 'skipped' -or [string]$localPocPublication.AgentId -ne 'knowledge_keeper' -or [string]$publishedLocalPocTask.agentStatuses.knowledge_keeper.status -ne 'completed' -or [string]$laterRecoveryRoute.executionMode -ne 'targeted-recovery') { throw 'Local POC final publication did not retain the explicit manual no-run endpoint after a later recovery route.' }
+Add-Check -Name 'execution-mode-aware-final-publication' -Detail 'Knowledge Keeper final publication accepts a persisted manual closure with truthful no-run evidence even when a later recovery route follows it'
 $finalPublicationScript = Join-Path $root 'scripts\Test-FinalKnowledgePublication.ps1'
 $localPocTaskStatePath = $localPocTask.TaskPath
 $localPocSummaryPath = Join-Path $localPocTask.TaskRoot 'task-summary.json'
@@ -891,6 +901,16 @@ function Restore-LocalPocFinalizationFixture {
     Write-Utf8NoBom -Path $localPocLedgerPath -Content $localPocBaselineLedger
     Write-Utf8NoBom -Path $localPocKnowledgePath -Content $localPocBaselineKnowledge
     Write-Utf8NoBom -Path $localPocRoutingPath -Content $localPocBaselineRouting
+}
+$openPartialKnowledgeRoute = [ordered]@{ routingId=[guid]::NewGuid().ToString('N'); taskId=$localPocTaskId; sourceEventId=[guid]::NewGuid().ToString('N'); sourceType='user-comment'; inputKind='workflow-comment'; targets=@('knowledge_keeper'); rationale='User requested an on-demand knowledge update while delivery remains open.'; confidence='high'; requiresUserInput=$false; executionMode='knowledge-only'; agentSequence=@('knowledge_keeper'); codeChangesAllowed=$false; continueAutomatically=$false; routedEventIds=@(); preservedDirectTarget=$false; createdAtUtc=[DateTime]::UtcNow.ToString('o') }
+function Restore-OpenPartialKnowledgeFixture {
+    Write-Utf8NoBom -Path $localPocTaskStatePath -Content $openPartialKnowledgeBaselineTask
+    Write-Utf8NoBom -Path $localPocSummaryPath -Content $openPartialKnowledgeBaselineSummary
+    Write-Utf8NoBom -Path $localPocLedgerPath -Content $openPartialKnowledgeBaselineLedger
+    Write-Utf8NoBom -Path $localPocKnowledgePath -Content $openPartialKnowledgeBaselineKnowledge
+    Write-Utf8NoBom -Path $localPocRoutingPath -Content ($openPartialKnowledgeBaselineRouting + (($openPartialKnowledgeRoute | ConvertTo-Json -Depth 12 -Compress) + [Environment]::NewLine))
+    $openPartialKnowledgeClosurePath = Join-Path $localPocTask.TaskRoot 'task-closure.json'
+    if (Test-Path -LiteralPath $openPartialKnowledgeClosurePath -PathType Leaf) { Remove-Item -LiteralPath $openPartialKnowledgeClosurePath -Force }
 }
 & (Join-Path $root 'scripts\Set-AgentTaskStatus.ps1') -TaskId $localPocTaskId -AgentId health_check -AgentStatus waiting -Stage synthetic_historical_health -Message 'Synthetic historical health work remains visible.' -ConfigPath $routingConfigPath | Out-Null
 $resumeWithHistoricalHealth = & (Join-Path $root 'scripts\Get-AgentResumePlan.ps1') -TaskId $localPocTaskId -PreserveArtifactIndex -ConfigPath $routingConfigPath
@@ -959,7 +979,7 @@ Add-Check -Name 'validated-final-knowledge-publication-finalization' -Detail 'On
 # On-demand knowledge is valid before delivery closure, but must neither invent a
 # completed task summary nor open the final-publication gate. It still returns to
 # the Orchestrator so an already-routed Developer remediation can be selected.
-Restore-LocalPocFinalizationFixture
+Restore-OpenPartialKnowledgeFixture
 Remove-Item -LiteralPath $localPocSummaryPath -Force
 $partialKnowledgeTask = Get-Content -LiteralPath $localPocTaskStatePath -Raw -Encoding UTF8 | ConvertFrom-Json
 $partialKnowledgeTask.status = 'interrupted'
@@ -973,7 +993,7 @@ $partialKnowledgeEvents = @(Get-Content -LiteralPath $localPocLedgerPath -Encodi
 $partialKnowledgeFinalization = & $finalPublicationScript -TaskId $localPocTaskId -ConfigPath $routingConfigPath
 $partialKnowledgeResult = @($partialKnowledgeEvents | Where-Object { [string]$_.type -eq 'agent-result' -and [string]$_.actor -eq 'knowledge_keeper' } | Select-Object -Last 1)
 if ([string]$partialKnowledgePublication.AgentId -ne 'knowledge_keeper' -or [string]$partialKnowledgeTaskAfter.agentStatuses.knowledge_keeper.status -ne 'completed' -or (Test-Path -LiteralPath $localPocSummaryPath) -or -not @($partialKnowledgeEvents | Where-Object { [string]$_.type -eq 'knowledge-updated' -and @($_.evidence) -contains 'knowledge-publication:partial' }).Count -or -not @($partialKnowledgeEvents | Where-Object { [string]$_.type -eq 'continuation-requested' -and [string]$_.targetAgentId -eq 'orchestrator' }).Count -or -not $partialKnowledgeResult.Count -or @($partialKnowledgeResult[0].evidence) -notcontains 'knowledge-publication:partial' -or [bool]$partialKnowledgeFinalization.Eligible -or [string]$partialKnowledgeFinalization.Reason -ne 'delivery-agent-not-terminal:developer') { throw 'Partial Knowledge Keeper publication did not preserve the final-summary gate and continuation contract.' }
-Restore-LocalPocFinalizationFixture
+Restore-OpenPartialKnowledgeFixture
 Add-Check -Name 'partial-knowledge-publication' -Detail 'Verified partial knowledge validates without task-summary.json, records a nonterminal update, defers final map publication, and requests Orchestrator continuation.'
 
 # Begin isolated Knowledge Keeper host-branch regression.
@@ -1003,7 +1023,7 @@ if (@($hostParseErrors).Count -or $knowledgeFallbackAst.Count -ne 1 -or $partial
 # Exercise the exact helper used by trusted host artifact validation.  A valid
 # current partial event is accepted only for Knowledge Keeper and only while
 # its hash/bindings match; a changed artifact or another role cannot reuse it.
-Restore-LocalPocFinalizationFixture
+Restore-OpenPartialKnowledgeFixture
 Remove-Item -LiteralPath $localPocSummaryPath -Force
 $hostPartialTask = Get-Content -LiteralPath $localPocTaskStatePath -Raw -Encoding UTF8 | ConvertFrom-Json
 $hostPartialTask.status = 'interrupted'
@@ -1039,7 +1059,7 @@ $partialHostChecks = [ordered]@{
 }
 $failedPartialHostChecks = @($partialHostChecks.GetEnumerator() | Where-Object { -not [bool]$_.Value } | ForEach-Object { [string]$_.Key })
 if ($failedPartialHostChecks.Count) { throw ('Trusted host partial-publication regression failed checks: ' + ($failedPartialHostChecks -join ', ') + ". Accepted=$([string]$acceptedPartialHostEvidence.Reason); wrongRole=$([string]$wrongRoleHostEvidence.Reason); staleHash=$([string]$staleHashHostEvidence.Reason); knowledgeOnly=$([string]$knowledgeOnlyPartialContinuation.Status); remediation=$([string]$partialHostContinuation.Status)/$([string]$partialHostContinuation.NextAgentId).") }
-Restore-LocalPocFinalizationFixture
+Restore-OpenPartialKnowledgeFixture
 Add-Check -Name 'partial-knowledge-host-artifact-validation' -Detail 'Trusted host accepts only a current hash-bound partial Knowledge Keeper event, preserves task-summary.json for all other outcomes, and returns continuation through the partial stage.'
 
 # A partial publication must never erase an explicit input, review, PR, or
@@ -1047,7 +1067,7 @@ Add-Check -Name 'partial-knowledge-host-artifact-validation' -Detail 'Trusted ho
 $partialRecoveryBlock = [scriptblock]::Create($partialRecoveryAst[0].Extent.Text)
 function Assert-PartialKnowledgeGatePreserved {
     param([string] $InitialStatus, [string] $InitialStage)
-    Restore-LocalPocFinalizationFixture
+    Restore-OpenPartialKnowledgeFixture
     Remove-Item -LiteralPath $localPocSummaryPath -Force
     $TaskId = $localPocTaskId
     $TargetAgentId = 'knowledge_keeper'
@@ -1078,14 +1098,14 @@ Assert-PartialKnowledgeGatePreserved -InitialStatus review_pending -InitialStage
 Assert-PartialKnowledgeGatePreserved -InitialStatus interrupted -InitialStage awaiting_pull_request
 Assert-PartialKnowledgeGatePreserved -InitialStatus interrupted -InitialStage pipeline_non_success
 if ($hostSource -notmatch '\$preservedPartialKnowledgeGate = \$currentStatus -in' -or $hostSource -notmatch 'TargetAgentId -and -not \$partialKnowledgePublicationHandled' -or $hostSource -notmatch '-not \$preservedPartialKnowledgeGate -and \[bool\]\$config\.workflow\.automaticContinuation\.enabled') { throw 'Partial Knowledge Keeper gate-preservation controls are not wired into target finalization and continuation.' }
-Restore-LocalPocFinalizationFixture
+Restore-OpenPartialKnowledgeFixture
 Add-Check -Name 'partial-knowledge-preserves-existing-gates' -Detail 'Validated partial Knowledge Keeper publication preserves input, held-scope, review, PR, and pipeline gates without automatic continuation.'
 
 # Even when every delivery role is already terminal, a valid partial result is
 # not a completion signal. Run the production targeted-host branch directly
 # to prevent its generic no-work fallback from closing the task.
 $targetedHostBlock = [scriptblock]::Create($targetedHostAst[0].Extent.Text)
-Restore-LocalPocFinalizationFixture
+Restore-OpenPartialKnowledgeFixture
 Remove-Item -LiteralPath $localPocSummaryPath -Force
 $allTerminalPartialTask = Get-Content -LiteralPath $localPocTaskStatePath -Raw -Encoding UTF8 | ConvertFrom-Json
 $allTerminalPartialTask.status = 'interrupted'
@@ -1109,7 +1129,7 @@ $allTerminalPartialAfter = Get-Content -LiteralPath $localPocTaskStatePath -Raw 
 $allTerminalPartialPlan = & (Join-Path $root 'scripts\Get-AgentResumePlan.ps1') -TaskId $localPocTaskId -PreserveArtifactIndex -ConfigPath $routingConfigPath
 $allTerminalPartialFinalization = & $finalPublicationScript -TaskId $localPocTaskId -ConfigPath $routingConfigPath
 if ([string]$allTerminalPartialAfter.status -ne 'interrupted' -or [bool]$allTerminalPartialPlan.HasWork -or [bool]$allTerminalPartialFinalization.Eligible -or $hostSource -notmatch 'elseif \(-not \$closureComplete -and -not \$partialKnowledgePublicationHandled') { throw 'A complete delivery chain could close a partial Knowledge Keeper publication without a final task summary.' }
-Restore-LocalPocFinalizationFixture
+Restore-OpenPartialKnowledgeFixture
 Add-Check -Name 'partial-knowledge-host-no-work-noncompletion' -Detail 'A valid partial Knowledge Keeper result remains interrupted and nonterminal even when Get-AgentResumePlan reports no remaining delivery work.'
 
 $knowledgeFallbackBlock = [scriptblock]::Create($knowledgeFallbackAst[0].Extent.Text)

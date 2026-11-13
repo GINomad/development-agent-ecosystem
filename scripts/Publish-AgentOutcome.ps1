@@ -78,10 +78,13 @@ if ($AgentId -eq 'knowledge_keeper' -and -not $isPartialKnowledgePublication) {
                 [string]$_.executionMode -eq 'knowledge-only' -and
                 @($_.agentSequence).Count -eq 1 -and
                 [string]$_.agentSequence[0] -eq 'knowledge_keeper' -and
-                [string]$_.sourceType -eq 'user-comment' -and
-                [string]$_.rationale -match '(?i)explicitly.*prohibit.*pipeline'
+                [string]$_.sourceType -eq 'user-comment'
             }) | Select-Object -Last 1
-            $authorizedNoRunEndpoint = $terminalRoute -and [string]$terminalRoute.executionMode -eq 'knowledge-only' -and @($terminalRoute.agentSequence).Count -eq 1 -and [string]$terminalRoute.agentSequence[0] -eq 'knowledge_keeper' -and [string]$terminalRoute.sourceType -eq 'user-comment' -and [string]$terminalRoute.rationale -match '(?i)explicitly.*prohibit.*pipeline'
+            $hasExplicitPipelineProhibition = $terminalRoute -and [string]$terminalRoute.rationale -match '(?i)explicitly.*prohibit.*pipeline'
+            # A persisted manual closure is itself the user's explicit authority
+            # to retain truthful residual delivery evidence.  Do not require its
+            # route to invent a separate claim that pipeline execution was banned.
+            $authorizedNoRunEndpoint = $terminalRoute -and ($manualClosure -or $hasExplicitPipelineProhibition)
         }
         if ([string]$pipelineResult.overallResult -ne 'succeeded' -and -not $authorizedNoRunEndpoint) { throw "Knowledge Keeper cannot complete the task while the latest exact-SHA pipeline result is '$([string]$pipelineResult.overallResult)'." }
     }
