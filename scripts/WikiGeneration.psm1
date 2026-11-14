@@ -27,8 +27,8 @@ function New-WikiSourceBatches {
 }
 
 function Read-ValidatedWikiBatch {
-    param([Parameter(Mandatory)][string]$OutputRoot,[Parameter(Mandatory)][object[]]$Entries,[Parameter(Mandatory)][string[]]$ProjectIds,[Parameter(Mandatory)][string]$PageIdPrefix)
-    $known=@{};foreach($e in $Entries){$known[[string]$e.id]=$e};$pagesRoot=Join-Path $OutputRoot 'pages';$coveragePath=Join-Path $OutputRoot 'coverage.json'
+    param([Parameter(Mandatory)][string]$OutputRoot,[Parameter(Mandatory)][object[]]$Entries,[Parameter(Mandatory)][string[]]$ProjectIds,[Parameter(Mandatory)][string]$PageIdPrefix,[object[]]$Artifacts=@())
+    $known=@{};foreach($e in $Entries){$known[[string]$e.id]=$e};$knownArtifacts=@{};foreach($a in $Artifacts){$knownArtifacts[[string]$a.artifactId]=$a};$pagesRoot=Join-Path $OutputRoot 'pages';$coveragePath=Join-Path $OutputRoot 'coverage.json'
     if(-not(Test-Path $coveragePath) -or -not(Test-Path $pagesRoot)){throw 'Missing Wiki batch output.'}
     Assert-WikiPlainChild $OutputRoot (Split-Path -Parent ([IO.Path]::GetFullPath($OutputRoot)))
     Assert-WikiPlainChild $pagesRoot $OutputRoot
@@ -40,8 +40,9 @@ function Read-ValidatedWikiBatch {
         if([string]::IsNullOrWhiteSpace([string]$page.title)-or[string]::IsNullOrWhiteSpace([string]$page.markdown)){throw 'Wiki page title and text are required.'}
         if([string]$page.projectId -notin $ProjectIds){throw 'Wiki page project is not allowed.'};$sources=@();$pageSources[$id]=@{}
         foreach($sourceId in @($page.sourceIds)){if(-not $known.ContainsKey([string]$sourceId)){throw 'Wiki page references unknown source.'};$source=$known[[string]$sourceId];if([string]$source.projectId -ne [string]$page.projectId -and [string]$source.projectId -ne 'global'){throw 'Wiki page crosses project boundary.'};$pageSources[$id][[string]$sourceId]=$true;$sources+=@($source)}
-        if(-not $sources.Count){throw 'Wiki page has no sources.'};$citations=@([regex]::Matches([string]$page.markdown,'\[(kn-[A-Za-z0-9._-]+)\s+v([0-9]+)\]'));if(-not $citations.Count){throw 'Wiki page has no inline citation.'};foreach($c in $citations){$cid=$c.Groups[1].Value;if(-not $pageSources[$id].ContainsKey($cid) -or [int]$known[$cid].version -ne [int]$c.Groups[2].Value){throw 'Wiki inline citation is invalid.'}}
-        $pages.Add([pscustomobject]@{id=$id;projectId=[string]$page.projectId;path=[string](Get-WikiProperty $page 'path' $id);title=[string]$page.title;summary=[string](Get-WikiProperty $page 'summary' '');category=[string](Get-WikiProperty $page 'category' 'Unclassified');markdown=[string]$page.markdown;sources=@($sources)})
+        $artifactIds=@((Get-WikiProperty $page 'artifactIds' @())|ForEach-Object{[string]$_}|Where-Object{$_}|Sort-Object -Unique);foreach($artifactId in $artifactIds){if(-not$knownArtifacts.ContainsKey($artifactId)-or[string]$knownArtifacts[$artifactId].projectId-ne[string]$page.projectId){throw 'Wiki page references unknown or cross-project chat artifact.'}}
+        if(-not$sources.Count-and-not$artifactIds.Count){throw 'Wiki page has no evidence.'};$citations=@([regex]::Matches([string]$page.markdown,'\[(kn-[A-Za-z0-9._-]+)\s+v([0-9]+)\]'));if($sources.Count-and-not$citations.Count){throw 'Wiki page has no inline citation.'};foreach($c in $citations){$cid=$c.Groups[1].Value;if(-not $pageSources[$id].ContainsKey($cid) -or [int]$known[$cid].version -ne [int]$c.Groups[2].Value){throw 'Wiki inline citation is invalid.'}};Assert-WikiArtifactCitations -Markdown ([string]$page.markdown) -Artifacts @($knownArtifacts.Values) -ArtifactIds $artifactIds
+        $pages.Add([pscustomobject]@{id=$id;projectId=[string]$page.projectId;path=[string](Get-WikiProperty $page 'path' $id);title=[string]$page.title;summary=[string](Get-WikiProperty $page 'summary' '');category=[string](Get-WikiProperty $page 'category' 'Unclassified');markdown=[string]$page.markdown;sources=@($sources);artifactIds=$artifactIds})
     }
     $coverage=Get-WikiJson $coveragePath;$assigned=@{};$unclassified=@()
     foreach($a in @(Get-WikiProperty $coverage 'assignments' @())){if(-not $known.ContainsKey([string]$a.id)-or -not $pageSources.ContainsKey([string]$a.pageId)-or -not $pageSources[[string]$a.pageId].ContainsKey([string]$a.id)-or $assigned.ContainsKey([string]$a.id)){throw 'Invalid Wiki coverage assignment.'};$assigned[[string]$a.id]=[string]$a.pageId}
@@ -62,7 +63,9 @@ function Test-WikiBatchCache {
 }
 
 function Get-WikiFeatureDependencySha256 {
-    param([Parameter(Mandatory)][object[]]$Sources,[object[]]$Artifacts=@(),[string]$ContractSha256='')
+    # A chat-only feature has no Knowledge Keeper sources.  It is still
+    # evidence-bound through its immutable chat artifacts.
+    param([Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Sources,[object[]]$Artifacts=@(),[string]$ContractSha256='')
     $lines=@($Sources|ForEach-Object{'kn|{0}|{1}|{2}' -f $_.id,$_.version,$_.fingerprint})+@($Artifacts|ForEach-Object{'chat|{0}|{1}' -f $_.artifactId,$_.sha256})+@('contract|'+$ContractSha256)
     $bytes=[Text.Encoding]::UTF8.GetBytes((@($lines|Sort-Object)-join "`n"));$sha=[Security.Cryptography.SHA256]::Create();try{([BitConverter]::ToString($sha.ComputeHash($bytes))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}
 }
@@ -81,6 +84,9 @@ function Assert-WikiArtifactCitations {
     }
     $mentioned=@([regex]::Matches($Markdown,'\[chat-[^\]\s]+\s+sha256:[^\]]+\]'))
     if($mentioned.Count -ne @([regex]::Matches($Markdown,'\[(chat-[a-f0-9]{24})\s+sha256:([a-f0-9]{12,64})\]')).Count){throw 'Wiki chat citation format is invalid.'}
+    foreach($id in $declared.Keys){
+        if(-not [regex]::IsMatch($Markdown,('\['+[regex]::Escape([string]$id)+'\s+sha256:[a-f0-9]{12,64}\]'))){throw 'Declared chat artifact lacks a visible immutable citation.'}
+    }
 }
 function Read-ValidatedWikiFeaturePlan {
     param([Parameter(Mandatory)]$Plan,[Parameter(Mandatory)][object[]]$Entries,[object[]]$Artifacts=@(),[Parameter(Mandatory)][string[]]$ProjectIds,[object[]]$PreviousFeatures=@(),[string]$ContractSha256='')
@@ -95,10 +101,11 @@ function Read-ValidatedWikiFeaturePlan {
         if($id-notmatch'^feat-[a-z0-9][a-z0-9-]{0,74}$' -or $ids.ContainsKey($id)){throw 'Feature plan has an invalid or duplicate feature ID.'}
         if(-not$id.StartsWith(('feat-'+(Get-WikiSafeName $project)+'-'),[StringComparison]::Ordinal)){throw 'Feature ID must include its project namespace.'}
         if($project-notin$ProjectIds -or [string]::IsNullOrWhiteSpace([string]$feature.title) -or [string]::IsNullOrWhiteSpace([string]$feature.path)){throw 'Feature plan feature metadata is invalid.'}
-        $sourceIds=Get-WikiFeatureSourceIds @($feature.sourceIds);if(-not $sourceIds.Count){throw 'Feature plan feature has no sources.'}
+        $sourceIds=@(Get-WikiFeatureSourceIds @($feature.sourceIds))
         foreach($sourceId in $sourceIds){if(-not $known.ContainsKey($sourceId)){throw 'Feature plan references an unknown source.'};if(([string]$known[$sourceId].projectId -ne $project)-and([string]$known[$sourceId].projectId-ne'global')){throw 'Feature plan crosses a project boundary.'}}
         $artifactIds=@((Get-WikiProperty $feature 'artifactIds' @())|ForEach-Object{[string]$_}|Where-Object{$_}|Sort-Object -Unique)
         foreach($artifactId in $artifactIds){if(-not $knownArtifacts.ContainsKey($artifactId)){throw 'Feature plan references an unknown chat artifact.'};if([string]$knownArtifacts[$artifactId].projectId-ne$project){throw 'Feature plan chat artifact crosses a project boundary.'}}
+        if(-not $sourceIds.Count-and-not$artifactIds.Count){throw 'Feature plan feature has no evidence.'}
         $boundArtifacts=@($artifactIds|ForEach-Object{$knownArtifacts[$_]});$sources=@($sourceIds|ForEach-Object{$known[$_]})
         $identityMatches=@($PreviousFeatures|Where-Object{
             if([string]$_.projectId-ne$project){return $false}
@@ -108,7 +115,7 @@ function Read-ValidatedWikiFeaturePlan {
         if($identityMatches.Count-eq1-and[string]$identityMatches[0].featureId-ne$id){throw 'Unchanged feature evidence must retain its stable feature ID.'}
         $dependency=Get-WikiFeatureDependencySha256 -Sources $sources -Artifacts $boundArtifacts -ContractSha256 $ContractSha256
         if($feature.PSObject.Properties['dependencySha256'] -and [string]$feature.dependencySha256-ne$dependency){throw 'Feature plan dependency hash does not match its immutable inputs.'}
-        if($priorById.ContainsKey($id)){$oldIds=Get-WikiFeatureSourceIds @($priorById[$id].sourceIds);if($oldIds.Count -and -not @($oldIds|Where-Object{$_ -in $sourceIds}).Count){throw 'Feature plan reused an unrelated stable feature ID.'}}
+        if($priorById.ContainsKey($id)){$oldIds=@(Get-WikiFeatureSourceIds @($priorById[$id].sourceIds));$oldArtifacts=@((Get-WikiProperty $priorById[$id] 'artifactIds' @())|Sort-Object -Unique);if(($oldIds.Count -and -not @($oldIds|Where-Object{$_ -in $sourceIds}).Count)-or($oldArtifacts.Count -and -not @($oldArtifacts|Where-Object{$_ -in $artifactIds}).Count)){throw 'Feature plan reused an unrelated stable feature ID.'}}
         $ids[$id]=$true;$normalized.Add([pscustomobject]@{featureId=$id;projectId=$project;title=[string]$feature.title;path=[string]$feature.path;aliases=@((Get-WikiProperty $feature 'aliases' @())|ForEach-Object{[string]$_}|Where-Object{$_}|Sort-Object -Unique);sourceIds=$sourceIds;artifactIds=$artifactIds;dependencySha256=$dependency})
     }
     $primary=@{};$unclassified=[Collections.Generic.List[object]]::new()

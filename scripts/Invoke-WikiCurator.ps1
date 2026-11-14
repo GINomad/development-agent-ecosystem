@@ -138,7 +138,16 @@ try{
         if($chatArtifacts.Count-ne@($saved.chatArtifacts).Count){throw 'Saved chat artifact coverage mismatch.'}
     }else{$chatArtifacts=@(Export-WikiChatArtifacts -Config $config -InputRoot $snapshotRoot -CatalogEntries @($entries) -CodexHome $CodexHome)}
     Write-WikiJson (Join-Path $snapshotRoot 'chat-artifacts.json') $chatArtifacts
-    Write-WikiJson (Join-Path $snapshotRoot 'manifest.json') ([ordered]@{schemaVersion='3.0';runId=$runId;catalogGeneratedAtUtc=$catalogAt;projects=$projects;entries=@($entries);chatArtifactsSha256=(Get-EcosystemFileSha256 (Join-Path $snapshotRoot 'chat-artifacts.json'));chatArtifacts=@($chatArtifacts|ForEach-Object{[ordered]@{artifactId=$_.artifactId;projectId=$_.projectId;threadId=$_.threadId;sha256=$_.sha256;sourceIds=$_.sourceIds;projectBinding=$_.projectBinding;media=$_.media}});model=$model;reasoningEffort=$effort;promptSha256=$promptSha;plannerPromptSha256=$plannerSha;requirementsSkillSha256=$requirementsSkillSha})
+    $writerCacheContract=$promptSha+$model+$effort;$planningCacheContract=$plannerSha+$requirementsSkillSha+$model+$effort
+    # Planning does not depend on the writer role.  Preserve an already chosen
+    # namespace across every compatible resume, including a schema-3 snapshot
+    # migrated from the historical composite contract.
+    $compatibleSavedPlanning=$cacheRoot-and-not$legacyResume-and[string]$saved.schemaVersion-eq'3.0'-and[string]$saved.plannerPromptSha256-eq$plannerSha-and[string]$saved.requirementsSkillSha256-eq$requirementsSkillSha-and[string]$saved.model-eq$model-and[string]$saved.reasoningEffort-eq$effort
+    if($compatibleSavedPlanning){
+        if($saved.PSObject.Properties['planningCacheContract']-and-not[string]::IsNullOrWhiteSpace([string]$saved.planningCacheContract)){$planningCacheContract=[string]$saved.planningCacheContract}
+        else{$planningCacheContract=[string]$saved.plannerPromptSha256+[string]$saved.requirementsSkillSha256+[string]$saved.promptSha256+[string]$saved.model+[string]$saved.reasoningEffort}
+    }
+    Write-WikiJson (Join-Path $snapshotRoot 'manifest.json') ([ordered]@{schemaVersion='3.0';runId=$runId;catalogGeneratedAtUtc=$catalogAt;projects=$projects;entries=@($entries);chatArtifactsSha256=(Get-EcosystemFileSha256 (Join-Path $snapshotRoot 'chat-artifacts.json'));chatArtifacts=@($chatArtifacts|ForEach-Object{[ordered]@{artifactId=$_.artifactId;projectId=$_.projectId;threadId=$_.threadId;sha256=$_.sha256;sourceIds=$_.sourceIds;projectBinding=$_.projectBinding;media=$_.media}});model=$model;reasoningEffort=$effort;promptSha256=$promptSha;plannerPromptSha256=$plannerSha;requirementsSkillSha256=$requirementsSkillSha;planningCacheContract=$planningCacheContract;writerCacheContract=$writerCacheContract})
     $modelInvoker={param($phase,$working,$prompt)
         $wikiArguments=[Collections.Generic.List[string]]::new()
         foreach($argument in @('exec','--json','--skip-git-repo-check','--sandbox','workspace-write','--model',$model,'--config',('model_reasoning_effort="'+$effort+'"'))){$wikiArguments.Add($argument)}
@@ -151,7 +160,7 @@ try{
     if($cacheRoot-and(Test-Path -LiteralPath (Join-Path $cacheRoot 'input/previous-features.json'))){$previousFeatures=@(Read-WikiSnapshotJson (Join-Path $cacheRoot 'input/previous-features.json'))}
     Write-WikiJson (Join-Path $snapshotRoot 'previous-features.json') $previousFeatures
     $progress={param($phase,$step,$total)Write-WikiJson $statePath ([ordered]@{status='running';phase=$phase;runId=$runId;startedAtUtc=$startedAt;periodDate=$periodDate.ToString('yyyy-MM-dd');resumedFromRunId=$ResumeFromRunId;currentBatch=$step;batchCount=$total;catalogEntries=$entries.Count;chatArtifactCount=$chatArtifacts.Count})}
-    $pipeline=Invoke-WikiFeaturePipeline -Staging $staging -Entries @($entries) -Records $records -Artifacts $chatArtifacts -ProjectIds $projectIds -PlannerPrompt $plannerPrompt -CuratorPrompt $rolePrompt -RequirementsSkill $requirementsSkill -ContractSha256 ($plannerSha+$requirementsSkillSha+$promptSha+$model+$effort) -InvokeModel $modelInvoker -CacheRoot $cacheRoot -PreviousFeatures $previousFeatures -Progress $progress
+    $pipeline=Invoke-WikiFeaturePipeline -Staging $staging -Entries @($entries) -Records $records -Artifacts $chatArtifacts -ProjectIds $projectIds -PlannerPrompt $plannerPrompt -CuratorPrompt $rolePrompt -RequirementsSkill $requirementsSkill -PlanningContract $planningCacheContract -WriterContract $writerCacheContract -InvokeModel $modelInvoker -CacheRoot $cacheRoot -PreviousFeatures $previousFeatures -Progress $progress
     $reused=[int]$pipeline.reusedStages
     $pages=[Collections.Generic.List[object]]::new();foreach($page in $pipeline.pages){$pages.Add($page)}
     $unclassified=[Collections.Generic.List[object]]::new();foreach($item in $pipeline.unclassified){$unclassified.Add($item)}

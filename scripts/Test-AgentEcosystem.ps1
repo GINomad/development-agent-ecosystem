@@ -3115,6 +3115,7 @@ Add-Check -Name 'agent-token-usage' -Detail 'Per-task iteration/agent usage, act
 & (Join-Path $root 'tests/Test-WikiResume.ps1') -OutputRoot $OutputRoot | Out-Null
 & (Join-Path $root 'tests/Test-WikiChatArtifacts.ps1') | Out-Null
 & (Join-Path $root 'tests/Test-WikiMedia.ps1') -ConfigPath $ConfigPath | Out-Null
+& (Join-Path $root 'tests/Test-WikiSchedule.ps1') -OutputRoot $OutputRoot | Out-Null
 & node --test (Join-Path $root 'tests/dashboard-wiki.test.cjs') | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Wiki reader behavioral tests failed.' }
 Add-Check -Name 'project-wiki' -Detail 'Wiki scope, immutable source references, generation contracts, safe Markdown, tables and diagrams'
@@ -3154,6 +3155,9 @@ Add-Check -Name 'workspace-stability-races' -Detail 'Deterministic contention, m
 
 & (Join-Path $root 'tests/Test-ProvisioningAndQueueRaces.ps1') -ConfigPath $ConfigPath -OutputRoot (Join-Path $OutputRoot 'provision-queue-races') | Out-Null
 Add-Check -Name 'provision-queue-races' -Detail 'Real offline clones, three-task FIFO drain without starvation, and explicit-barrier old provisioning cleanup versus replacement run'
+
+& (Join-Path $root 'tests/Test-EcosystemIoPath.ps1') -OutputRoot (Join-Path $OutputRoot 'io-path') | Out-Null
+Add-Check -Name 'ecosystem-io-path' -Detail 'Short Windows paths remain ordinary while boundary, long local, UNC and explicit extended paths preserve required conversion; PS5 and pwsh write, atomically replace and hash Unicode fixtures'
 
 if ((Get-EcosystemFileSha256 -Path $suiteGitConfig) -ne $suiteGitConfigHash) { throw 'Full suite changed the ecosystem Git configuration; refusing a successful isolation verdict.' }
 Add-Check -Name 'suite-git-config-preserved' -Detail 'The complete suite preserved the exact ecosystem Git configuration, including shared-worktree origin'
