@@ -111,6 +111,18 @@ test('Published artifact text remains readable and screenshot requests retain se
   context.renderOverview(); assert.deepEqual(revoked, ['blob:screenshot']);
 });
 
+test('Artifact-only documentation shows captured-chat provenance without a verified Knowledge state', async () => {
+  const page = fixturePage('reports');
+  page.page.sources = [];
+  page.page.artifacts = [{ artifactId: 'chat-abcdef123456', threadId: 'thread', sha256: 'a'.repeat(64), title: 'Published decision', capturedAt: '2026-11-14T10:00:00Z', text: 'Evidence' }];
+  const { context, elements } = ui(async () => page);
+  await context.openPage('reports');
+  const visible = elements['#page'].textContent;
+  assert.ok(visible.includes('1 captured chat artifact'));
+  assert.ok(visible.includes('not verified Knowledge Keeper entries'));
+  assert.ok(!visible.includes('state verified'));
+});
+
 test('A screenshot finishing after navigation never attaches or creates a blob URL', async () => {
   const page = fixturePage('reports'); page.page.media = [{ relativePath: `media/${'b'.repeat(64)}.jpg`, mimeType: 'image/jpeg' }];
   let finish; let created = false;

@@ -6,11 +6,14 @@ if(-not $ConfigPath){$ConfigPath=Join-Path (Split-Path -Parent $PSScriptRoot) 'c
 Import-Module (Join-Path $PSScriptRoot 'AgentEcosystem.psm1') -Force
 $config=Get-EcosystemConfig -ConfigPath $ConfigPath -CodexHome $CodexHome
 $taskName='Development Ecosystem - Wiki Curator';$script=Join-Path $PSScriptRoot 'Invoke-WikiCurator.ps1';$policy=$config.knowledge.wiki
-$spec=[pscustomobject]@{Action=$Action;TaskName=$taskName;Enabled=([bool]$policy.enabled -and -not $Disabled);LogonType='Interactive';DayOfWeek=[string]$policy.dayOfWeek;LocalTime=[string]$policy.localTime;TimeZone=[string]$policy.timeZone;Cadence='hourly due-check';Script=$script}
+$powershellPath="$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+if($Action-ne'Rollback'-and$policy.PSObject.Properties['powershellExecutable']-and-not[string]::IsNullOrWhiteSpace([string]$policy.powershellExecutable)){$powershellPath=Resolve-EcosystemPath -Value ([string]$policy.powershellExecutable) -Config $config -CodexHome $CodexHome}
+if($Action-ne'Rollback'-and-not(Test-Path -LiteralPath $powershellPath -PathType Leaf)){throw "Wiki PowerShell executable was not found: $powershellPath"}
+$spec=[pscustomobject]@{Action=$Action;TaskName=$taskName;Enabled=([bool]$policy.enabled -and -not $Disabled);LogonType='Interactive';DayOfWeek=[string]$policy.dayOfWeek;LocalTime=[string]$policy.localTime;TimeZone=[string]$policy.timeZone;Cadence='hourly due-check';Script=$script;PowerShellExecutable=$powershellPath}
 if($Action -eq 'Preview'){return $spec}
 if($Action -eq 'Rollback'){if(Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue){Unregister-ScheduledTask -TaskName $taskName -Confirm:$false};return [pscustomobject]@{Removed=$true;TaskName=$taskName}}
 if(-not [bool]$policy.enabled){throw 'Wiki curator is disabled.'}
-$powershellPath="$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe";$quote=[string][char]34
+$quote=[string][char]34
 $arguments='-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File '+$quote+$script+$quote+' -DueOnly -ConfigPath '+$quote+$ConfigPath+$quote
 $scheduledAction=New-ScheduledTaskAction -Execute $powershellPath -Argument $arguments
 $nextHour=(Get-Date).Date.AddHours((Get-Date).Hour + 1)

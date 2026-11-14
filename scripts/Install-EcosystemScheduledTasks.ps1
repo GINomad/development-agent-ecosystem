@@ -19,6 +19,11 @@ $weeklyKnowledgeReport = Join-Path $PSScriptRoot 'New-WeeklyKnowledgeReport.ps1'
 $wikiCurator = Join-Path $PSScriptRoot 'Invoke-WikiCurator.ps1'
 $dailyIncidentScan = Join-Path $PSScriptRoot 'Invoke-DailyHealthIncidentScan.ps1'
 $powerShellPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+$wikiPowerShellPath = $powerShellPath
+if($Action -ne 'Rollback' -and $config.knowledge.wiki.PSObject.Properties['powershellExecutable'] -and -not [string]::IsNullOrWhiteSpace([string]$config.knowledge.wiki.powershellExecutable)) {
+    $wikiPowerShellPath = Resolve-EcosystemPath -Value ([string]$config.knowledge.wiki.powershellExecutable) -Config $config -CodexHome $CodexHome
+}
+if($Action -ne 'Rollback' -and -not (Test-Path -LiteralPath $wikiPowerShellPath -PathType Leaf)) { throw "Wiki PowerShell executable was not found: $wikiPowerShellPath" }
 $quote = [string][char]34
 $newNames = @(
     'Development Ecosystem - PR Review Updates',
@@ -47,7 +52,7 @@ $specification = [pscustomobject]@{
     PullRequestLifecycleIntervalMinutes = [int]$config.pipeline.pullRequests.pollIntervalMinutes
     ContinuationRecoveryIntervalMinutes = [int]$config.workflow.automaticContinuation.recoveryPollIntervalMinutes
     KnowledgeWeeklyReport = [pscustomobject]@{ Enabled=[bool]$config.knowledge.weeklyReport.enabled; DayOfWeek=[string]$config.knowledge.weeklyReport.dayOfWeek; LocalTime=[string]$config.knowledge.weeklyReport.localTime; OutputRoot=[string]$config.knowledge.weeklyReport.outputRoot }
-    WikiCurator = [pscustomobject]@{ Enabled=[bool]$config.knowledge.wiki.enabled; DayOfWeek=[string]$config.knowledge.wiki.dayOfWeek; LocalTime=[string]$config.knowledge.wiki.localTime; TimeZone=[string]$config.knowledge.wiki.timeZone; OutputRoot=[string]$config.knowledge.wiki.outputRoot; Script=$wikiCurator }
+    WikiCurator = [pscustomobject]@{ Enabled=[bool]$config.knowledge.wiki.enabled; DayOfWeek=[string]$config.knowledge.wiki.dayOfWeek; LocalTime=[string]$config.knowledge.wiki.localTime; TimeZone=[string]$config.knowledge.wiki.timeZone; OutputRoot=[string]$config.knowledge.wiki.outputRoot; Script=$wikiCurator; PowerShellExecutable=$wikiPowerShellPath }
     DailyIncidentHealthCheck = [pscustomobject]@{ Enabled=[bool]$config.health.dailyIncidentScan.enabled; LocalTime=[string]$config.health.dailyIncidentScan.localTime; LookbackHours=[int]$config.health.dailyIncidentScan.lookbackHours; Script=$dailyIncidentScan }
 }
 if ($Action -eq 'Preview') { return $specification }
@@ -87,7 +92,7 @@ $continuationAction = New-ScheduledTaskAction -Execute $powerShellPath -Argument
 $dailyHealthArguments = $backgroundPowerShellArguments + ' -File ' + $quote + $dailyIncidentScan + $quote + ' -Repair -ConfigPath ' + $quote + $ConfigPath + $quote
 $dailyHealthAction = New-ScheduledTaskAction -Execute $powerShellPath -Argument $dailyHealthArguments
 $weeklyKnowledgeAction = New-ScheduledTaskAction -Execute $powerShellPath -Argument $weeklyKnowledgeArguments
-$wikiCuratorAction = New-ScheduledTaskAction -Execute $powerShellPath -Argument $wikiCuratorArguments
+$wikiCuratorAction = New-ScheduledTaskAction -Execute $wikiPowerShellPath -Argument $wikiCuratorArguments
 $pollTrigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes ([int]$config.operation.automate.pollIntervalMinutes))
 $dailyTrigger = New-ScheduledTaskTrigger -Daily -At ([string]$config.operation.automate.dailyTime)
 $dashboardTrigger = New-ScheduledTaskTrigger -AtLogOn -User ([Security.Principal.WindowsIdentity]::GetCurrent().Name)

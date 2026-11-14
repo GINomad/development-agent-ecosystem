@@ -24,7 +24,7 @@ These are classification examples, not assertions that every project already has
 
 ## Evidence and reading
 
-Every page lists the Knowledge Keeper entries used to write it, including their IDs, immutable versions, fingerprints, and evidence states. Inline citations open the corresponding source card; the card opens that exact version in the Knowledge reader. The version shown can differ from the latest catalog version after later updates.
+Every page lists the Knowledge Keeper entries used to write it, including their IDs, immutable versions, fingerprints, and evidence states. Inline citations open the corresponding source card; the card opens that exact version in the Knowledge reader. The version shown can differ from the latest catalog version after later updates. A page may instead be grounded solely in scoped immutable chat artifacts when no Knowledge entry supports that feature; the reader labels this provenance explicitly and never represents it as verified Knowledge Keeper evidence.
 
 Verified facts, imported or unreviewed information, proposals, superseded decisions, and open questions retain their different meanings. Generated documentation does not promote imported meeting notes into confirmed requirements. Unresolved questions remain questions. The original entries remain authoritative; Wiki is a derived reading view.
 
@@ -36,7 +36,7 @@ The reader supports headings, emphasis, code, nested lists, block quotations, ta
 
 Wiki v2 plans documentation by project feature before it generates pages. A feature may use evidence from several Knowledge categories and bounded synthesis shards, but it publishes one narrative page with a stable feature ID. The plan persists feature aliases and immutable dependency hashes so unchanged features can be reused after an interrupted run while affected features regenerate. Category and keyword matches only form candidates; the curator must review supplied evidence before membership is published.
 
-Selected chat artifacts are a separate private input. They contain immutable text hashes and, where permitted, content-addressed PNG, JPEG, or WebP media under `chat-artifacts/media`. An artifact carries either exact Knowledge bindings or an explicit project/thread/workspace binding. Chat text and visuals may support a page but never replace the primary narrative or promote an unverified claim. Pages cite them as `[chat-… sha256:<at least 12 hash characters>]`; media paths are never arbitrary local or remote URLs.
+Selected chat artifacts are a separate private input. They contain immutable text hashes and, where permitted, content-addressed PNG, JPEG, or WebP media under `chat-artifacts/media`. An artifact carries either exact Knowledge bindings or an explicit project/thread/workspace binding. Chat text and visuals may be the sole evidence for a feature when they are scoped and cited, but never promote an unverified claim into a verified Knowledge Keeper fact. Pages cite them as `[chat-… sha256:<at least 12 hash characters>]`; media paths are never arbitrary local or remote URLs.
 
 Published pages retain only the selected artifacts in an `artifacts` list and selected image metadata in `media`. Before publication, the runner copies each declared `media/<sha256>.<extension>` into the generation root and checks its SHA-256, byte count, MIME signature, containment, and non-reparse path. The reader serves media only when that page declares the same item. This makes a readable screenshot available without turning the private chat directory into a file browser.
 
@@ -60,6 +60,8 @@ Preview or install only the Wiki schedule:
 This prepares the task without permitting it to run.
 
 The Wiki task runs with the signed-in Windows user's interactive, limited session so it can use that user's existing Codex/ChatGPT sign-in. Locking the session is fine; signing out pauses scheduled checks until the next sign-in. An administrator may be required to replace a task previously installed by an administrator. Canceling UAC leaves the task unregistered; the agent definition and manual runner remain available. The installer reports a registration error rather than claiming that the schedule was installed.
+
+If an installation needs a newer PowerShell host for the Wiki task, set the optional `knowledge.wiki.powershellExecutable` to a configured executable path. Preview shows the exact executable selected. This setting is limited to the Wiki task; it does not change any other ecosystem scheduled action.
 
 After the model destination for private source data is authorized and the first full update succeeds, enable the prepared schedule:
 

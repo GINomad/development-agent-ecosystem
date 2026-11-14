@@ -52,7 +52,9 @@ function Invoke-RpcServer {
     $psi.RedirectStandardInput=$true;$psi.RedirectStandardOutput=$true;$psi.RedirectStandardError=$true;$psi.EnvironmentVariables['ECOSYSTEM_MCP_SESSION_PATH']=$SessionPath
     $process=[Diagnostics.Process]::Start($psi);$responses=[Collections.Generic.List[object]]::new()
     try {
-        if($WaitForExit){Assert-That ($process.WaitForExit(5000)) 'Invalid MCP session process did not terminate.';return [pscustomobject]@{ExitCode=$process.ExitCode;Responses=@($responses);Error=$process.StandardError.ReadToEnd()}}
+        # Windows PowerShell 5.1 can take over five seconds on a cold process start;
+        # keep the negative HMAC test fail-closed while allowing bounded startup.
+        if($WaitForExit){Assert-That ($process.WaitForExit(15000)) 'Invalid MCP session process did not terminate.';return [pscustomobject]@{ExitCode=$process.ExitCode;Responses=@($responses);Error=$process.StandardError.ReadToEnd()}}
         foreach($request in $Requests){$process.StandardInput.WriteLine(($request|ConvertTo-Json -Depth 12 -Compress));$raw=$process.StandardOutput.ReadLine();if([string]::IsNullOrWhiteSpace($raw)){if($process.WaitForExit(1000)){$detail=$process.StandardError.ReadToEnd()}else{$detail='process remained running'};throw "MCP server returned no JSON-RPC response: $detail"};$responses.Add(($raw|ConvertFrom-Json))}
         [pscustomobject]@{ExitCode=$null;Responses=@($responses);Error=$null}
     } finally { try{$process.StandardInput.Close()}catch{};if(-not $process.HasExited){$process.Kill();$process.WaitForExit()};$process.Dispose() }

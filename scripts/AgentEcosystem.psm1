@@ -431,10 +431,19 @@ function Write-Utf8NoBom {
 function ConvertTo-EcosystemIoPath {
     param([Parameter(Mandatory)][string] $Path)
 
+    # Inspect the supplied name before GetFullPath can normalize trailing dots
+    # or spaces into a different ordinary Win32 path.
+    $specialInput = $Path.Replace('/', '\')
+    $literalInput = $specialInput -match '[. ](?:\\|$)' -or $specialInput -match '(?i)(?:^|\\)(?:con|conin\$|conout\$|prn|aux|nul|com[1-9\u00b9\u00b2\u00b3]|lpt[1-9\u00b9\u00b2\u00b3])(?:\..*)?(?:\\|$)'
     $fullPath = [IO.Path]::GetFullPath($Path)
     if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or $fullPath.StartsWith('\\?\', [StringComparison]::Ordinal)) {
         return $fullPath
     }
+    # Windows PowerShell 5.1 cannot reliably use the extended-path prefix for
+    # ordinary short paths in every host. Keep it for paths that need it and
+    # for names whose ordinary Win32 interpretation could alias another path.
+    $preserveLiteralName = $literalInput -or $fullPath -match '[. ](?:\\|$)' -or $fullPath -match '(?i)(?:^|\\)(?:con|conin\$|conout\$|prn|aux|nul|com[1-9\u00b9\u00b2\u00b3]|lpt[1-9\u00b9\u00b2\u00b3])(?:\..*)?(?:\\|$)'
+    if ($fullPath.Length -lt 248 -and -not $preserveLiteralName) { return $fullPath }
     if ($fullPath.StartsWith('\\', [StringComparison]::Ordinal)) {
         return '\\?\UNC\' + $fullPath.Substring(2)
     }
