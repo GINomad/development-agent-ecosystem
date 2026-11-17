@@ -44,6 +44,16 @@ foreach ($name in $roles.Keys) {
     }
     if ($text -match 'Publish-AgentOutcome|\$\{REPO_ROOT\}|~/.claude/|review-verification.schema.json') { throw "Runtime dependency: $name" }
 }
+$standalonePolicyAgents = @{
+    analyst = Get-Content -LiteralPath (Join-Path $directory 'development-requirements-analyst.agent.md') -Raw
+    implementer = Get-Content -LiteralPath (Join-Path $directory 'development-implementer.agent.md') -Raw
+}
+foreach ($text in @($standalonePolicyAgents.analyst, $standalonePolicyAgents.implementer)) {
+    foreach ($contract in @('actually use apply-engineering-principles, architecture-and-pattern-selection and design-patterns','suitable analogous first-party code','direct/simple','no named pattern','Do not add an approval gate')) {
+        if (-not $text.Contains($contract)) { throw "Standalone Analyst/Implementer policy is missing '$contract'." }
+    }
+    if ($text -notmatch 'no suitable analogue|no-analogue') { throw 'Standalone Analyst/Implementer policy is missing an explicit no-analogue fallback.' }
+}
 $skills = @('apply-engineering-principles','develop-dotnet','develop-javascript-typescript','develop-react','verify-review-findings','architecture-and-pattern-selection','design-patterns','develop-angular','api-and-interface-design','domain-modeling','architecture-decision-records','data-access-and-database-design','messaging-and-reliability','testing-and-observability')
 if (@(Get-ChildItem (Join-Path $Root '.github/skills') -Directory).Count -ne $skills.Count) { throw 'Unexpected portable skill count.' }
 foreach ($skill in $skills) {

@@ -5,6 +5,10 @@ description: Apply and review pragmatic DRY, KISS, SOLID, YAGNI, separation-of-c
 
 # Apply engineering principles
 
+## Repository-native precedence
+
+For every analysis or implementation block, first inspect suitable analogous first-party code and its relevant tests. Record the concrete file, symbol or test and the convention it demonstrates; apply that convention before generic engineering or style guidance. If no suitable analogue exists, record the bounded search and why the generic guidance is the appropriate fallback. Explicit requirements, security, correctness, ownership and compatibility constraints prevail over an analogue. This is evidence, not a blanket approval gate. A direct/simple solution with no named pattern is correct when it is the smallest option consistent with the observed convention and current requirement.
+
 1. Preserve observed repository conventions unless a requirement or measured defect justifies changing them.
 2. Prefer the smallest design that satisfies current requirements and tests. Do not add speculative extension points.
 3. Apply KISS before patterns: reduce states, branches, indirection, and hidden control flow.

@@ -16,6 +16,26 @@ foreach ($id in @('requirements_analyst','developer','reviewer','review_verifier
         if (-not $toml.Contains((ConvertTo-TomlString $resolved))) { throw "Generated role omits $name for $id" }
     }
 }
+$policyFiles = @{
+    principles = Get-Content -LiteralPath (Join-Path $Root 'plugins/development-agent-ecosystem/skills/apply-engineering-principles/SKILL.md') -Raw -Encoding UTF8
+    architecture = Get-Content -LiteralPath (Join-Path $Root 'plugins/development-agent-ecosystem/skills/architecture-and-pattern-selection/SKILL.md') -Raw -Encoding UTF8
+    patterns = Get-Content -LiteralPath (Join-Path $Root 'plugins/development-agent-ecosystem/skills/design-patterns/SKILL.md') -Raw -Encoding UTF8
+    analyst = Get-Content -LiteralPath (Join-Path $Root 'prompts/roles/requirements-analyst.md') -Raw -Encoding UTF8
+    developer = Get-Content -LiteralPath (Join-Path $Root 'prompts/roles/developer.md') -Raw -Encoding UTF8
+    implementation = Get-Content -LiteralPath (Join-Path $Root 'plugins/development-agent-ecosystem/skills/implement-approved-plan/SKILL.md') -Raw -Encoding UTF8
+}
+foreach ($content in @($policyFiles.principles, $policyFiles.architecture, $policyFiles.patterns)) {
+    if ($content -notmatch 'suitable analogous first-party code' -or $content -notmatch 'no suitable analogue') { throw 'Repository-native analogy guidance is missing a concrete analogue-or-fallback rule.' }
+}
+foreach ($content in @($policyFiles.analyst, $policyFiles.developer, $policyFiles.implementation)) {
+    if ($content -notmatch 'apply-engineering-principles, architecture-and-pattern-selection and design-patterns' -or $content -notmatch 'direct/simple' -or $content -notmatch 'no named pattern') { throw 'Analysis and implementation guidance does not require proportional use of all three engineering skills.' }
+}
+if ($policyFiles.principles -notmatch 'Explicit requirements, security, correctness, ownership and compatibility constraints prevail' -or $policyFiles.analyst -notmatch 'Do not add an approval gate' -or $policyFiles.developer -notmatch 'Do not add an approval gate') { throw 'Repository-native policy must preserve higher-priority constraints without adding an approval gate.' }
+$practiceManifest = Get-Content -LiteralPath (Join-Path $Root 'plugins/development-agent-ecosystem/practice-bundle.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+foreach ($asset in @($practiceManifest.assets)) {
+    $assetPath = Join-Path $Root ([string]$asset.path)
+    if ((Get-FileHash -LiteralPath $assetPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne [string]$asset.sha256) { throw "Pinned practice asset changed: $($asset.path)" }
+}
 $fixture = Join-Path $Root ('.test-output/project-skill-selection-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $fixture -Force | Out-Null
 try {

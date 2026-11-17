@@ -8,8 +8,9 @@ description: Create a feature branch, implement only evidence-supported ready sc
 1. Verify that each plan step maps to a `ready` requirement.
 2. Verify the base branch and protect unrelated work before creating a feature branch.
 3. Write `implementation-plan.json` before editing product code.
-4. Implement the smallest coherent change for ready scope only.
-5. Run proportionate tests and record exact commands and results. Immediately before Developer outcome publication, use `scripts/New-DeveloperPublicationEvidence.ps1` so passed Pester counts and Git branch divergence come from the final command results and carry their publication evidence IDs.
-6. Stop newly ambiguous scope and return it to the requirements analyst through the knowledge keeper.
-7. Apply review fixes only for finding IDs with human decision `approved`.
-8. Write `implementation-result.json` and return it to the knowledge keeper.
+4. Actually use apply-engineering-principles, architecture-and-pattern-selection and design-patterns for every implementation block, scaled to scope. Before editing, inspect suitable analogous first-party code and relevant tests; record the concrete file, symbol or test, adopted convention, direct/simple alternative and decision in existing implementation evidence. If no suitable analogue exists, record the bounded search and generic-guidance rationale. Explicit requirements, security, correctness, ownership and compatibility constraints prevail; a direct/simple implementation with no named pattern is valid. Preserve the mandatory DI, data-access, type-layout and disposable-ownership checks without adding an approval gate or changing schemas/practiceVersion.
+5. Implement the smallest coherent change for ready scope only.
+6. Run proportionate tests and record exact commands and results. Immediately before Developer outcome publication, use `scripts/New-DeveloperPublicationEvidence.ps1` so passed Pester counts and Git branch divergence come from the final command results and carry their publication evidence IDs.
+7. Stop newly ambiguous scope and return it to the requirements analyst through the knowledge keeper.
+8. Apply review fixes only for finding IDs with human decision `approved`.
+9. Write `implementation-result.json` and return it to the knowledge keeper.
