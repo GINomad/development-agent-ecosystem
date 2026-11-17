@@ -26,6 +26,26 @@ try{
  if($artifactOnly.features[0].sourceIds.Count -ne 0 -or $artifactOnly.features[0].artifactIds.Count -ne 1){throw 'Valid artifact-only feature was rejected.'}
  $artifactPageRoot=Join-Path $OutputRoot 'artifact-only-output';$artifactPage=[pscustomobject]@{id='feat-p-chat-only-documentation';projectId='p';path='Business/Chat-only';title='Chat-only capability';summary='';category='Business';markdown=('This document is grounded in an immutable published chat artifact ['+$chat.artifactId+' sha256:'+('b'*12)+'].');sourceIds=@();artifactIds=@($chat.artifactId)};J (Join-Path $artifactPageRoot 'pages/feature.json') $artifactPage;J (Join-Path $artifactPageRoot 'coverage.json') ([pscustomobject]@{assignments=@();unclassified=@($featureEntries|ForEach-Object{[pscustomobject]@{id=$_.id;reason='Not part of chat-only capability'}})})
  $artifactPageResult=Read-ValidatedWikiBatch -OutputRoot $artifactPageRoot -Entries $featureEntries -Artifacts @($chat) -ProjectIds p -PageIdPrefix 'feat-p-chat-only-';if($artifactPageResult.pages.Count-ne1-or$artifactPageResult.pages[0].sources.Count-ne0){throw 'Valid artifact-only page was rejected.'}
+ # The feature pipeline passes only the feature's own Keeper entries. A
+ # chat-only feature therefore supplies an actually empty Entries array.
+ J (Join-Path $artifactPageRoot 'coverage.json') ([pscustomobject]@{assignments=@();unclassified=@()})
+ $emptyEntriesPage=Read-ValidatedWikiBatch -OutputRoot $artifactPageRoot -Entries @() -Artifacts @($chat) -ProjectIds p -PageIdPrefix 'feat-p-chat-only-'
+ if($emptyEntriesPage.pages.Count-ne1-or$emptyEntriesPage.pages[0].sources.Count-ne0){throw 'Chat-only page with an empty Entries array was rejected.'}
+ foreach($case in @('no-evidence','unknown-artifact','cross-project','wrong-hash','uncited')){
+  $invalid=($artifactPage|ConvertTo-Json -Depth 20|ConvertFrom-Json);$caseArtifacts=@($chat)
+  switch($case){
+   'no-evidence'{$invalid.artifactIds=@();$invalid.markdown='No evidence.';$expected='Wiki page has no evidence.'}
+   'unknown-artifact'{$invalid.artifactIds=@('chat-unknown');$expected='Wiki page references unknown or cross-project chat artifact.'}
+   'cross-project'{$other=($chat|ConvertTo-Json -Depth 20|ConvertFrom-Json);$other.projectId='other';$caseArtifacts=@($other);$expected='Wiki page references unknown or cross-project chat artifact.'}
+   'wrong-hash'{$invalid.markdown=('Wrong hash ['+$chat.artifactId+' sha256:'+('c'*12)+'].');$expected='*hash*'}
+   'uncited'{$invalid.markdown='Declared chat evidence has no citation.';$expected='*citation*'}
+  }
+  J (Join-Path $artifactPageRoot 'pages/feature.json') $invalid
+  $rejected=$false;try{Read-ValidatedWikiBatch -OutputRoot $artifactPageRoot -Entries @() -Artifacts $caseArtifacts -ProjectIds p -PageIdPrefix 'feat-p-chat-only-'|Out-Null}catch{if($_.Exception.Message-notlike$expected){throw};$rejected=$true}
+  if(-not$rejected){throw ('Invalid empty-Entries page was accepted: '+$case)}
+ }
+ J (Join-Path $artifactPageRoot 'pages/feature.json') $artifactPage
+ J (Join-Path $artifactPageRoot 'coverage.json') ([pscustomobject]@{assignments=@();unclassified=@($featureEntries|ForEach-Object{[pscustomobject]@{id=$_.id;reason='Not part of chat-only capability'}})})
  $unknownArtifactPlan=($artifactOnlyPlan|ConvertTo-Json -Depth 30|ConvertFrom-Json);$unknownArtifactPlan.features[0].artifactIds=@(('chat-'+('d'*24)));$unknownRejected=$false;try{Read-ValidatedWikiFeaturePlan -Plan $unknownArtifactPlan -Entries $featureEntries -Artifacts @($chat) -ProjectIds p -ContractSha256 contract|Out-Null}catch{$unknownRejected=$true};if(-not$unknownRejected){throw 'Unknown chat artifact accepted.'}
  $otherChat=[pscustomobject]@{artifactId=('chat-'+('e'*24));projectId='other';threadId='00000000-0000-0000-0000-000000000001';title='Other';capturedAt='2026-01-01T00:00:00Z';sha256=('e'*64);text='Other';sourceIds=@();projectBinding=@{kind='configured-project-chat-scope'};media=@()};$crossArtifactPlan=($artifactOnlyPlan|ConvertTo-Json -Depth 30|ConvertFrom-Json);$crossArtifactPlan.features[0].artifactIds=@($otherChat.artifactId);$crossRejected=$false;try{Read-ValidatedWikiFeaturePlan -Plan $crossArtifactPlan -Entries $featureEntries -Artifacts @($chat,$otherChat) -ProjectIds p -ContractSha256 contract|Out-Null}catch{$crossRejected=$true};if(-not$crossRejected){throw 'Cross-project chat artifact accepted.'}
  $uncitedPage=($artifactPage|ConvertTo-Json -Depth 20|ConvertFrom-Json);$uncitedPage.markdown='Immutable chat artifact is declared but not cited.';J (Join-Path $artifactPageRoot 'pages/feature.json') $uncitedPage;$uncitedRejected=$false;try{Read-ValidatedWikiBatch -OutputRoot $artifactPageRoot -Entries $featureEntries -Artifacts @($chat) -ProjectIds p -PageIdPrefix 'feat-p-chat-only-'|Out-Null}catch{$uncitedRejected=$true};if(-not$uncitedRejected){throw 'Uncited declared chat artifact accepted.'};J (Join-Path $artifactPageRoot 'pages/feature.json') $artifactPage

@@ -27,7 +27,7 @@ function New-WikiSourceBatches {
 }
 
 function Read-ValidatedWikiBatch {
-    param([Parameter(Mandatory)][string]$OutputRoot,[Parameter(Mandatory)][object[]]$Entries,[Parameter(Mandatory)][string[]]$ProjectIds,[Parameter(Mandatory)][string]$PageIdPrefix,[object[]]$Artifacts=@())
+    param([Parameter(Mandatory)][string]$OutputRoot,[Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Entries,[Parameter(Mandatory)][string[]]$ProjectIds,[Parameter(Mandatory)][string]$PageIdPrefix,[object[]]$Artifacts=@())
     $known=@{};foreach($e in $Entries){$known[[string]$e.id]=$e};$knownArtifacts=@{};foreach($a in $Artifacts){$knownArtifacts[[string]$a.artifactId]=$a};$pagesRoot=Join-Path $OutputRoot 'pages';$coveragePath=Join-Path $OutputRoot 'coverage.json'
     if(-not(Test-Path $coveragePath) -or -not(Test-Path $pagesRoot)){throw 'Missing Wiki batch output.'}
     Assert-WikiPlainChild $OutputRoot (Split-Path -Parent ([IO.Path]::GetFullPath($OutputRoot)))
