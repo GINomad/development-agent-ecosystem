@@ -158,6 +158,24 @@ foreach ($provider in @('codex','copilot','claude')) {
     $installRoot=Join-Path $fixture $provider
     $installed=& (Join-Path $root 'scripts\Install-ChatOnlyAgents.ps1') -Provider $provider -DestinationRoot $installRoot -ConfigPath $configPath
     if (-not (Test-Path (Join-Path $installRoot 'skills\analyze-requirements\assets\specification.md'))) { throw "Missing practice assets: $provider" }
+    $agentPaths = switch ($provider) {
+        'codex' { @((Join-Path $installRoot 'agents\development_requirements_analyst.toml'),(Join-Path $installRoot 'agents\development_implementer.toml')); break }
+        'copilot' { @((Join-Path $installRoot 'agents\development-requirements-analyst.agent.md'),(Join-Path $installRoot 'agents\development-implementer.agent.md')); break }
+        'claude' { @((Join-Path $installRoot 'agents\development-requirements-analyst.md'),(Join-Path $installRoot 'agents\development-implementer.md')); break }
+    }
+    foreach ($agentPath in $agentPaths) {
+        $agentText=Get-Content -LiteralPath $agentPath -Raw
+        foreach ($contract in @('actually use apply-engineering-principles, architecture-and-pattern-selection and design-patterns','suitable analogous first-party code','direct/simple','no named pattern','Do not add an approval gate')) {
+            if (-not $agentText.Contains($contract)) { throw "Installed $provider policy agent is missing '$contract'." }
+        }
+        if ($agentText -notmatch 'no suitable analogue|no-analogue') { throw "Installed $provider policy agent is missing an explicit no-analogue fallback." }
+    }
+    foreach ($skill in @('apply-engineering-principles','architecture-and-pattern-selection','design-patterns')) {
+        $skillText=Get-Content -LiteralPath (Join-Path $installRoot ("skills\\$skill\\SKILL.md")) -Raw
+        foreach ($contract in @('suitable analogous first-party code','no suitable analogue')) {
+            if (-not $skillText.Contains($contract)) { throw "Installed $provider skill '$skill' is missing '$contract'." }
+        }
+    }
     $again=& (Join-Path $root 'scripts\Install-ChatOnlyAgents.ps1') -Provider $provider -DestinationRoot $installRoot -ConfigPath $configPath
     if (@($again.Written).Count -or -not @($again.Unchanged).Count) { throw 'Native installation is not idempotent.' }
     $editedGuide=Join-Path $installRoot 'skills\analyze-requirements\assets\specification.md'

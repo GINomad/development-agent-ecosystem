@@ -5,7 +5,7 @@ description: Select and assess design patterns against concrete change, state, d
 
 # Design patterns
 
-Use architecture-and-pattern-selection for system boundaries and apply-engineering-principles for proportionality. Identify the concrete pressure before choosing a pattern; compare a direct function, conditional, local composition or existing abstraction first.
+Use architecture-and-pattern-selection for system boundaries and apply-engineering-principles for proportionality. First inspect suitable analogous first-party code and relevant tests; record the file, symbol or test and the observed convention before applying generic pattern guidance. If no suitable analogue exists, record the bounded search and why generic guidance is the fallback. Explicit requirements, security, correctness, ownership and compatibility constraints prevail. Identify the concrete pressure before choosing a pattern; compare a direct function, conditional, local composition or existing abstraction first.
 
 | Pattern | Useful signal | Check before adopting |
 | --- | --- | --- |
@@ -24,7 +24,7 @@ Use architecture-and-pattern-selection for system boundaries and apply-engineeri
 
 Actively look for repeated policy switches, illegal state combinations, provider leakage, duplicate effect orchestration and untestable I/O coupling. Recommend a pattern only when it improves those observed paths within authorized scope.
 
-Analyst records applicability and alternatives in the existing plan. Developer preserves contracts and proves lifecycle/error behavior. Reviewer tests both unnecessary abstraction and missed opportunities, with concrete costs. Verifier tries a simpler counter-design and a failure-path counterexample before confirming a finding. A hypothetical future requirement is not evidence.
+Analyst records applicability and alternatives in the existing plan. Developer preserves contracts and proves lifecycle/error behavior. A direct/simple solution with no named pattern is a valid recorded decision when it fits the evidenced convention and pressure. Reviewer tests both unnecessary abstraction and missed opportunities, with concrete costs. Verifier tries a simpler counter-design and a failure-path counterexample before confirming a finding. A hypothetical future requirement is not evidence.
 
 
 ## Sources and maintenance

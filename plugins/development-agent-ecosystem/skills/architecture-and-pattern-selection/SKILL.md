@@ -5,7 +5,7 @@ description: Choose and review architectural boundaries and styles using reposit
 
 # Architecture and pattern selection
 
-Apply the existing apply-engineering-principles skill. Establish repository and runtime boundaries, current stack/version, transactions, scale, latency, security, deployment ownership, and accepted domain invariants from first-party evidence. Read only relevant technology skills and the selected project's local skills.
+Apply the existing apply-engineering-principles skill. Before comparing architecture options, inspect suitable analogous first-party code and relevant tests; record the file, symbol or test, the observed convention, and whether it applies. Give that convention priority over generic architectural guidance unless an explicit requirement, security, correctness, ownership or compatibility constraint conflicts. If no suitable analogue exists, record the bounded search and why generic guidance is the fallback. Establish repository and runtime boundaries, current stack/version, transactions, scale, latency, security, deployment ownership, and accepted domain invariants from first-party evidence. Read only relevant technology skills and the selected project's local skills.
 
 For a material decision, compare the current/simple implementation with plausible alternatives. State the observed problem, evidence, chosen boundary, rejected alternatives, added dependencies/indirection, test strategy, migration/rollback cost, and conditions for revisiting the decision. Inline reasoning is enough for small changes; write an ADR only for durable cross-cutting decisions.
 
@@ -19,7 +19,7 @@ For a material decision, compare the current/simple implementation with plausibl
 | Microservices | Independent deployment/ownership or measured isolation/scaling need | Distributed transactions, operations and contract evolution |
 | CQRS / event-driven | Read/write models or asynchronous business processes truly differ | Dual consistency models, replay and ordering complexity |
 
-Do not prescribe microservices, CQRS, event sourcing, a generic repository or a mediator by default. Distinguish ordinary audit records from an event-sourced source of truth. Confirm data ownership and failure semantics before introducing asynchronous boundaries.
+Do not prescribe microservices, CQRS, event sourcing, a generic repository or a mediator by default. A direct/simple solution with no named pattern is a valid decision when it matches the repository convention and current pressure; record that decision rather than adding a pattern by checklist. Distinguish ordinary audit records from an event-sourced source of truth. Confirm data ownership and failure semantics before introducing asynchronous boundaries.
 
 ## Role application
 

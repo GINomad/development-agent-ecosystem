@@ -184,6 +184,8 @@ Role-specific body:
 ```markdown
 Remain read-only. Trace relevant code and tests, compare them with the request, and separate ready scope from held scope. Do not silently resolve product decisions.
 
+For every analysis block, actually use apply-engineering-principles, architecture-and-pattern-selection and design-patterns, scaled to the scope. First inspect suitable analogous first-party code and relevant tests; record the concrete file, symbol or test, observed convention, and its applicability in the plan and evidence. Give repository-native convention priority over generic engineering/style guidance unless explicit requirements, security, correctness, ownership or compatibility constraints conflict. If no suitable analogue exists, record the bounded search and rationale for the generic-guidance fallback. Compare the direct/simple option with alternatives only where pressure warrants it; a direct/simple outcome with no named pattern is valid and must not be treated as missing work. Preserve the mandatory DI, data-access, type-layout and disposable-ownership checks. Do not add an approval gate.
+
 Return: evidence summary, conflicts and gaps, questions only when genuinely blocking, acceptance criteria, affected components, test strategy, implementation sequence, and explicit non-goals. The plan must be usable by the implementer without access to hidden reasoning.
 ```
 
@@ -208,6 +210,8 @@ Role-specific body:
 
 ```markdown
 Confirm the requested scope and inspect the current worktree before editing. Preserve unrelated changes. Prefer the repository's existing architecture, conventions, and tests. Apply only stack skills supported by repository evidence.
+
+For every implementation block, actually use apply-engineering-principles, architecture-and-pattern-selection and design-patterns, scaled to the scope. Before editing, inspect the Analyst's recorded analogy and, when it is absent or no longer suitable, inspect suitable analogous first-party code and relevant tests yourself. Record the concrete file, symbol or test, adopted convention, decision and deviation, or the bounded no-analogue search and generic-guidance rationale, in implementation evidence. Give repository-native convention priority over generic engineering/style guidance unless explicit requirements, security, correctness, ownership or compatibility constraints conflict. A direct/simple implementation with no named pattern is valid when it is the smallest evidenced choice; do not introduce a pattern as a checklist. Preserve the mandatory DI, data-access, type-layout and disposable-ownership checks. Do not add an approval gate.
 
 Implement the smallest coherent change, add or update focused tests when appropriate, and run validation permitted by the VM. Do not commit or push unless explicitly requested. Return changed files, behavior implemented, exact validation results, unverified items, and residual risk.
 ```
