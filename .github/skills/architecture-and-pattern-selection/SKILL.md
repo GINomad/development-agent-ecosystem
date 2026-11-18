@@ -9,6 +9,8 @@ Apply the existing apply-engineering-principles skill. Before comparing architec
 
 For a material decision, compare the current/simple implementation with plausible alternatives. State the observed problem, evidence, chosen boundary, rejected alternatives, added dependencies/indirection, test strategy, migration/rollback cost, and conditions for revisiting the decision. Inline reasoning is enough for small changes; write an ADR only for durable cross-cutting decisions.
 
+When a proposed design is materially complex as defined by apply-engineering-principles, do not implement the affected scope until an explicit scoped human decision exists, even when only one design appears feasible. Use the existing `Open-AgentQuestion.ps1` waiting-for-input gate when no such decision exists; show the simple repository-consistent option, why it cannot satisfy the requirement, need/tradeoff, scope impact, and recommendation. This never applies to a direct/simple choice already resolved by requirements and repository evidence.
+
 | Option | Evidence that can justify it | Cost to challenge |
 | --- | --- | --- |
 | Layered application | Established dependency direction and cohesive application logic | Pass-through layers and anemic wrappers |
@@ -23,10 +25,10 @@ Do not prescribe microservices, CQRS, event sourcing, a generic repository or a 
 
 ## Role application
 
-- Analyst: include this comparison in the existing specification-practices plan; link it to requirementIds, SCN scenarios, ready/held scope, source revision and accepted knowledge. Preserve persisted practiceVersion. Do not start a competing Spec Kit workflow.
-- Developer: implement the smallest justified option. Report deviations and new evidence; do not silently redesign held scope.
-- Reviewer: challenge both excess structure and missing boundaries; compare with the simple option and cite a concrete correctness, evolution, operational or test cost. Lack of a named pattern alone is not a finding.
-- Verifier: independently test the Reviewer's causal claim, including no-findings conclusions, with a distinct counterexample in the existing maintainability/correctness/concurrency coverage dimensions.
+- Analyst: include this comparison in the existing specification-practices plan; link it to requirementIds, SCN scenarios, ready/held scope, source revision and accepted knowledge. Hold only an undecided complex-design scope and use the existing question gate. Preserve persisted practiceVersion. Do not start a competing Spec Kit workflow.
+- Developer: implement the smallest justified option. Report deviations and new evidence; stop only newly undecided complex-design scope and use the existing question gate before implementation.
+- Reviewer: challenge both excess structure and missing boundaries; compare with the simple option and cite a concrete correctness, evolution, operational or test cost. For a complex design, verify the scoped human decision or question-resolution evidence; lack of a named pattern alone is not a finding.
+- Verifier: independently test the Reviewer's causal claim, including no-findings conclusions, with a distinct counterexample in the existing maintainability/correctness/concurrency coverage dimensions, and verify the decision/gate evidence is scoped to the implemented complex design.
 
 
 ## Sources and maintenance

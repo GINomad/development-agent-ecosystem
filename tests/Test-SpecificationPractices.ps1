@@ -165,7 +165,7 @@ foreach ($provider in @('codex','copilot','claude')) {
     }
     foreach ($agentPath in $agentPaths) {
         $agentText=Get-Content -LiteralPath $agentPath -Raw
-        foreach ($contract in @('actually use apply-engineering-principles, architecture-and-pattern-selection and design-patterns','suitable analogous first-party code','direct/simple','no named pattern','Do not add an approval gate')) {
+        foreach ($contract in @('actually use apply-engineering-principles, architecture-and-pattern-selection and design-patterns','suitable analogous first-party code','direct/simple','no named pattern','Open-AgentQuestion.ps1','Do not add a routine approval gate')) {
             if (-not $agentText.Contains($contract)) { throw "Installed $provider policy agent is missing '$contract'." }
         }
         if ($agentText -notmatch 'no suitable analogue|no-analogue') { throw "Installed $provider policy agent is missing an explicit no-analogue fallback." }
