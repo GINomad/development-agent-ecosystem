@@ -1853,6 +1853,7 @@
           "type": "string",
           "minLength": 1
         },
+        "pinnedCodexModel": { "type": "string", "minLength": 1 },
         "reasoningEffort": {
           "enum": [
             "low",
