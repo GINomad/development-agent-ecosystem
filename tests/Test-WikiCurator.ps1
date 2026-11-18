@@ -42,6 +42,16 @@ try {
     $legacy=& (Join-Path $root 'scripts/Get-Wiki.ps1') -ConfigPath $testConfig -CodexHome $CodexHome
     if($legacy.enabled){throw 'Legacy task configuration unexpectedly enabled Wiki.'}
     $runnerAst=[Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'scripts/Invoke-WikiCurator.ps1'),[ref]$null,[ref]$null)
+    $shellFunction=$runnerAst.Find({param($node)$node-is[Management.Automation.Language.FunctionDefinitionAst]-and$node.Name-eq'Resolve-WikiSandboxShellDirectory'},$true)
+    . ([scriptblock]::Create($shellFunction.Extent.Text))
+    if($null-ne(Resolve-WikiSandboxShellDirectory '')){throw 'An unset sandbox shell changed the default.'}
+    $compatible=Join-Path $fixture 'WindowsApps/OpenAI.CodexPrimaryRuntime.test/dependencies/native/powershell/pwsh.exe';New-Item -ItemType Directory -Path (Split-Path -Parent $compatible) -Force|Out-Null;[IO.File]::WriteAllText($compatible,'synthetic executable fixture')
+    if((Resolve-WikiSandboxShellDirectory $compatible)-ne(Split-Path -Parent $compatible)){throw 'Codex-bundled PowerShell was incorrectly rejected.'}
+    foreach($relative in @('WindowsApps/Microsoft.PowerShell_8wekyb3d8bbwe/pwsh.exe','WindowsApps/pwsh.exe')){
+        $store=Join-Path $fixture $relative;New-Item -ItemType Directory -Path (Split-Path -Parent $store) -Force|Out-Null;[IO.File]::WriteAllText($store,'synthetic Store alias fixture');$rejected=$false
+        try{Resolve-WikiSandboxShellDirectory $store|Out-Null}catch{$rejected=$_.Exception.Message-like'*Store PowerShell*'}
+        if(-not$rejected){throw 'Wiki accepted an incompatible Store PowerShell path.'}
+    }
     $manifestEntries=@([ordered]@{projectId='p';category='B';title='a';id='1'},[ordered]@{projectId='p';category='A';title='b';id='2'},[ordered]@{projectId='p';category='B';title='c';id='3'})
     Import-Module (Join-Path $root 'scripts/WikiGeneration.psm1') -Force
     $recordFixture=@{'1'=@{content='one'};'2'=@{content='two'};'3'=@{content='three'}}
@@ -54,5 +64,5 @@ try {
         $period=Get-WikiPeriodDate ([DateTimeOffset]::Parse($sample[0])) $zone 'Friday' '18:00'
         if($period.ToString('yyyy-MM-dd') -ne $sample[1]){throw 'Wiki weekly period does not respect Kyiv DST and Friday cutoff.'}
     }
-    [pscustomobject]@{Passed=$true;Checks=@('index','project scope','page detail','source version and fingerprint','first-run progress','pointer boundary','due-only weekly receipt','disabled subsystem','legacy task configuration','ordered source grouping','Kyiv cutoff and DST')}
+    [pscustomobject]@{Passed=$true;Checks=@('sandbox-compatible shell validation','index','project scope','page detail','source version and fingerprint','first-run progress','pointer boundary','due-only weekly receipt','disabled subsystem','legacy task configuration','ordered source grouping','Kyiv cutoff and DST')}
 } finally {if(Test-Path -LiteralPath $fixture){$target=[IO.Path]::GetFullPath($fixture);$parent=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd([IO.Path]::DirectorySeparatorChar);if([IO.Path]::GetDirectoryName($target)-ne$parent-or[IO.Path]::GetFileName($target)-notlike'ecosystem-wiki-*'){throw 'Unsafe Wiki fixture cleanup.'};Remove-Item -LiteralPath $target -Recurse -Force}}

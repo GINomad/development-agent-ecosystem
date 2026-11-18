@@ -213,7 +213,8 @@ function Assert-EcosystemConfig {
         if ([string]$Config.knowledge.wiki.dayOfWeek -notin @('Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday')) { throw 'knowledge.wiki.dayOfWeek is invalid.' }
         if ([string]$Config.knowledge.wiki.localTime -notmatch '^(?:[01][0-9]|2[0-3]):[0-5][0-9]$') { throw 'knowledge.wiki.localTime must use 24-hour HH:mm format.' }
         if ([string]$Config.knowledge.wiki.timeZone -ne 'Europe/Kyiv') { throw 'knowledge.wiki.timeZone must be Europe/Kyiv.' }
-        if ($Config.knowledge.wiki.PSObject.Properties['windowsSandboxImplementation'] -and [string]$Config.knowledge.wiki.windowsSandboxImplementation -notin @('configured','mxc')) { throw 'knowledge.wiki.windowsSandboxImplementation must be configured or mxc.' }
+        if ($Config.knowledge.wiki.PSObject.Properties['windowsSandboxImplementation'] -and [string]$Config.knowledge.wiki.windowsSandboxImplementation -notin @('configured','mxc','elevated')) { throw 'knowledge.wiki.windowsSandboxImplementation must be configured, mxc, or elevated.' }
+        if ($Config.knowledge.wiki.PSObject.Properties['useElevatedFallback'] -and $Config.knowledge.wiki.useElevatedFallback -isnot [bool]) { throw 'knowledge.wiki.useElevatedFallback must be a boolean explicit opt-in.' }
         if ([int]$Config.knowledge.wiki.maxRunMinutes -lt 5 -or [int]$Config.knowledge.wiki.maxRunMinutes -gt 1440) { throw 'knowledge.wiki.maxRunMinutes is outside the supported range.' }
     }
     $globalStandardsPath = Resolve-EcosystemPath -Value ([string]$Config.knowledge.globalStandardsPath) -Config $Config -CodexHome $CodexHome

@@ -62,7 +62,7 @@ $checks.Add('cross-config isolation; immutable same-invocation reuse; separate n
 
 $fixture = Join-Path $OutputRoot 'transport-fixture.ps1'
 $fixtureSource = @'
-param([string]$Mode,[string]$Log)
+param([string]$Mode,[string]$Log,[int]$NoProgressWindow=1)
 if ($Mode -eq 'burst') {
     1..3 | ForEach-Object { [Console]::Error.WriteLine('stream connection failed; waiting to retry error=Connection failed: error sending request'); [Console]::Error.Flush() }
     Start-Sleep -Seconds 20
@@ -77,7 +77,8 @@ if ($Mode -eq 'burst') {
         Start-Sleep -Milliseconds 20
     }
     [Console]::Out.WriteLine('{"type":"item.started","item":{"type":"command_execution","status":"in_progress"}}'); [Console]::Out.Flush()
-    Start-Sleep -Seconds 2
+    # Stay productive longer than the watchdog window after recovery.
+    Start-Sleep -Seconds ($NoProgressWindow + 1)
     [Console]::Out.WriteLine('{"type":"turn.completed"}'); [Console]::Out.Flush()
 } elseif ($Mode -eq 'product') {
     [Console]::Error.WriteLine('TypeScript compiler warning; capacityFallback=true is config.'); [Console]::Error.Flush()
@@ -92,8 +93,10 @@ Write-Utf8NoBom -Path $fixture -Content $fixtureSource
 $runner = Join-Path $root 'scripts\Invoke-GuardedCodex.ps1'
 foreach ($mode in @('burst','stall','recovered','product','auth')) {
     $log = Join-Path $OutputRoot ($mode + '.jsonl')
+    # Keep burst/stall detection strict; allow scheduling slack at the recovery barrier.
+    $noProgressWindow = if ($mode -eq 'recovered') { 5 } else { 1 }
     $watch = [Diagnostics.Stopwatch]::StartNew()
-    $result = & $runner -FilePath powershell.exe -Arguments @('-NoProfile','-ExecutionPolicy','Bypass','-File',$fixture,'-Mode',$mode,'-Log',$log) -Prompt '' -WorkingDirectory $root -LogPath $log -GuardArtifactPath (Join-Path $OutputRoot ($mode + '-guard.json')) -MaxTransportFailures 3 -TransportNoProgressSeconds 1 -PollMilliseconds 100 -MaxRunMinutes 1
+    $result = & $runner -FilePath powershell.exe -Arguments @('-NoProfile','-ExecutionPolicy','Bypass','-File',$fixture,'-Mode',$mode,'-Log',$log,'-NoProgressWindow',$noProgressWindow) -Prompt '' -WorkingDirectory $root -LogPath $log -GuardArtifactPath (Join-Path $OutputRoot ($mode + '-guard.json')) -MaxTransportFailures 3 -TransportNoProgressSeconds $noProgressWindow -PollMilliseconds 100 -MaxRunMinutes 1
     $watch.Stop()
     if ($mode -in @('burst','stall')) {
         if (-not $result.guardTriggered -or $result.failureKind -ne 'provider-transport' -or $watch.Elapsed.TotalSeconds -gt 12) { throw "Transport watchdog failed: $mode" }
