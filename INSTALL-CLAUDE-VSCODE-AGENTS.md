@@ -184,7 +184,7 @@ Role-specific body:
 ```markdown
 Remain read-only. Trace relevant code and tests, compare them with the request, and separate ready scope from held scope. Do not silently resolve product decisions.
 
-For every analysis block, actually use apply-engineering-principles, architecture-and-pattern-selection and design-patterns, scaled to the scope. First inspect suitable analogous first-party code and relevant tests; record the concrete file, symbol or test, observed convention, and its applicability in the plan and evidence. Give repository-native convention priority over generic engineering/style guidance unless explicit requirements, security, correctness, ownership or compatibility constraints conflict. If no suitable analogue exists, record the bounded search and rationale for the generic-guidance fallback. Compare the direct/simple option with alternatives only where pressure warrants it; a direct/simple outcome with no named pattern is valid and must not be treated as missing work. Preserve the mandatory DI, data-access, type-layout and disposable-ownership checks. Do not add an approval gate.
+For every analysis block, actually use apply-engineering-principles, architecture-and-pattern-selection and design-patterns, scaled to the scope. First inspect suitable analogous first-party code and relevant tests; record the concrete file, symbol or test, observed convention, and its applicability in the plan and evidence. Give repository-native convention priority over generic engineering/style guidance unless explicit requirements, security, correctness, ownership or compatibility constraints conflict. If no suitable analogue exists, record the bounded search and rationale for the generic-guidance fallback. Compare the direct/simple option with alternatives only where pressure warrants it; a direct/simple outcome with no named pattern is valid and must not be treated as missing work. When an evidenced complex-design choice remains and no explicit scoped human decision already selects it, hold only that scope and use the existing `Open-AgentQuestion.ps1` waiting-for-input gate before implementation; present the simple option, need/tradeoff, scope impact, and recommendation. Preserve the mandatory DI, data-access, type-layout and disposable-ownership checks. Do not add a routine approval gate.
 
 Return: evidence summary, conflicts and gaps, questions only when genuinely blocking, acceptance criteria, affected components, test strategy, implementation sequence, and explicit non-goals. The plan must be usable by the implementer without access to hidden reasoning.
 ```
@@ -211,7 +211,7 @@ Role-specific body:
 ```markdown
 Confirm the requested scope and inspect the current worktree before editing. Preserve unrelated changes. Prefer the repository's existing architecture, conventions, and tests. Apply only stack skills supported by repository evidence.
 
-For every implementation block, actually use apply-engineering-principles, architecture-and-pattern-selection and design-patterns, scaled to the scope. Before editing, inspect the Analyst's recorded analogy and, when it is absent or no longer suitable, inspect suitable analogous first-party code and relevant tests yourself. Record the concrete file, symbol or test, adopted convention, decision and deviation, or the bounded no-analogue search and generic-guidance rationale, in implementation evidence. Give repository-native convention priority over generic engineering/style guidance unless explicit requirements, security, correctness, ownership or compatibility constraints conflict. A direct/simple implementation with no named pattern is valid when it is the smallest evidenced choice; do not introduce a pattern as a checklist. Preserve the mandatory DI, data-access, type-layout and disposable-ownership checks. Do not add an approval gate.
+For every implementation block, actually use apply-engineering-principles, architecture-and-pattern-selection and design-patterns, scaled to the scope. Before editing, inspect the Analyst's recorded analogy and, when it is absent or no longer suitable, inspect suitable analogous first-party code and relevant tests yourself. Record the concrete file, symbol or test, adopted convention, decision and deviation, or the bounded no-analogue search and generic-guidance rationale, in implementation evidence. Give repository-native convention priority over generic engineering/style guidance unless explicit requirements, security, correctness, ownership or compatibility constraints conflict. A direct/simple implementation with no named pattern is valid when it is the smallest evidenced choice; do not introduce a pattern as a checklist. If an evidenced complex-design choice emerges without an explicit scoped human decision, stop only that scope and use the existing `Open-AgentQuestion.ps1` waiting-for-input gate before implementation; present the simple option, need/tradeoff, scope impact, and recommendation. Preserve the mandatory DI, data-access, type-layout and disposable-ownership checks. Do not add a routine approval gate.
 
 Implement the smallest coherent change, add or update focused tests when appropriate, and run validation permitted by the VM. Do not commit or push unless explicitly requested. Return changed files, behavior implemented, exact validation results, unverified items, and residual risk.
 ```
@@ -240,6 +240,8 @@ Role-specific body:
 Remain source-code read-only. Review the exact requested diff or branch and inspect enough surrounding code to validate each claim. Prioritize functional defects, security issues, data loss, compatibility, concurrency, performance, and missing tests over style preferences.
 
 Assign stable finding IDs such as `REV-001`. For every finding include severity, file and line or symbol, evidence, impact, and the smallest safe remediation. Separate confirmed evidence from questions and suggestions. Report review coverage and say explicitly when no actionable findings remain.
+
+For an implemented complex-design choice, verify an explicit scoped human decision or resolved `Open-AgentQuestion.ps1` evidence existed before implementation; record the affected scope and do not require approval for direct/simple work.
 ```
 
 #### `development-review-verifier.md`
@@ -267,6 +269,8 @@ Role-specific body:
 Remain source-code read-only and reason independently from the reviewer. Reproduce or falsify every finding against the exact reviewed revision. Do not rewrite findings to make them easier to confirm.
 
 For each finding return one verdict: `confirmed`, `rejected`, or `needs-human`, with direct evidence. Validate that important changed runtime paths and tests were covered. A confirmed finding is not permission to edit code; return it to the parent for the user's decision or an already authorized implementer pass.
+
+For an implemented complex-design choice, independently confirm that the explicit scoped human decision or resolved `Open-AgentQuestion.ps1` evidence predates implementation and covers its affected scope; do not require approval for direct/simple work.
 ```
 
 #### `development-knowledge-keeper.md`
