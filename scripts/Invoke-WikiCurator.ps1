@@ -36,6 +36,14 @@ function Write-WikiJson([string]$Path,$Value){
     Write-Utf8NoBomAtomic -Path $Path -Content ((ConvertTo-Json -InputObject $Value -Depth 80)+[Environment]::NewLine)
 }
 function Get-WikiSafeName([string]$Value){(($Value-replace '[^A-Za-z0-9._-]','-').Trim('-')).ToLowerInvariant()}
+function Resolve-WikiSandboxShellDirectory([string]$Executable){
+    if([string]::IsNullOrWhiteSpace($Executable)){return $null}
+    if($env:OS-ne'Windows_NT'){throw 'knowledge.wiki.sandboxPowerShellExecutable is only supported on Windows.'}
+    $item=Get-Item -LiteralPath $Executable -Force -ErrorAction Stop
+    if($item.FullName-match'[\\/]WindowsApps[\\/](?:Microsoft\.PowerShell[^\\/]*[\\/]|pwsh\.exe$)'){throw 'Microsoft Store PowerShell cannot be used by the Wiki sandbox; select an unpackaged or Codex-bundled pwsh.exe.'}
+    if($item.PSIsContainer-or$item.Name-ne'pwsh.exe'-or($item.Attributes-band[IO.FileAttributes]::ReparsePoint)){throw 'knowledge.wiki.sandboxPowerShellExecutable must reference a regular pwsh.exe file.'}
+    return $item.DirectoryName
+}
 function Remove-OldWikiStaging([string]$Root){
     $absolute=[IO.Path]::GetFullPath($Root).TrimEnd([IO.Path]::DirectorySeparatorChar)
     $runs=@(Get-ChildItem -LiteralPath $absolute -Directory -Filter '.staging-*'|Sort-Object LastWriteTimeUtc -Descending)
@@ -91,7 +99,22 @@ try{
     $cli=Resolve-CodexCliPath
     if(-not$cli){throw 'Codex CLI was not found.'}
     $sandbox=[string](Get-WikiProperty $policy 'windowsSandboxImplementation' 'configured')
-    if($sandbox-notin@('configured','mxc')){throw 'Unsupported Wiki Windows sandbox implementation.'}
+    if($sandbox-notin@('configured','mxc','elevated')){throw 'Unsupported Wiki Windows sandbox implementation.'}
+    $useElevatedFallback=[bool](Get-WikiProperty $policy 'useElevatedFallback' $false)
+    $wikiSandboxMode='workspace-write';$compatibilityPrompt='';$compatibilitySha=''
+    if($useElevatedFallback){
+        $fallbackPolicy=Get-WikiProperty $config.runtime 'elevatedFallback'
+        if(-not[bool](Get-WikiProperty $fallbackPolicy 'enabled' $false)){throw 'Wiki elevatedFallback requires the configured host-compatible runtime policy.'}
+        if([bool](Get-WikiProperty $fallbackPolicy 'requiresDashboardApproval' $true)){throw 'Wiki elevatedFallback requires an operator-approved background policy; dashboard-bound approvals cannot be bypassed.'}
+        if([string](Get-WikiProperty $fallbackPolicy 'sandboxMode')-ne'danger-full-access'){throw 'Unsupported host-compatible Wiki sandbox mode.'}
+        $compatibilityPath=Resolve-EcosystemPath -Value ([string]$fallbackPolicy.compatibilityPromptPath) -Config $config -CodexHome $CodexHome
+        $compatibilityPrompt=Get-Content -LiteralPath $compatibilityPath -Raw -Encoding UTF8
+        $compatibilitySha=Get-EcosystemFileSha256 -Path $compatibilityPath
+        $wikiSandboxMode='danger-full-access'
+    }
+    $sandboxShellExecutable=[string](Get-WikiProperty $policy 'sandboxPowerShellExecutable' '')
+    if($sandboxShellExecutable){$sandboxShellExecutable=Resolve-EcosystemPath -Value $sandboxShellExecutable -Config $config -CodexHome $CodexHome}
+    $sandboxShellDirectory=Resolve-WikiSandboxShellDirectory $sandboxShellExecutable
     $staging=Join-Path $root ('.staging-'+$runId)
     $snapshotRoot=Join-Path $staging 'input';$aggregateRoot=Join-Path $staging 'output/pages'
     [IO.Directory]::CreateDirectory($aggregateRoot)|Out-Null
@@ -138,6 +161,7 @@ try{
         if($chatArtifacts.Count-ne@($saved.chatArtifacts).Count){throw 'Saved chat artifact coverage mismatch.'}
     }else{$chatArtifacts=@(Export-WikiChatArtifacts -Config $config -InputRoot $snapshotRoot -CatalogEntries @($entries) -CodexHome $CodexHome)}
     Write-WikiJson (Join-Path $snapshotRoot 'chat-artifacts.json') $chatArtifacts
+    $chatSnapshotSha=Get-EcosystemFileSha256 (Join-Path $snapshotRoot 'chat-artifacts.json')
     $writerCacheContract=$promptSha+$model+$effort;$planningCacheContract=$plannerSha+$requirementsSkillSha+$model+$effort
     # Planning does not depend on the writer role.  Preserve an already chosen
     # namespace across every compatible resume, including a schema-3 snapshot
@@ -147,12 +171,18 @@ try{
         if($saved.PSObject.Properties['planningCacheContract']-and-not[string]::IsNullOrWhiteSpace([string]$saved.planningCacheContract)){$planningCacheContract=[string]$saved.planningCacheContract}
         else{$planningCacheContract=[string]$saved.plannerPromptSha256+[string]$saved.requirementsSkillSha256+[string]$saved.promptSha256+[string]$saved.model+[string]$saved.reasoningEffort}
     }
-    Write-WikiJson (Join-Path $snapshotRoot 'manifest.json') ([ordered]@{schemaVersion='3.0';runId=$runId;catalogGeneratedAtUtc=$catalogAt;projects=$projects;entries=@($entries);chatArtifactsSha256=(Get-EcosystemFileSha256 (Join-Path $snapshotRoot 'chat-artifacts.json'));chatArtifacts=@($chatArtifacts|ForEach-Object{[ordered]@{artifactId=$_.artifactId;projectId=$_.projectId;threadId=$_.threadId;sha256=$_.sha256;sourceIds=$_.sourceIds;projectBinding=$_.projectBinding;media=$_.media}});model=$model;reasoningEffort=$effort;promptSha256=$promptSha;plannerPromptSha256=$plannerSha;requirementsSkillSha256=$requirementsSkillSha;planningCacheContract=$planningCacheContract;writerCacheContract=$writerCacheContract})
+    Write-WikiJson (Join-Path $snapshotRoot 'manifest.json') ([ordered]@{schemaVersion='3.0';runId=$runId;catalogGeneratedAtUtc=$catalogAt;projects=$projects;entries=@($entries);chatArtifactsSha256=$chatSnapshotSha;chatArtifacts=@($chatArtifacts|ForEach-Object{[ordered]@{artifactId=$_.artifactId;projectId=$_.projectId;threadId=$_.threadId;sha256=$_.sha256;sourceIds=$_.sourceIds;projectBinding=$_.projectBinding;media=$_.media}});model=$model;reasoningEffort=$effort;promptSha256=$promptSha;plannerPromptSha256=$plannerSha;requirementsSkillSha256=$requirementsSkillSha;planningCacheContract=$planningCacheContract;writerCacheContract=$writerCacheContract;windowsSandboxImplementation=$sandbox;sandboxPowerShellExecutable=$sandboxShellExecutable;sandboxMode=$wikiSandboxMode;executionProfile=$(if($useElevatedFallback){'host-compatible'}else{'sandboxed'});compatibilityPromptSha256=$compatibilitySha})
     $modelInvoker={param($phase,$working,$prompt)
         $wikiArguments=[Collections.Generic.List[string]]::new()
-        foreach($argument in @('exec','--json','--skip-git-repo-check','--sandbox','workspace-write','--model',$model,'--config',('model_reasoning_effort="'+$effort+'"'))){$wikiArguments.Add($argument)}
-        if($env:OS-eq'Windows_NT'-and$sandbox-eq'mxc'){$wikiArguments.Add('--config');$wikiArguments.Add('windows.sandbox="mxc"')}
-        $execution=& (Join-Path $PSScriptRoot 'Invoke-GuardedCodex.ps1') -FilePath $cli -Arguments @($wikiArguments) -Prompt $prompt -WorkingDirectory $working -LogPath (Join-Path $working ($phase+'.jsonl')) -GuardArtifactPath (Join-Path $working 'execution-guard.json') -MaxIdenticalFailures ([int]$config.runtime.executionGuard.maxIdenticalFailures) -MaxRunMinutes ([int]$policy.maxRunMinutes) -PollMilliseconds ([int]$config.runtime.executionGuard.pollMilliseconds)
+        foreach($argument in @('exec','--json','--skip-git-repo-check','--sandbox',$wikiSandboxMode,'--model',$model,'--config',('model_reasoning_effort="'+$effort+'"'))){$wikiArguments.Add($argument)}
+        if($env:OS -eq 'Windows_NT' -and -not $useElevatedFallback -and $sandbox -in @('mxc','elevated')){$wikiArguments.Add('--config');$wikiArguments.Add(('windows.sandbox="'+$sandbox+'"'))}
+        $effectivePrompt=$prompt
+        if($useElevatedFallback){$effectivePrompt+="`n`nApproved OS-policy compatibility instructions:`n"+$compatibilityPrompt+"`nWiki scope remains documentation-only: read only supplied input evidence and write only this stage's output. Do not change knowledge records, products, ecosystem source, configuration, security controls, or unrelated files. External services and messages require separate authorization."}
+        $previousModelPath=$env:PATH
+        try{
+            if($sandboxShellDirectory){$env:PATH=$sandboxShellDirectory+[IO.Path]::PathSeparator+$previousModelPath}
+            $execution=& (Join-Path $PSScriptRoot 'Invoke-GuardedCodex.ps1') -FilePath $cli -Arguments @($wikiArguments) -Prompt $effectivePrompt -WorkingDirectory $working -LogPath (Join-Path $working ($phase+'.jsonl')) -GuardArtifactPath (Join-Path $working 'execution-guard.json') -MaxIdenticalFailures ([int]$config.runtime.executionGuard.maxIdenticalFailures) -MaxRunMinutes ([int]$policy.maxRunMinutes) -PollMilliseconds ([int]$config.runtime.executionGuard.pollMilliseconds)
+        }finally{$env:PATH=$previousModelPath}
         if([bool]$execution.guardTriggered-or[int]$execution.exitCode-ne0){throw "Wiki Curator $phase failed its execution guard."}
     }
     $previousFeatures=@();$pointerFile=Join-Path $root 'current.json'
@@ -161,6 +191,11 @@ try{
     Write-WikiJson (Join-Path $snapshotRoot 'previous-features.json') $previousFeatures
     $progress={param($phase,$step,$total)Write-WikiJson $statePath ([ordered]@{status='running';phase=$phase;runId=$runId;startedAtUtc=$startedAt;periodDate=$periodDate.ToString('yyyy-MM-dd');resumedFromRunId=$ResumeFromRunId;currentBatch=$step;batchCount=$total;catalogEntries=$entries.Count;chatArtifactCount=$chatArtifacts.Count})}
     $pipeline=Invoke-WikiFeaturePipeline -Staging $staging -Entries @($entries) -Records $records -Artifacts $chatArtifacts -ProjectIds $projectIds -PlannerPrompt $plannerPrompt -CuratorPrompt $rolePrompt -RequirementsSkill $requirementsSkill -PlanningContract $planningCacheContract -WriterContract $writerCacheContract -InvokeModel $modelInvoker -CacheRoot $cacheRoot -PreviousFeatures $previousFeatures -Progress $progress
+    # Retain trusted in-memory bindings when a host-compatible model can access
+    # the complete snapshot directory. Never publish modified evidence.
+    foreach($entry in $entries){if((Get-EcosystemFileSha256 (Join-Path $snapshotRoot $entry.recordPath))-ne[string]$entry.recordSha256){throw 'Wiki snapshot record changed during generation.'}}
+    if((Get-EcosystemFileSha256 (Join-Path $snapshotRoot 'chat-artifacts.json'))-ne$chatSnapshotSha){throw 'Wiki chat snapshot changed during generation.'}
+    foreach($artifact in $chatArtifacts){foreach($media in @($artifact.media)){if((Get-EcosystemFileSha256 (Join-Path $snapshotRoot ('chat-artifacts/'+[string]$media.relativePath)))-ne[string]$media.sha256){throw 'Wiki media snapshot changed during generation.'}}}
     $reused=[int]$pipeline.reusedStages
     $pages=[Collections.Generic.List[object]]::new();foreach($page in $pipeline.pages){$pages.Add($page)}
     $unclassified=[Collections.Generic.List[object]]::new();foreach($item in $pipeline.unclassified){$unclassified.Add($item)}
