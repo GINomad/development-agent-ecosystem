@@ -25,6 +25,9 @@ $configuredCommand=[string]$provider.command;if(-not $configuredCommand){throw "
 $command=switch($providerId){'codex'{Resolve-CodexCliPath}'copilot'{Resolve-CopilotCliPath -Override $configuredCommand}'claude'{Resolve-ClaudeCliPath -Override $configuredCommand}}
 if(-not $command){throw "Provider '$providerId' is not installed or its command is unavailable: $configuredCommand"}
 $model=[string]$mapping.model;$reasoning=[string]$mapping.reasoningEffort;if(-not $model){throw "Provider '$providerId' has no model for '$Tier'."};if(-not [bool]$provider.supportsReasoningEffort -and $reasoning -ne 'none'){throw "Provider '$providerId' does not support reasoning effort; map '$Tier' to 'none'."}
+if ($agent.PSObject.Properties['pinnedCodexModel'] -and $providerId -eq 'codex') {
+    $model = [string]$agent.pinnedCodexModel
+}
 $path=Join-Path $taskRoot ([string]$routing.artifactName)
 $decision=[ordered]@{decisionId=[guid]::NewGuid().ToString('N');taskId=$TaskId;agentId=$AgentId;provider=$providerId;tier=$Tier;model=$model;reasoningEffort=$reasoning;supportsMcp=[bool]$provider.supportsMcp;command=$command;decidedAtUtc=[DateTime]::UtcNow.ToString('o')}
 $document=if(Test-Path -LiteralPath $path){try{Get-Content -LiteralPath $path -Raw -Encoding UTF8|ConvertFrom-Json}catch{$null}}else{$null};if(-not $document){$document=[pscustomobject]@{schemaVersion='1.0.0';decisions=@()}}
