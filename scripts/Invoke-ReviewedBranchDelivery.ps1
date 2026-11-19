@@ -14,7 +14,13 @@ Import-Module (Join-Path $PSScriptRoot 'AgentEcosystem.psm1') -Force
 $config = Get-EcosystemConfig -ConfigPath $ConfigPath -CodexHome $CodexHome
 if (-not [bool]$config.pipeline.delivery.autoPushAfterCleanReview) { throw 'Automatic reviewed-branch delivery is disabled.' }
 $repository = @($config.repositories | Where-Object { [string]$_.id -eq $RepositoryId -and [bool]$_.enabled }) | Select-Object -First 1
-if (-not $repository -or [string]$repository.provider -ne 'azure-devops') { throw "Enabled Azure repository '$RepositoryId' was not found." }
+if (-not $repository) { throw "Enabled repository '$RepositoryId' was not found." }
+# The downstream exact-SHA monitor is Azure DevOps-specific.  Rejecting another
+# configured provider here is intentional: it prevents a clean reviewed branch
+# from being pushed and then left with no equivalent post-push verification.
+if ([string]$repository.provider -ne 'azure-devops') {
+    throw "Reviewed-branch delivery does not support provider '$([string]$repository.provider)' for repository '$RepositoryId': exact-SHA post-push monitoring is available only for Azure DevOps. Configure a provider-compatible delivery path before requesting automatic delivery."
+}
 $taskRoot = Join-Path (Get-EcosystemStateRoot -Config $config -CodexHome $CodexHome) "tasks\$TaskId"
 $taskPath = Join-Path $taskRoot 'task.json'
 $reviewPath = Join-Path $taskRoot 'review-result.json'

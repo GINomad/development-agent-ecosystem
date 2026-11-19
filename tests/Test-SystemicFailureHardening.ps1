@@ -22,6 +22,15 @@ $fixtureConfig.runtime.stateRoot = Join-Path $OutputRoot 'state'
 $fixtureConfig.workflow.workspaceScheduling.workspaceRoot = Join-Path $OutputRoot 'workspaces'
 $fixtureConfigPath = Join-Path $OutputRoot 'agents.json'
 [IO.File]::WriteAllText($fixtureConfigPath, (($fixtureConfig | ConvertTo-Json -Depth 40) + [Environment]::NewLine))
+$githubDeliveryRejected = $false
+try {
+    & (Join-Path $root 'scripts\Invoke-ReviewedBranchDelivery.ps1') -TaskId ('github-delivery-' + [guid]::NewGuid().ToString('N')) -RepositoryId github-strive-lss-replit-v2 -PrepareOnly -ConfigPath $fixtureConfigPath | Out-Null
+}
+catch {
+    $githubDeliveryRejected = $_.Exception.Message -match "Reviewed-branch delivery does not support provider 'github'" -and
+        $_.Exception.Message -match 'exact-SHA post-push monitoring is available only for Azure DevOps'
+}
+Assert-True $githubDeliveryRejected 'GitHub delivery was not rejected before it could pass Azure-specific review or push processing.'
 $taskId = 'systemic-hardening-' + [guid]::NewGuid().ToString('N').Substring(0,12)
 $task = & (Join-Path $root 'scripts\New-AgentTask.ps1') -TaskId $taskId -TaskSelector synthetic -Mode manual -RepositoryIds azure-planningspace-ps-excel-agent -ConfigPath $fixtureConfigPath
 $f1 = & (Join-Path $root 'scripts\Write-AgentFailure.ps1') -TaskId $taskId -AgentId review_verifier -Stage failed -Summary 'Non-retryable command parse failure: ParserError: An empty pipe element is not allowed at line 2.' -Diagnostic 'ParserError: An empty pipe element is not allowed at line 2.' -ConfigPath $fixtureConfigPath
