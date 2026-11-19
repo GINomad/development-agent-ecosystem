@@ -88,6 +88,7 @@ function Complete-InsightRequests {
 function Start-InsightRequest {
     param([hashtable] $Parameters, $Response)
     $key = if ($Parameters.ContainsKey('ProjectId')) { [string]$Parameters.ProjectId } else { '*' }
+    if ($Parameters.ContainsKey('Section')) { $key += '|' + [string]$Parameters.Section }
     # Keep the last successful projection visible while a slow refresh runs.
     # The original generatedAtUtc remains intact, exposing the data's age.
     $servedCached = $insightCache.ContainsKey($key)
@@ -458,8 +459,17 @@ try {
                     $requestedProjectId = [string]$request.QueryString['projectId']
                     if ($requestedProjectId) {
                         if ($requestedProjectId -notmatch '^[a-z0-9][a-z0-9-]*$') { throw 'Project ID contains unsupported characters.' }
-                        if (-not @($config.projects | Where-Object { [string]$_.id -eq $requestedProjectId -and [bool]$_.enabled }).Count) { throw 'Project is not enabled or does not exist.' }
-                        $insightParameters.ProjectId = $requestedProjectId
+                        $insightProject = @($config.projects | Where-Object { [string]$_.id -eq $requestedProjectId -and [bool]$_.enabled })
+                        if ($insightProject.Count -ne 1) { throw 'Project is not enabled or does not exist.' }
+                        $insightParameters.ProjectId = [string]$insightProject[0].id
+                    }
+                    $requestedSection = ([string]$request.QueryString['section']).ToLowerInvariant()
+                    if ($requestedSection -and $requestedSection -ne 'all') {
+                        if ($requestedSection -notin @('overview','tokens','skills','knowledge','mcp','errors','outcomes')) {
+                            Send-Json -Response $response -Value @{ error='Unknown analytics section.' } -StatusCode 400
+                            continue
+                        }
+                        $insightParameters.Section = $requestedSection
                     }
                     Start-InsightRequest -Parameters $insightParameters -Response $response
                     continue

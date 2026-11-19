@@ -2,6 +2,7 @@
 param(
     [ValidatePattern('^[a-z0-9][a-z0-9-]*$')][string] $ProjectId,
     [ValidateRange(1,100)][int] $RecentErrorLimit = 20,
+    [ValidateSet('all','overview','tokens','skills','knowledge','mcp','errors','outcomes')][string] $Section = 'all',
     [string] $ConfigPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'config\agents.json'),
     [string] $CodexHome
 )
@@ -12,6 +13,17 @@ Import-Module (Join-Path $PSScriptRoot 'AgentEcosystem.psm1') -Force
 $config = Get-EcosystemConfig -ConfigPath $ConfigPath -CodexHome $CodexHome
 $stateRoot = Get-EcosystemStateRoot -Config $config -CodexHome $CodexHome
 $tasksRoot = Join-Path $stateRoot 'tasks'
+
+# Section requests share the established reader and aggregation contracts, but
+# never open unrelated telemetry or provider transcripts.
+$readTokens = $Section -in @('all','tokens')
+$readAttempts = $Section -in @('all','tokens')
+$readMcp = $Section -in @('all','mcp')
+$readKnowledge = $Section -in @('all','skills','knowledge')
+$readScans = $Section -in @('all','knowledge')
+$readErrors = $Section -in @('all','errors')
+$readOutcomes = $Section -in @('all','outcomes')
+
 
 function Read-JsonLines {
     param([Parameter(Mandatory)][string] $Path)
@@ -137,6 +149,7 @@ $knowledgeOutcomes = [Collections.Generic.List[object]]::new()
 $mcpRecords = [Collections.Generic.List[object]]::new()
 $knowledgeUsageRecords = [Collections.Generic.List[object]]::new()
 $scanSummaries = [Collections.Generic.List[object]]::new()
+$skillActivity = @{}
 
 if (Test-Path -LiteralPath $tasksRoot -PathType Container) {
     foreach ($taskDirectory in @(Get-ChildItem -LiteralPath $tasksRoot -Directory -ErrorAction SilentlyContinue)) {
@@ -147,106 +160,150 @@ if (Test-Path -LiteralPath $tasksRoot -PathType Container) {
         $taskId = [string]$task.taskId
         $taskRecords.Add([pscustomobject]@{ taskId=$taskId; projectId=$taskProjectId; status=[string]$task.status; selector=[string]$task.selector; updatedAtUtc=[string]$task.updatedAtUtc })
 
-        foreach ($record in @(Read-JsonLines -Path (Join-Path $taskDirectory.FullName 'token-usage.jsonl'))) {
-            if (-not $record.PSObject.Properties['taskId']) { $record | Add-Member -NotePropertyName taskId -NotePropertyValue $taskId }
-            $record | Add-Member -NotePropertyName projectId -NotePropertyValue $taskProjectId -Force
-            $tokenRecords.Add($record)
-        }
-        foreach ($record in @(Read-JsonLines -Path (Join-Path $taskDirectory.FullName 'role-metrics.jsonl'))) {
-            $eventType = [string](Get-ObjectValue $record 'eventType' '')
-            $legacyRoleAttempt = -not $eventType -and -not [string]::IsNullOrWhiteSpace([string](Get-ObjectValue $record 'agentId' '')) -and [string](Get-ObjectValue $record 'status' '') -in @('succeeded','failed')
-            if ($eventType -ne 'role-attempt-completed' -and -not $legacyRoleAttempt) { continue }
-            $record | Add-Member -NotePropertyName projectId -NotePropertyValue $taskProjectId -Force
-            $attemptRecords.Add($record)
-        }
-        foreach ($record in @(Read-JsonLines -Path (Join-Path $taskDirectory.FullName 'mcp-metrics.jsonl'))) {
-            $record | Add-Member -NotePropertyName taskId -NotePropertyValue $taskId -Force
-            $record | Add-Member -NotePropertyName projectId -NotePropertyValue $taskProjectId -Force
-            $mcpRecords.Add($record)
-        }
-        $taskKnowledgeRecords = [Collections.Generic.List[object]]::new()
-        $seenKnowledgeEvents = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-        foreach ($record in @(Read-JsonLines -Path (Join-Path $taskDirectory.FullName 'knowledge-usage.jsonl'))) {
-            $eventId = [string](Get-ObjectValue $record 'eventId' '')
-            if ($eventId -and -not $seenKnowledgeEvents.Add($eventId)) { continue }
-            $record | Add-Member -NotePropertyName taskId -NotePropertyValue $taskId -Force
-            $record | Add-Member -NotePropertyName projectId -NotePropertyValue $taskProjectId -Force
-            $taskKnowledgeRecords.Add($record)
-            $knowledgeUsageRecords.Add($record)
-        }
-        $repositoryRoots = @($config.repositories | ForEach-Object { [string]$_.localWorkspace })
-        $workspacesRoot = Join-Path $taskDirectory.FullName 'workspaces'
-        if (Test-Path -LiteralPath $workspacesRoot -PathType Container) {
-            foreach ($manifestPath in @(Get-ChildItem -LiteralPath $workspacesRoot -File -Filter '*.json')) {
-                $manifest = Read-JsonDocument -Path $manifestPath.FullName
-                if ($manifest) { $repositoryRoots += [string](Get-ObjectValue $manifest 'clonePath' '') }
+        if ($readTokens) {
+            foreach ($record in @(Read-JsonLines -Path (Join-Path $taskDirectory.FullName 'token-usage.jsonl'))) {
+                if (-not $record.PSObject.Properties['taskId']) { $record | Add-Member -NotePropertyName taskId -NotePropertyValue $taskId }
+                $record | Add-Member -NotePropertyName projectId -NotePropertyValue $taskProjectId -Force
+                $tokenRecords.Add($record)
             }
         }
-        $scanSummary = & (Join-Path $PSScriptRoot 'Get-RepositoryScanSummary.ps1') -Path (Join-Path $taskDirectory.FullName 'workflow-codex.jsonl') -KnowledgeRecords @($taskKnowledgeRecords) -RepositoryRoots $repositoryRoots -CachePath (Join-Path $stateRoot "dashboard-cache/repository-scans/$($taskDirectory.Name).xml")
-        $scanSummaries.Add($scanSummary)
-        foreach ($scanEvent in $scanSummary.Events) {
-            $scanEvent | Add-Member -NotePropertyName taskId -NotePropertyValue $taskId
-            $scanEvent | Add-Member -NotePropertyName projectId -NotePropertyValue $taskProjectId
-            $knowledgeUsageRecords.Add($scanEvent)
+        if ($readAttempts) {
+            foreach ($record in @(Read-JsonLines -Path (Join-Path $taskDirectory.FullName 'role-metrics.jsonl'))) {
+                $eventType = [string](Get-ObjectValue $record 'eventType' '')
+                $legacyRoleAttempt = -not $eventType -and -not [string]::IsNullOrWhiteSpace([string](Get-ObjectValue $record 'agentId' '')) -and [string](Get-ObjectValue $record 'status' '') -in @('succeeded','failed')
+                if ($eventType -ne 'role-attempt-completed' -and -not $legacyRoleAttempt) { continue }
+                $record | Add-Member -NotePropertyName projectId -NotePropertyValue $taskProjectId -Force
+                $attemptRecords.Add($record)
+            }
         }
-        foreach ($event in @(Read-JsonLines -Path (Join-Path $taskDirectory.FullName 'task-ledger.jsonl') | Where-Object { [string]$_.type -eq 'agent-failure' })) {
-            $errorRecords.Add([pscustomobject][ordered]@{
-                taskId = $taskId
-                projectId = $taskProjectId
-                agentId = [string]$event.actor
-                timestampUtc = [string]$event.timestampUtc
-                summary = [string]$event.summary
-                eventId = [string]$event.eventId
-            })
+        if ($readMcp) {
+            foreach ($record in @(Read-JsonLines -Path (Join-Path $taskDirectory.FullName 'mcp-metrics.jsonl'))) {
+                $record | Add-Member -NotePropertyName taskId -NotePropertyValue $taskId -Force
+                $record | Add-Member -NotePropertyName projectId -NotePropertyValue $taskProjectId -Force
+                $mcpRecords.Add($record)
+            }
         }
-
-        # Task artifacts live at the task root and in immediate revision snapshots.
-        # Never recurse through isolated source workspaces or provider transcripts.
-        $knowledgeArtifactRoots = @($taskDirectory.FullName)
-        $revisionsRoot = Join-Path $taskDirectory.FullName 'revisions'
-        if (Test-Path -LiteralPath $revisionsRoot -PathType Container) {
-            $knowledgeArtifactRoots += @(Get-ChildItem -LiteralPath $revisionsRoot -Directory -Filter 'revision-*' -ErrorAction SilentlyContinue |
-                Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } |
-                ForEach-Object { $_.FullName })
+        if ($readKnowledge) {
+            $taskKnowledgeRecords = [Collections.Generic.List[object]]::new()
+            $seenKnowledgeEvents = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+            foreach ($record in @(Read-JsonLines -Path (Join-Path $taskDirectory.FullName 'knowledge-usage.jsonl'))) {
+                $eventId = [string](Get-ObjectValue $record 'eventId' '')
+                if ($eventId -and -not $seenKnowledgeEvents.Add($eventId)) { continue }
+                if ($Section -eq 'skills') {
+                    $kind = [string](Get-ObjectValue $record 'sourceKind' '')
+                    if ($kind -notin @('skill','project-skill')) { continue }
+                    $id = [string](Get-ObjectValue $record 'sourceId' 'unknown')
+                    $key = $kind + '|' + $id
+                    if (-not $skillActivity.ContainsKey($key)) {
+                        $skillActivity[$key] = @{ Value=[ordered]@{ sourceKind=$kind; sourceId=$id; events=0; selected=0; read=0; reused=0; rebuilt=0; fullScan=0 }; Agents=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal) }
+                    }
+                    $metric = $skillActivity[$key]
+                    $metric.Value.events++
+                    switch ([string](Get-ObjectValue $record 'accessMode' '')) {
+                        'selected' { $metric.Value.selected++ }
+                        'read' { $metric.Value.read++ }
+                        'used' { $metric.Value.read++ }
+                        'reused' { $metric.Value.reused++ }
+                        'rebuilt' { $metric.Value.rebuilt++ }
+                        'full-scan' { $metric.Value.fullScan++ }
+                    }
+                    $agentId = [string](Get-ObjectValue $record 'agentId' '')
+                    if ($agentId) { $null = $metric.Agents.Add($agentId) }
+                    continue
+                }
+                $record | Add-Member -NotePropertyName taskId -NotePropertyValue $taskId -Force
+                $record | Add-Member -NotePropertyName projectId -NotePropertyValue $taskProjectId -Force
+                $taskKnowledgeRecords.Add($record)
+                $knowledgeUsageRecords.Add($record)
+            }
         }
-        $knowledgeEntries = [Collections.Generic.List[object]]::new()
-        $knowledgeSummaries = [Collections.Generic.List[object]]::new()
-        $keeperOutcomes = [Collections.Generic.List[string]]::new()
-        foreach ($knowledgeFile in @(foreach ($artifactRoot in $knowledgeArtifactRoots) { $artifactPath = Join-Path $artifactRoot 'knowledge-update.json'; if (Test-Path -LiteralPath $artifactPath -PathType Leaf) { Get-Item -LiteralPath $artifactPath } })) {
-            $document = Read-JsonDocument -Path $knowledgeFile.FullName
-            if (-not $document) { continue }
-            $relativeArtifact = (Get-EcosystemRelativePath -BasePath $taskDirectory.FullName -Path $knowledgeFile.FullName).Replace('\','/')
-            foreach ($entry in @($document.entries)) {
-                $knowledgeEntries.Add([pscustomobject][ordered]@{
-                    id=[string]$entry.id; status=[string]$entry.status; kind=if($entry.PSObject.Properties['kind']){[string]$entry.kind}else{''}
-                    statement=[string]$entry.statement; scope=if($entry.PSObject.Properties['scope']){[string]$entry.scope}else{''}
-                    targetPath=[string]$entry.targetPath; source=[string]$entry.source; revision=[string]$entry.revision
-                    observedAtUtc=[string]$entry.observedAtUtc; artifact=$relativeArtifact
+        if ($readScans) {
+            $repositoryRoots = @($config.repositories | ForEach-Object { [string]$_.localWorkspace })
+            $workspacesRoot = Join-Path $taskDirectory.FullName 'workspaces'
+            if (Test-Path -LiteralPath $workspacesRoot -PathType Container) {
+                foreach ($manifestPath in @(Get-ChildItem -LiteralPath $workspacesRoot -File -Filter '*.json')) {
+                    $manifest = Read-JsonDocument -Path $manifestPath.FullName
+                    if ($manifest) { $repositoryRoots += [string](Get-ObjectValue $manifest 'clonePath' '') }
+                }
+            }
+            $scanSummary = & (Join-Path $PSScriptRoot 'Get-RepositoryScanSummary.ps1') -Path (Join-Path $taskDirectory.FullName 'workflow-codex.jsonl') -KnowledgeRecords @($taskKnowledgeRecords) -RepositoryRoots $repositoryRoots -CachePath (Join-Path $stateRoot "dashboard-cache/repository-scans/$($taskDirectory.Name).xml")
+            $scanSummaries.Add($scanSummary)
+            foreach ($scanEvent in $scanSummary.Events) {
+                $scanEvent | Add-Member -NotePropertyName taskId -NotePropertyValue $taskId
+                $scanEvent | Add-Member -NotePropertyName projectId -NotePropertyValue $taskProjectId
+                $knowledgeUsageRecords.Add($scanEvent)
+            }
+        }
+        if ($readErrors) {
+            foreach ($event in @(Read-JsonLines -Path (Join-Path $taskDirectory.FullName 'task-ledger.jsonl') | Where-Object { [string]$_.type -eq 'agent-failure' })) {
+                $errorRecords.Add([pscustomobject][ordered]@{
+                    taskId = $taskId
+                    projectId = $taskProjectId
+                    agentId = [string]$event.actor
+                    timestampUtc = [string]$event.timestampUtc
+                    summary = [string]$event.summary
+                    eventId = [string]$event.eventId
                 })
             }
-            if ($document.PSObject.Properties['humanReadable'] -and $document.humanReadable) {
-                foreach ($update in @($document.humanReadable.updates)) { $knowledgeSummaries.Add($update) }
-            }
+
         }
-        foreach ($summaryFile in @(foreach ($artifactRoot in $knowledgeArtifactRoots) { $artifactPath = Join-Path $artifactRoot 'task-summary.json'; if (Test-Path -LiteralPath $artifactPath -PathType Leaf) { Get-Item -LiteralPath $artifactPath } })) {
-            $summary = Read-JsonDocument -Path $summaryFile.FullName
-            if (-not $summary) { continue }
-            foreach ($outcome in @($summary.outcomes | Where-Object { [string]$_.agentId -eq 'knowledge_keeper' })) {
-                if (-not [string]::IsNullOrWhiteSpace([string]$outcome.summary) -and -not $keeperOutcomes.Contains([string]$outcome.summary)) { $keeperOutcomes.Add([string]$outcome.summary) }
+        if ($readOutcomes) {
+            # Task artifacts live at the task root and in immediate revision snapshots.
+            # Never recurse through isolated source workspaces or provider transcripts.
+            $knowledgeArtifactRoots = @($taskDirectory.FullName)
+            $revisionsRoot = Join-Path $taskDirectory.FullName 'revisions'
+            if (Test-Path -LiteralPath $revisionsRoot -PathType Container) {
+                $knowledgeArtifactRoots += @(Get-ChildItem -LiteralPath $revisionsRoot -Directory -Filter 'revision-*' -ErrorAction SilentlyContinue |
+                    Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } |
+                    ForEach-Object { $_.FullName })
             }
-            if ($summary.PSObject.Properties['humanReadable'] -and $summary.humanReadable) {
-                foreach ($update in @($summary.humanReadable.knowledgeUpdates)) { $knowledgeSummaries.Add($update) }
+            $knowledgeEntries = [Collections.Generic.List[object]]::new()
+            $knowledgeSummaries = [Collections.Generic.List[object]]::new()
+            $keeperOutcomes = [Collections.Generic.List[string]]::new()
+            foreach ($knowledgeFile in @(foreach ($artifactRoot in $knowledgeArtifactRoots) { $artifactPath = Join-Path $artifactRoot 'knowledge-update.json'; if (Test-Path -LiteralPath $artifactPath -PathType Leaf) { Get-Item -LiteralPath $artifactPath } })) {
+                $document = Read-JsonDocument -Path $knowledgeFile.FullName
+                if (-not $document) { continue }
+                $relativeArtifact = (Get-EcosystemRelativePath -BasePath $taskDirectory.FullName -Path $knowledgeFile.FullName).Replace('\','/')
+                foreach ($entry in @($document.entries)) {
+                    $knowledgeEntries.Add([pscustomobject][ordered]@{
+                        id=[string]$entry.id; status=[string]$entry.status; kind=if($entry.PSObject.Properties['kind']){[string]$entry.kind}else{''}
+                        statement=[string]$entry.statement; scope=if($entry.PSObject.Properties['scope']){[string]$entry.scope}else{''}
+                        targetPath=[string]$entry.targetPath; source=[string]$entry.source; revision=[string]$entry.revision
+                        observedAtUtc=[string]$entry.observedAtUtc; artifact=$relativeArtifact
+                    })
+                }
+                if ($document.PSObject.Properties['humanReadable'] -and $document.humanReadable) {
+                    foreach ($update in @($document.humanReadable.updates)) { $knowledgeSummaries.Add($update) }
+                }
             }
-        }
-        if ($knowledgeEntries.Count -or $knowledgeSummaries.Count -or $keeperOutcomes.Count) {
-            $latestObserved = @($knowledgeEntries | Where-Object { $_.observedAtUtc } | Sort-Object { [DateTime]$_.observedAtUtc } -Descending | Select-Object -First 1)
-            $knowledgeOutcomes.Add([pscustomobject][ordered]@{
-                taskId=$taskId; projectId=$taskProjectId; selector=[string]$task.selector; taskStatus=[string]$task.status
-                updatedAtUtc=if($latestObserved.Count){[string]$latestObserved[0].observedAtUtc}else{[string]$task.updatedAtUtc}
-                keeperOutcomes=@($keeperOutcomes); entries=@($knowledgeEntries); summaries=@($knowledgeSummaries)
-            })
+            foreach ($summaryFile in @(foreach ($artifactRoot in $knowledgeArtifactRoots) { $artifactPath = Join-Path $artifactRoot 'task-summary.json'; if (Test-Path -LiteralPath $artifactPath -PathType Leaf) { Get-Item -LiteralPath $artifactPath } })) {
+                $summary = Read-JsonDocument -Path $summaryFile.FullName
+                if (-not $summary) { continue }
+                foreach ($outcome in @($summary.outcomes | Where-Object { [string]$_.agentId -eq 'knowledge_keeper' })) {
+                    if (-not [string]::IsNullOrWhiteSpace([string]$outcome.summary) -and -not $keeperOutcomes.Contains([string]$outcome.summary)) { $keeperOutcomes.Add([string]$outcome.summary) }
+                }
+                if ($summary.PSObject.Properties['humanReadable'] -and $summary.humanReadable) {
+                    foreach ($update in @($summary.humanReadable.knowledgeUpdates)) { $knowledgeSummaries.Add($update) }
+                }
+            }
+            if ($knowledgeEntries.Count -or $knowledgeSummaries.Count -or $keeperOutcomes.Count) {
+                $latestObserved = @($knowledgeEntries | Where-Object { $_.observedAtUtc } | Sort-Object { [DateTime]$_.observedAtUtc } -Descending | Select-Object -First 1)
+                $knowledgeOutcomes.Add([pscustomobject][ordered]@{
+                    taskId=$taskId; projectId=$taskProjectId; selector=[string]$task.selector; taskStatus=[string]$task.status
+                    updatedAtUtc=if($latestObserved.Count){[string]$latestObserved[0].observedAtUtc}else{[string]$task.updatedAtUtc}
+                    keeperOutcomes=@($keeperOutcomes); entries=@($knowledgeEntries); summaries=@($knowledgeSummaries)
+                })
+            }
         }
     }
+}
+
+if ($Section -eq 'skills') {
+    $sources = @($skillActivity.Values | ForEach-Object {
+        $_.Value.agents = @($_.Agents | Sort-Object)
+        [pscustomobject]$_.Value
+    } | Sort-Object @{Expression='events';Descending=$true}, sourceKind, sourceId)
+    return [pscustomobject]@{ generatedAtUtc=[DateTime]::UtcNow.ToString('o'); projectId=if($ProjectId){$ProjectId}else{$null}; section=$Section; analytics=[pscustomobject]@{knowledgeBySource=$sources} }
 }
 
 $modelGroups = @($tokenRecords | Group-Object { "$([string](Get-ObjectValue $_ 'provider' 'unknown'))|$([string](Get-ObjectValue $_ 'model' 'unknown'))" } | ForEach-Object { New-TokenAggregate -Group $_ -Dimension model } | Sort-Object totalTokens -Descending)
@@ -296,7 +353,7 @@ $mcpSummary = [pscustomobject][ordered]@{
     callCount=$mcpToolRecords.Count; succeededCount=$mcpSucceeded.Count; failedCount=$mcpFailed.Count; successRate=if($mcpToolRecords.Count){[Math]::Round($mcpSucceeded.Count/$mcpToolRecords.Count,4)}else{$null}; errorRate=if($mcpToolRecords.Count){[Math]::Round($mcpFailed.Count/$mcpToolRecords.Count,4)}else{$null}; fallbackCount=$mcpFallbacks.Count; transportEventCount=$mcpTransportRecords.Count; transportFailureCount=$mcpTransportFailures.Count; transportFailureRate=if($mcpTransportRecords.Count){[Math]::Round($mcpTransportFailures.Count/$mcpTransportRecords.Count,4)}else{$null}; p50LatencyMs=Get-Percentile $mcpToolRecords 'durationMs' .50; p95LatencyMs=Get-Percentile $mcpToolRecords 'durationMs' .95; requestBytes=Get-Sum -Records $mcpToolRecords -Property requestBytes; responseBytes=Get-Sum -Records $mcpToolRecords -Property responseBytes; serverCount=@($mcpToolRecords | ForEach-Object { [string](Get-ObjectValue $_ 'server' '') } | Where-Object { $_ } | Select-Object -Unique).Count; toolCount=@($mcpToolRecords | ForEach-Object { "$(Get-ObjectValue $_ 'server' '')|$(Get-ObjectValue $_ 'tool' '')" } | Select-Object -Unique).Count
 }
 
-[pscustomobject][ordered]@{
+$result = [pscustomobject][ordered]@{
     generatedAtUtc = [DateTime]::UtcNow.ToString('o')
     projectId = if($ProjectId){$ProjectId}else{$null}
     analytics = [pscustomobject][ordered]@{
@@ -322,3 +379,17 @@ $mcpSummary = [pscustomobject][ordered]@{
         outcomes=@($knowledgeOutcomes | Sort-Object { if($_.updatedAtUtc){[DateTime]$_.updatedAtUtc}else{[DateTime]::MinValue} } -Descending)
     }
 }
+
+
+if ($Section -eq 'all') { return $result }
+$analytics = $result.analytics
+$summary = $analytics.summary
+$projection = switch ($Section) {
+    'overview' { @{ summary=($summary | Select-Object taskCount,completedTaskCount,activeTaskCount) } }
+    'tokens' { @{ summary=($summary | Select-Object totalTokens,reportedTokenRecordCount,unavailableTokenRecordCount,unassignedTokenTimestampRecordCount,attemptCount,failedAttemptCount); tokensByDay=$analytics.tokensByDay; tokensByModel=$analytics.tokensByModel; tokensByAgent=$analytics.tokensByAgent; attemptsByAgent=$analytics.attemptsByAgent } }
+    'knowledge' { @{ knowledgeUsage=$analytics.knowledgeUsage; knowledgeBySource=$analytics.knowledgeBySource; knowledgeByAgent=$analytics.knowledgeByAgent } }
+    'mcp' { @{ mcp=$analytics.mcp; mcpByTool=$analytics.mcpByTool; mcpByAgent=$analytics.mcpByAgent } }
+    'errors' { @{ summary=($summary | Select-Object errorCount); recentErrors=$analytics.recentErrors; errorsByAgent=$analytics.errorsByAgent } }
+    'outcomes' { @{ summary=($summary | Select-Object knowledgeOutcomeCount) } }
+}
+[pscustomobject]@{ generatedAtUtc=$result.generatedAtUtc; projectId=$result.projectId; section=$Section; analytics=[pscustomobject]$projection }

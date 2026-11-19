@@ -24,10 +24,11 @@
       <span class="muted" id="generated"></span>
     </section>
 
-    <section class="cards" id="summary"></section>
+    <section class="cards" id="summary" aria-label="Analytics overview"></section>
+    <div class="summary-feedback" aria-label="Overview loading status"><div data-section-status="overview" role="status"></div><div data-section-status="tokens" role="status"></div><div data-section-status="errors" role="status"></div><div data-section-status="outcomes" role="status"></div></div>
 
-    <section class="panel skill-section" aria-labelledby="skillActivityTitle">
-      <h2 id="skillActivityTitle">Skill activity</h2>
+    <section data-insight-section="skills" class="panel skill-section" aria-labelledby="skillActivityTitle">
+      <h2 id="skillActivityTitle">Skill activity</h2><div data-section-status="skills" role="status"></div>
       <p class="muted">Selections record a skill being included in context. Read/use records are separately reported access events. One task can contribute several events; these counts do not prove that a skill's instructions were followed.</p>
       <div class="cards" id="skillSummary"></div>
       <div class="skill-controls">
@@ -40,21 +41,21 @@
     </section>
 
     <section class="grid two">
-      <article class="panel"><h2>Knowledge and repository reuse</h2><div class="cards compact" id="knowledgeSummary"></div></article>
-      <article class="panel"><h2>MCP health</h2><div class="cards compact" id="mcpSummary"></div><p class="muted">Transport failures are shown separately from named tool calls.</p></article>
+      <article class="panel" data-insight-section="knowledge"><h2>Knowledge and repository reuse</h2><div data-section-status="knowledge" role="status"></div><div class="cards compact" id="knowledgeSummary"></div></article>
+      <article class="panel" data-insight-section="mcp"><h2>MCP health</h2><div data-section-status="mcp" role="status"></div><div class="cards compact" id="mcpSummary"></div><p class="muted">Transport failures are shown separately from named tool calls.</p></article>
     </section>
 
     <section class="grid two">
-      <article class="panel"><h2>Knowledge by source</h2><div class="table-wrap"><table><thead><tr><th>Source</th><th>Events</th><th>Selected</th><th>Read</th><th>Reused</th><th>Built</th></tr></thead><tbody id="knowledgeBySource"></tbody></table></div></article>
-      <article class="panel"><h2>MCP by tool</h2><div class="table-wrap"><table><thead><tr><th>Server / tool</th><th>Calls</th><th>Success</th><th>Error rate</th><th>P95</th><th>Bytes</th></tr></thead><tbody id="mcpByTool"></tbody></table></div></article>
+      <article class="panel" data-insight-section="knowledge"><h2>Knowledge by source</h2><div data-section-status="knowledge" role="status"></div><div class="table-wrap"><table><thead><tr><th>Source</th><th>Events</th><th>Selected</th><th>Read</th><th>Reused</th><th>Built</th></tr></thead><tbody id="knowledgeBySource"></tbody></table></div></article>
+      <article class="panel" data-insight-section="mcp"><h2>MCP by tool</h2><div data-section-status="mcp" role="status"></div><div class="table-wrap"><table><thead><tr><th>Server / tool</th><th>Calls</th><th>Success</th><th>Error rate</th><th>P95</th><th>Bytes</th></tr></thead><tbody id="mcpByTool"></tbody></table></div></article>
     </section>
 
     <section class="grid two">
-      <article class="panel"><h2>Tokens and reliability by agent</h2><div class="table-wrap"><table><thead><tr><th>Agent</th><th>Tokens</th><th>Attempts</th><th>Failed</th><th>Error rate</th><th>Map reused</th></tr></thead><tbody id="agents"></tbody></table></div></article>
-      <article class="panel"><h2>Daily token usage</h2><div class="table-wrap"><table><thead><tr><th>UTC date</th><th>Total</th><th>Input</th><th>Output</th><th>Unavailable</th></tr></thead><tbody id="tokensByDay"></tbody></table></div></article>
+      <article class="panel" data-insight-section="tokens"><h2>Tokens and reliability by agent</h2><div data-section-status="tokens" role="status"></div><div class="table-wrap"><table><thead><tr><th>Agent</th><th>Tokens</th><th>Attempts</th><th>Failed</th><th>Error rate</th><th>Map reused</th></tr></thead><tbody id="agents"></tbody></table></div></article>
+      <article class="panel" data-insight-section="tokens"><h2>Daily token usage</h2><div data-section-status="tokens" role="status"></div><div class="table-wrap"><table><thead><tr><th>UTC date</th><th>Total</th><th>Input</th><th>Output</th><th>Unavailable</th></tr></thead><tbody id="tokensByDay"></tbody></table></div></article>
     </section>
 
-    <section class="panel"><h2>Recent errors</h2><div id="errors" class="errors"></div></section>
+    <section class="panel" data-insight-section="errors"><h2>Recent errors</h2><div data-section-status="errors" role="status"></div><div id="errors" class="errors"></div></section>
   </main>
   <script src="/api-client.js"></script>
   <script src="/analytics.js"></script>
