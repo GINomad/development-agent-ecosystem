@@ -3094,6 +3094,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Dashboard review decision UI regression tests 
 Add-Check -Name 'dashboard-review-decision-ui' -Detail 'Actual client action functions send exact approval identity and report dispatch results truthfully'
 
 & node (Join-Path $root 'tests/Test-DashboardLiveActivity.cjs') | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Dashboard live activity tests failed.' }
+& node --test (Join-Path $root 'tests/dashboard-analytics-sections.test.cjs') (Join-Path $root 'tests/dashboard-skill-activity.test.cjs') | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Independent analytics section loading tests failed.' }
 if ($LASTEXITCODE -ne 0) { throw 'Dashboard analytics and live activity UI regression tests failed.' }
 & (Join-Path $root 'tests/Test-DashboardConcurrency.ps1') -OutputRoot (Join-Path $OutputRoot 'dashboard-concurrency') | Out-Null
 Add-Check -Name 'dashboard-analytics-live-concurrency' -Detail 'Slow and failing analytics workers preserve live activity and health responses; session recovery and project/agent race tests pass'

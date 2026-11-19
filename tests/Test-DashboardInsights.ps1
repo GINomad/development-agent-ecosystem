@@ -99,6 +99,40 @@ if ([int]$result.analytics.summary.taskCount -ne 1 -or [long]$result.analytics.s
 if ([int]$result.analytics.knowledgeUsage.fullScanCount -ne 1 -or [int]$result.analytics.knowledgeUsage.targetedSearchCount -ne 1 -or [int]$result.analytics.knowledgeUsage.scanExcludedCommandCount -ne 1 -or [double]$result.analytics.knowledgeUsage.scanAvoidanceRate -ne 0.6667) { throw 'Scan avoidance mixed uncovered history, targeted searches, or repeated command events into its denominator.' }
 if ([int]$allResult.analytics.knowledgeUsage.fullScanCount -ne 1 -or [double]$allResult.analytics.knowledgeUsage.scanAvoidanceRate -ne 0.6667) { throw 'Uninstrumented tasks changed the all-project scan avoidance projection.' }
 if (@($result.knowledge.outcomes[0].entries).Count -ne 2 -or @($result.knowledge.outcomes[0].entries | Where-Object { $_.artifact -like 'workspaces/*' }).Count -or @($result.knowledge.outcomes[0].keeperOutcomes | Where-Object { $_ -eq 'Source clone must never appear' }).Count) { throw 'Dashboard insights must read current and archived knowledge without traversing source workspaces.' }
+
+# Each section must agree with the legacy projection for the fields it owns.
+$sections=@{}
+foreach($section in @('overview','tokens','skills','knowledge','mcp','errors','outcomes')) {
+    $sections[$section]=& (Join-Path $root 'scripts/Get-DashboardInsights.ps1') -ConfigPath $configPath -ProjectId planning-space -Section $section
+    if($sections[$section].section-ne$section-or$sections[$section].projectId-ne'planning-space'){throw 'Section lost its scope binding.'}
+}
+if($sections.overview.analytics.summary.taskCount-ne$result.analytics.summary.taskCount-or$sections.tokens.analytics.summary.attemptCount-ne$result.analytics.summary.attemptCount){throw 'Overview or role attempts differ from full analytics.'}
+if(($sections.tokens.analytics.tokensByDay|ConvertTo-Json -Depth 20 -Compress)-ne($result.analytics.tokensByDay|ConvertTo-Json -Depth 20 -Compress)){throw 'Section token totals differ from full analytics.'}
+if(($sections.skills.analytics.knowledgeBySource|ConvertTo-Json -Depth 20 -Compress)-ne(@($result.analytics.knowledgeBySource|Where-Object sourceKind -in @('skill','project-skill'))|ConvertTo-Json -Depth 20 -Compress)){throw 'Skill section differs from recorded skill events.'}
+if(($sections.knowledge.analytics.knowledgeUsage|ConvertTo-Json -Depth 20 -Compress)-ne($result.analytics.knowledgeUsage|ConvertTo-Json -Depth 20 -Compress)-or$sections.mcp.analytics.mcp.callCount-ne$result.analytics.mcp.callCount-or$sections.errors.analytics.summary.errorCount-ne$result.analytics.summary.errorCount-or$sections.outcomes.analytics.summary.knowledgeOutcomeCount-ne$result.analytics.summary.knowledgeOutcomeCount){throw 'Section knowledge, MCP, error or outcome counts changed.'}
+if($sections.overview.PSObject.Properties['knowledge']-or$sections.overview.analytics.PSObject.Properties['tokensByDay']-or$sections.tokens.analytics.summary.PSObject.Properties['taskCount']){throw 'Section includes unrelated payload or invented zero counts.'}
+$extraSkillEvents=@(
+    @{eventId='extra-skill-read';sourceKind='skill';sourceId='develop-dotnet';agentId='reviewer';accessMode='read'},
+    @{eventId='extra-skill-read';sourceKind='skill';sourceId='develop-dotnet';agentId='reviewer';accessMode='read'},
+    @{eventId='extra-project-skill';sourceKind='project-skill';sourceId='develop-dotnet';agentId='developer';accessMode='used'},
+    @{eventId='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';sourceKind='skill';sourceId='should-not-count';agentId='developer';accessMode='read'}
+)
+Add-Content -LiteralPath (Join-Path $taskRoot 'knowledge-usage.jsonl') -Value (@($extraSkillEvents|ForEach-Object{$_|ConvertTo-Json -Compress})-join[Environment]::NewLine)
+$skillFull=& (Join-Path $root 'scripts/Get-DashboardInsights.ps1') -ConfigPath $configPath -ProjectId planning-space
+$skillFast=& (Join-Path $root 'scripts/Get-DashboardInsights.ps1') -ConfigPath $configPath -ProjectId planning-space -Section skills
+if(($skillFast.analytics.knowledgeBySource|ConvertTo-Json -Depth 20 -Compress)-ne(@($skillFull.analytics.knowledgeBySource|Where-Object sourceKind -in @('skill','project-skill'))|ConvertTo-Json -Depth 20 -Compress)){throw 'Single-pass skill aggregation changed duplicate IDs, aliases, access modes or agent attribution.'}
+# Replace only the scan parser in an isolated worker copy. Fast sections must
+# succeed even if this expensive subsystem is unavailable; knowledge must use it.
+$isolated=Join-Path $fixtureRoot 'section-reader';New-Item -ItemType Directory -Path $isolated -Force|Out-Null
+Copy-Item (Join-Path $root 'scripts/Get-DashboardInsights.ps1') (Join-Path $isolated 'Get-DashboardInsights.ps1')
+$module=[IO.File]::ReadAllText((Join-Path $root 'scripts/AgentEcosystem.psm1'))
+$module=[regex]::Replace($module,'(?s)function Get-EcosystemRoot \{.*?\r?\n\}',('function Get-EcosystemRoot { return '''+$root.Replace("'","''")+"' }"),1)
+Write-Utf8NoBom -Path (Join-Path $isolated 'AgentEcosystem.psm1') -Content $module
+Write-Utf8NoBom -Path (Join-Path $isolated 'Get-RepositoryScanSummary.ps1') -Content "throw 'Synthetic scan parser unavailable'"
+foreach($section in @('overview','tokens','skills','mcp','errors','outcomes')){$null=& (Join-Path $isolated 'Get-DashboardInsights.ps1') -ConfigPath $configPath -Section $section}
+$scanFailure=$false;try{$null=& (Join-Path $isolated 'Get-DashboardInsights.ps1') -ConfigPath $configPath -Section knowledge}catch{$scanFailure=$_.Exception.Message-like'*Synthetic scan parser unavailable*'}
+if(-not$scanFailure){throw 'Knowledge section did not exercise the isolated scan boundary.'}
+
 $dashboardServer = Get-Content -LiteralPath (Join-Path $root 'scripts\Start-AgentDashboard.ps1') -Raw -Encoding UTF8
 $dashboardHtml = Get-Content -LiteralPath (Join-Path $root 'dashboard\index.html') -Raw -Encoding UTF8
 $dashboardClient = Get-Content -LiteralPath (Join-Path $root 'dashboard\app.js') -Raw -Encoding UTF8
@@ -114,7 +148,7 @@ if ($dashboardStyles -notmatch '\.token-chart-plot' -or $dashboardStyles -notmat
 $stdout = Join-Path $fixtureRoot 'dashboard.out.log'
 $stderr = Join-Path $fixtureRoot 'dashboard.err.log'
 $pwshPath = (Get-Command pwsh.exe -ErrorAction Stop | Select-Object -First 1).Source
-$dashboardProcess = Start-Process -FilePath $pwshPath -ArgumentList @('-NoProfile','-File',(Join-Path $root 'scripts\Start-AgentDashboard.ps1'),'-NoOpen','-MaxRequests','3','-ConfigPath',$configPath) -RedirectStandardOutput $stdout -RedirectStandardError $stderr -WindowStyle Hidden -PassThru
+$dashboardProcess = Start-Process -FilePath $pwshPath -ArgumentList @('-NoProfile','-File',(Join-Path $root 'scripts\Start-AgentDashboard.ps1'),'-NoOpen','-MaxRequests','0','-ConfigPath',$configPath) -RedirectStandardOutput $stdout -RedirectStandardError $stderr -WindowStyle Hidden -PassThru
 try {
     $deadline = [DateTime]::UtcNow.AddSeconds(15)
     $sessionToken = $null
@@ -130,10 +164,19 @@ try {
     if ([int]$apiResult.analytics.knowledgeUsage.fullScanCount -ne 1 -or [double]$apiResult.analytics.knowledgeUsage.scanAvoidanceRate -ne 0.6667 -or [long]$apiResult.analytics.summary.totalTokens -ne 150 -or @($apiResult.analytics.tokensByDay).Count -ne 2 -or [long]$apiResult.analytics.tokensByDay[1].totalTokens -ne 100 -or [string]$apiResult.knowledge.outcomes[0].taskId -ne 'insight-task') { throw 'Dashboard insights HTTP endpoint did not return the aggregated project data.' }
     $analyticsPage = Invoke-WebRequest -Uri "http://127.0.0.1:$dashboardPort/analytics" -UseBasicParsing
     if ($analyticsPage.StatusCode -ne 200 -or $analyticsPage.Content -notmatch 'id="project"' -or $analyticsPage.Content -match '__SESSION_TOKEN__') { throw 'Standalone analytics page was not served with a session-bound project selector.' }
-    $dashboardProcess.WaitForExit(5000) | Out-Null
+
+    $headers=@{'X-Ecosystem-Token'=$sessionToken}
+    foreach($section in @('overview','skills')){
+        $partial=Invoke-RestMethod -Uri "http://127.0.0.1:$dashboardPort/api/insights?projectId=planning-space&section=$section" -Headers $headers
+        if($partial.section-ne$section-or$partial.projectId-ne'planning-space'){throw 'HTTP section does not match its requested scope.'}
+    }
+    $invalidStatus=0
+    try{Invoke-WebRequest -Uri "http://127.0.0.1:$dashboardPort/api/insights?section=unknown" -Headers $headers -UseBasicParsing -ErrorAction Stop|Out-Null}catch{$invalidStatus=[int]$_.Exception.Response.StatusCode}
+    if($invalidStatus-ne400){throw 'Unknown analytics section must return HTTP 400.'}
+
 }
 finally {
     if (-not $dashboardProcess.HasExited) { Stop-Process -Id $dashboardProcess.Id -Force -ErrorAction SilentlyContinue }
 }
 
-[pscustomobject]@{ Status='passed'; Checks=8; OutputRoot=$fixtureRoot }
+[pscustomobject]@{ Status='passed'; Checks=11; OutputRoot=$fixtureRoot }

@@ -81,30 +81,6 @@ async function concurrentAnalyticsAndActivity() {
   assert.match(element('#insightsScope').textContent, /LSS/);
 }
 
-async function standaloneProjectRace() {
-  const pending = [];
-  const renders = [];
-  const context = vm.createContext({
-    loadSequence: 0, activeLoadController: null, projectSelect: { value: '' },
-    AbortController, document: { querySelector: () => ({ textContent: '' }) },
-    render: result => renders.push(result.projectId),
-    api: (url, options) => new Promise(resolve => pending.push({ url, signal: options.signal, resolve }))
-  });
-  vm.runInContext(extract('load', analyticsSource), context);
-  const all = context.load();
-  context.projectSelect.value = 'planning-space';
-  const planning = context.load();
-  context.projectSelect.value = 'lss';
-  const lss = context.load();
-  assert.ok(pending[0].signal.aborted && pending[1].signal.aborted);
-  pending[2].resolve({ projectId: 'lss' });
-  await lss;
-  pending[0].resolve({ projectId: null });
-  pending[1].resolve({ projectId: 'planning-space' });
-  await Promise.all([all, planning]);
-  assert.deepEqual(renders, ['lss'], 'Only the last selected project may render');
-}
-
 async function standalonePolling() {
   const timers = [];
   let loads = 0;
@@ -164,7 +140,7 @@ async function agentSwitch() {
   await sessionRecovery();
   await agentSwitch();
   await concurrentAnalyticsAndActivity();
-  await standaloneProjectRace();
+  // Standalone section races are exercised by dashboard-analytics-sections.test.cjs.
   await standalonePolling();
   console.log('passed: session refresh, concurrent reads, write non-replay, agent switching, stale response, error recovery, simultaneous analytics/activity, project races');
 })().catch(error => { console.error(error); process.exitCode = 1; });

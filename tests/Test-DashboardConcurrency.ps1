@@ -21,14 +21,16 @@ $module = Get-Content -LiteralPath (Join-Path $root 'scripts/AgentEcosystem.psm1
 $module = [regex]::Replace($module, '(?s)function Get-EcosystemRoot \{.*?\r?\n\}', ('function Get-EcosystemRoot { return ''' + $root.Replace("'", "''") + "' }"), 1)
 Write-Utf8NoBom -Path (Join-Path $scripts 'AgentEcosystem.psm1') -Content $module
 Write-Utf8NoBom -Path (Join-Path $scripts 'Get-DashboardInsights.ps1') -Content @'
-param([string]$ProjectId, [string]$ConfigPath, [string]$CodexHome)
+param([string]$ProjectId, [string]$Section, [string]$ConfigPath, [string]$CodexHome)
 $settings = Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json
-[IO.File]::WriteAllText((Join-Path $settings.runtime.stateRoot ('started-' + $ProjectId)), 'started')
-Start-Sleep -Seconds 4
-if ($ProjectId -eq 'lss') { throw 'Synthetic analytics failure' }
+# Only the initial legacy request uses this rendezvous marker. Section workers
+# are independent and must not race to overwrite the same project's file.
+if (-not $Section) { [IO.File]::WriteAllText((Join-Path $settings.runtime.stateRoot ('started-' + $ProjectId)), 'started') }
+if($Section-ne'overview'){Start-Sleep -Seconds 4}
+if ($ProjectId -eq 'lss' -or $Section -eq 'mcp') { throw 'Synthetic analytics failure' }
 # An expected optional read is handled by the worker; it is not an API failure.
 Get-Item -LiteralPath (Join-Path $settings.runtime.stateRoot 'missing-optional-file') -ErrorAction SilentlyContinue | Out-Null
-[pscustomobject]@{ projectId=$ProjectId; generatedAtUtc=[DateTime]::UtcNow.ToString('o'); workerId=[guid]::NewGuid().ToString('N'); analytics=@{summary=@{taskCount=1;totalTokens=123}} }
+[pscustomobject]@{ section=$Section; projectId=$ProjectId; generatedAtUtc=[DateTime]::UtcNow.ToString('o'); workerId=[guid]::NewGuid().ToString('N'); analytics=@{summary=@{taskCount=1;totalTokens=123}} }
 '@
 $portProbe = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
 try { $portProbe.Start(); $port = ([Net.IPEndPoint]$portProbe.LocalEndpoint).Port } finally { $portProbe.Stop() }
@@ -106,8 +108,23 @@ try {
     $refreshedBody = $refreshed.Content.ReadAsStringAsync().GetAwaiter().GetResult() | ConvertFrom-Json
     if ([int]$refreshed.StatusCode -ne 200 -or $refreshedBody.workerId -eq $cachedBody.workerId) { throw 'Background analytics refresh did not replace the previously visible projection.' }
     $refreshed.Dispose()
+
+    $slowSection=$client.GetAsync("$baseUrl/api/insights?projectId=planning-space&section=knowledge")
+    $sameSection=$client.GetAsync("$baseUrl/api/insights?projectId=planning-space&section=knowledge")
+    $badSection=$client.GetAsync("$baseUrl/api/insights?projectId=planning-space&section=mcp")
+    $sectionTimer=[Diagnostics.Stopwatch]::StartNew()
+    $fastSection=$client.GetAsync("$baseUrl/api/insights?projectId=PLANNING-SPACE&section=OVERVIEW").GetAwaiter().GetResult()
+    $fastBody=$fastSection.Content.ReadAsStringAsync().GetAwaiter().GetResult()|ConvertFrom-Json
+    if([int]$fastSection.StatusCode-ne200-or$fastBody.section-cne'overview'-or$fastBody.projectId-cne'planning-space'-or$sectionTimer.Elapsed.TotalSeconds-gt3-or$slowSection.IsCompleted){throw 'Slow section blocked a different section, lost canonical scope, or reused the full-project cache.'}
+    $caseCache=$client.GetAsync("$baseUrl/api/insights?projectId=planning-space&section=overview").GetAwaiter().GetResult()
+    $caseBody=$caseCache.Content.ReadAsStringAsync().GetAwaiter().GetResult()|ConvertFrom-Json
+    if($caseBody.section-cne'overview'-or$caseBody.projectId-cne'planning-space'){throw 'Section cache did not preserve canonical scope across case variants.'};$caseCache.Dispose()
+    $sectionBodies=@()
+    foreach($pending in @($slowSection,$sameSection)){$response=$pending.GetAwaiter().GetResult();if([int]$response.StatusCode-ne200){throw ('Section request failed: '+[int]$response.StatusCode+' '+$response.Content.ReadAsStringAsync().GetAwaiter().GetResult())};$sectionBodies+=($response.Content.ReadAsStringAsync().GetAwaiter().GetResult()|ConvertFrom-Json);$response.Dispose()}
+    if($sectionBodies[0].workerId-ne$sectionBodies[1].workerId-or$sectionBodies[0].workerId-eq$fastBody.workerId-or$sectionBodies[0].section-ne'knowledge'){throw 'Sections were not independently cached and coalesced.'}
+    $badResponse=$badSection.GetAwaiter().GetResult();if([int]$badResponse.StatusCode-ne500){throw 'Section failure was not isolated.'};$badResponse.Dispose();$fastSection.Dispose()
     $live.Dispose(); $health.Dispose()
-    [pscustomobject]@{Passed=$true;LiveAndHealthSeconds=[Math]::Round($elapsed,3);SlowAnalyticsSeconds=4;Coalesced=$true;CancellationIsolation=$true;FailureIsolation=$true;ProjectionCache=$true;OutputRoot=$fixture}
+    [pscustomobject]@{Passed=$true;LiveAndHealthSeconds=[Math]::Round($elapsed,3);SlowAnalyticsSeconds=4;Coalesced=$true;CancellationIsolation=$true;FailureIsolation=$true;ProjectionCache=$true;IndependentSections=$true;OutputRoot=$fixture}
 }
 finally {
     $client.Dispose()
