@@ -178,6 +178,9 @@ try{
         if($env:OS -eq 'Windows_NT' -and -not $useElevatedFallback -and $sandbox -in @('mxc','elevated')){$wikiArguments.Add('--config');$wikiArguments.Add(('windows.sandbox="'+$sandbox+'"'))}
         $effectivePrompt=$prompt
         if($useElevatedFallback){$effectivePrompt+="`n`nApproved OS-policy compatibility instructions:`n"+$compatibilityPrompt+"`nWiki scope remains documentation-only: read only supplied input evidence and write only this stage's output. Do not change knowledge records, products, ecosystem source, configuration, security controls, or unrelated files. External services and messages require separate authorization."}
+        if($phase-eq'feature-map'){
+            $effectivePrompt+="`n`nCURRENT EXECUTION PHASE: feature-map. The shared writer-role instructions for final pages and coverage apply only to feature-page, not to this internal mapping stage. Write and verify only output/notes.json, a valid JSON object of concise cited evidence notes, at most 64 KiB. Do not create output/pages or output/coverage.json in this phase. Read only this shard's manifest.entries and manifest.artifacts. The feature plan names the complete feature; IDs outside the current shard belong to other shards and must not be reported as unavailable, omitted, or unclassified. Preserve evidence states, chronology, contradictions, questions and exact citations in the notes. Finish only after output/notes.json exists and parses as JSON."
+        }
         $previousModelPath=$env:PATH
         try{
             if($sandboxShellDirectory){$env:PATH=$sandboxShellDirectory+[IO.Path]::PathSeparator+$previousModelPath}
