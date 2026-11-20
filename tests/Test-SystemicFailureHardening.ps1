@@ -22,6 +22,16 @@ $fixtureConfig.runtime.stateRoot = Join-Path $OutputRoot 'state'
 $fixtureConfig.workflow.workspaceScheduling.workspaceRoot = Join-Path $OutputRoot 'workspaces'
 $fixtureConfigPath = Join-Path $OutputRoot 'agents.json'
 [IO.File]::WriteAllText($fixtureConfigPath, (($fixtureConfig | ConvertTo-Json -Depth 40) + [Environment]::NewLine))
+$githubPipelineConfig = $fixtureConfig | ConvertTo-Json -Depth 40 | ConvertFrom-Json
+$githubPipelineConfig.pipeline.repositories += [pscustomobject][ordered]@{
+    repositoryId='github-strive-lss-replit-v2'; definitionIds=@(); autoQueueDefinitionIds=@(); deploymentDefinitionIds=@()
+}
+$githubPipelineConfigPath = Join-Path $OutputRoot 'github-pipeline-agents.json'
+[IO.File]::WriteAllText($githubPipelineConfigPath, (($githubPipelineConfig | ConvertTo-Json -Depth 40) + [Environment]::NewLine))
+$githubPipelineRejected = $false
+try { Get-EcosystemConfig -ConfigPath $githubPipelineConfigPath | Out-Null }
+catch { $githubPipelineRejected = $_.Exception.Message -match "Pipeline configuration for 'github-strive-lss-replit-v2' requires an azure-devops repository" }
+Assert-True $githubPipelineRejected 'Azure-only pipeline monitoring accepted a configured GitHub repository.'
 $githubDeliveryRejected = $false
 try {
     & (Join-Path $root 'scripts\Invoke-ReviewedBranchDelivery.ps1') -TaskId ('github-delivery-' + [guid]::NewGuid().ToString('N')) -RepositoryId github-strive-lss-replit-v2 -PrepareOnly -ConfigPath $fixtureConfigPath | Out-Null

@@ -300,6 +300,10 @@ function Assert-EcosystemConfig {
         $pipelineRepositoryId = [string]$pipelineRepository.repositoryId
         if (-not $repositoryIds.ContainsKey($pipelineRepositoryId)) { throw "Pipeline configuration references unknown repository '$pipelineRepositoryId'." }
         if ($pipelineRepositoryIds.ContainsKey($pipelineRepositoryId)) { throw "Pipeline configuration repeats repository '$pipelineRepositoryId'." }
+        $configuredRepository = @($Config.repositories | Where-Object { [string]$_.id -eq $pipelineRepositoryId }) | Select-Object -First 1
+        if ([string]$configuredRepository.provider -ne 'azure-devops') {
+            throw "Pipeline configuration for '$pipelineRepositoryId' requires an azure-devops repository because exact-SHA post-push monitoring is Azure DevOps-only."
+        }
         $pipelineRepositoryIds[$pipelineRepositoryId] = $true
         $deploymentDefinitionIds = @($pipelineRepository.deploymentDefinitionIds)
         $autoQueueDefinitionIds = @($pipelineRepository.autoQueueDefinitionIds)
