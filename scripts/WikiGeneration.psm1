@@ -88,6 +88,41 @@ function Assert-WikiArtifactCitations {
         if(-not [regex]::IsMatch($Markdown,('\['+[regex]::Escape([string]$id)+'\s+sha256:[a-f0-9]{12,64}\]'))){throw 'Declared chat artifact lacks a visible immutable citation.'}
     }
 }
+function Resolve-WikiPageLocation {
+    param([string]$Path,[string]$Category,[Parameter(Mandatory)][string]$Title,[string]$ProjectId,[switch]$RequireCanonical)
+    $parts=@($Path.Split('/')|ForEach-Object{$_.Trim()}|Where-Object{$_})
+    $categories=@($Category.Split('/')|ForEach-Object{$_.Trim()}|Where-Object{$_})
+    foreach($part in @($parts)+@($categories)){
+        if($part-in@('.','..')-or$part-match'[\x00-\x1f\\]'){throw 'Wiki taxonomy contains an invalid segment.'}
+    }
+    if([string]::IsNullOrWhiteSpace($Title)){throw 'Wiki taxonomy needs a document title.'}
+    if($RequireCanonical){
+        if($parts.Count-lt2-or$parts[0]-cnotin@('Business','Tech')){throw 'Feature plan needs a canonical Business/ or Tech/ path.'}
+        $folders=@($parts|Select-Object -SkipLast 1)
+    }else{
+        if($parts.Count-and$ProjectId-and($parts[0]-replace'[\s_-]','')-eq($ProjectId-replace'[\s_-]','')){$parts=@($parts|Select-Object -Skip 1)}
+        if($categories.Count-and$categories[0]-ieq'architecture'){$categories=@('Tech','Architecture')}
+        elseif($categories.Count-and$categories[0]-ieq'engineering'){$categories=@('Tech','Architecture')}
+        elseif($categories.Count-and$categories[0]-ieq'business'){$categories[0]='Business'}
+        elseif($categories.Count-and$categories[0]-ieq'tech'){$categories[0]='Tech'}
+        else{$categories=@()}
+        if(-not$categories.Count){
+            if($parts.Count-and$parts[0]-iin@('Business','Tech')){$categories=@($parts|Select-Object -SkipLast 1);if($categories.Count){$categories[0]=if($categories[0]-ieq'Tech'){'Tech'}else{'Business'}}}
+            elseif($parts.Count-and$parts[0]-iin@('Architecture','Engineering')){$categories=@('Tech','Architecture')}
+            else{$categories=@('Business')}
+        }
+        $tail=@($parts)
+        $prefixMatches=$tail.Count-ge$categories.Count
+        for($i=0;$prefixMatches-and$i-lt$categories.Count;$i++){if($tail[$i]-ine$categories[$i]){$prefixMatches=$false}}
+        if($prefixMatches){$tail=@($tail|Select-Object -Skip $categories.Count)}else{
+            if($tail.Count-and$tail[0]-iin@('Business','Tech','Architecture','Engineering')){$tail=@($tail|Select-Object -Skip 1)}
+            if($tail.Count-and$categories.Count-gt1-and$tail[0]-ieq$categories[-1]){$tail=@($tail|Select-Object -Skip 1)}
+        }
+        $folders=@($categories)+@($tail|Select-Object -SkipLast 1)
+    }
+    if(-not$folders.Count){throw 'Wiki taxonomy has no category.'}
+    [pscustomobject]@{path=(@($folders)+@($Title.Trim()))-join'/';category=$folders-join'/'}
+}
 function Read-ValidatedWikiFeaturePlan {
     param([Parameter(Mandatory)]$Plan,[Parameter(Mandatory)][object[]]$Entries,[object[]]$Artifacts=@(),[Parameter(Mandatory)][string[]]$ProjectIds,[object[]]$PreviousFeatures=@(),[string]$ContractSha256='')
     if($Plan -is [string]){$Plan=Get-WikiJson $Plan}
@@ -95,12 +130,15 @@ function Read-ValidatedWikiFeaturePlan {
     $known=@{};foreach($entry in $Entries){$known[[string]$entry.id]=$entry}
     $knownArtifacts=@{};foreach($artifact in $Artifacts){$id=[string]$artifact.artifactId;if($id-notmatch'^chat-[a-f0-9]{24}$' -or [string]$artifact.sha256-notmatch'^[a-f0-9]{64}$'){throw 'Invalid chat artifact contract.'};$knownArtifacts[$id]=$artifact}
     $priorById=@{};foreach($prior in $PreviousFeatures){$priorById[[string]$prior.featureId]=$prior}
-    $ids=@{};$normalized=[Collections.Generic.List[object]]::new()
+    $ids=@{};$locations=@{};$normalized=[Collections.Generic.List[object]]::new()
     foreach($feature in @($Plan.features)){
         $id=[string]$feature.featureId;$project=[string]$feature.projectId
         if($id-notmatch'^feat-[a-z0-9][a-z0-9-]{0,74}$' -or $ids.ContainsKey($id)){throw 'Feature plan has an invalid or duplicate feature ID.'}
         if(-not$id.StartsWith(('feat-'+(Get-WikiSafeName $project)+'-'),[StringComparison]::Ordinal)){throw 'Feature ID must include its project namespace.'}
         if($project-notin$ProjectIds -or [string]::IsNullOrWhiteSpace([string]$feature.title) -or [string]::IsNullOrWhiteSpace([string]$feature.path)){throw 'Feature plan feature metadata is invalid.'}
+        $location=Resolve-WikiPageLocation -Path ([string]$feature.path) -Title ([string]$feature.title) -RequireCanonical
+        $locationKey=$project+'|'+$location.path.Normalize().ToLowerInvariant()
+        if($locations.ContainsKey($locationKey)){throw 'Feature plan repeats a canonical documentation path.'};$locations[$locationKey]=$true
         $sourceIds=@(Get-WikiFeatureSourceIds @($feature.sourceIds))
         foreach($sourceId in $sourceIds){if(-not $known.ContainsKey($sourceId)){throw 'Feature plan references an unknown source.'};if(([string]$known[$sourceId].projectId -ne $project)-and([string]$known[$sourceId].projectId-ne'global')){throw 'Feature plan crosses a project boundary.'}}
         $artifactIds=@((Get-WikiProperty $feature 'artifactIds' @())|ForEach-Object{[string]$_}|Where-Object{$_}|Sort-Object -Unique)
@@ -116,7 +154,7 @@ function Read-ValidatedWikiFeaturePlan {
         $dependency=Get-WikiFeatureDependencySha256 -Sources $sources -Artifacts $boundArtifacts -ContractSha256 $ContractSha256
         if($feature.PSObject.Properties['dependencySha256'] -and [string]$feature.dependencySha256-ne$dependency){throw 'Feature plan dependency hash does not match its immutable inputs.'}
         if($priorById.ContainsKey($id)){$oldIds=@(Get-WikiFeatureSourceIds @($priorById[$id].sourceIds));$oldArtifacts=@((Get-WikiProperty $priorById[$id] 'artifactIds' @())|Sort-Object -Unique);if(($oldIds.Count -and -not @($oldIds|Where-Object{$_ -in $sourceIds}).Count)-or($oldArtifacts.Count -and -not @($oldArtifacts|Where-Object{$_ -in $artifactIds}).Count)){throw 'Feature plan reused an unrelated stable feature ID.'}}
-        $ids[$id]=$true;$normalized.Add([pscustomobject]@{featureId=$id;projectId=$project;title=[string]$feature.title;path=[string]$feature.path;aliases=@((Get-WikiProperty $feature 'aliases' @())|ForEach-Object{[string]$_}|Where-Object{$_}|Sort-Object -Unique);sourceIds=$sourceIds;artifactIds=$artifactIds;dependencySha256=$dependency})
+        $ids[$id]=$true;$normalized.Add([pscustomobject]@{featureId=$id;projectId=$project;title=[string]$feature.title;path=$location.path;category=$location.category;aliases=@((Get-WikiProperty $feature 'aliases' @())|ForEach-Object{[string]$_}|Where-Object{$_}|Sort-Object -Unique);sourceIds=$sourceIds;artifactIds=$artifactIds;dependencySha256=$dependency})
     }
     $primary=@{};$unclassified=[Collections.Generic.List[object]]::new()
     foreach($assignment in @($Plan.coverage.assignments)){ $sourceId=[string]$assignment.id;$featureId=[string]$assignment.featureId;if(-not $known.ContainsKey($sourceId) -or -not $ids.ContainsKey($featureId) -or $primary.ContainsKey($sourceId)){throw 'Feature plan has an invalid primary assignment.'};$feature=$normalized|Where-Object featureId -eq $featureId|Select-Object -First 1;if($sourceId-notin$feature.sourceIds){throw 'Feature primary assignment is not a feature source.'};$primary[$sourceId]=$featureId }
@@ -155,4 +193,4 @@ function New-WikiFeaturePlanningShards {
     if($current.Count){$number++;$shards.Add([pscustomobject]@{number=$number;entries=@($current)})}
     @($shards)
 }
-Export-ModuleMember -Function New-WikiSourceBatches,Read-ValidatedWikiBatch,Test-WikiBatchCache,Get-WikiFeatureDependencySha256,New-WikiFeaturePlan,Read-ValidatedWikiFeaturePlan,Split-WikiFeatureSources,New-WikiFeaturePlanningShards,Assert-WikiArtifactCitations
+Export-ModuleMember -Function New-WikiSourceBatches,Read-ValidatedWikiBatch,Test-WikiBatchCache,Get-WikiFeatureDependencySha256,New-WikiFeaturePlan,Read-ValidatedWikiFeaturePlan,Split-WikiFeatureSources,New-WikiFeaturePlanningShards,Assert-WikiArtifactCitations,Resolve-WikiPageLocation

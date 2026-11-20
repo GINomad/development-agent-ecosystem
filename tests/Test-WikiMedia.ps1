@@ -23,4 +23,27 @@ Assert-Rejected (('f'*64)+'.png');Assert-Rejected ('../'+$id)
 $page.media[0].mimeType='text/html';Save-Page;Assert-Rejected $id
 $page.media[0].mimeType='image/png';$page.media[0].bytes=1;Save-Page;Assert-Rejected $id
 $page.media[0].bytes=$bytes.Length;Save-Page;$bytes[10]=42;[IO.File]::WriteAllBytes($image,$bytes);Assert-Rejected $id
-Write-Output 'PASS: published-only media, exact content hash, MIME, size and path boundary.'
+$parseErrors=$null;$tokens=$null
+$serverAst=[Management.Automation.Language.Parser]::ParseFile((Join-Path $repo 'scripts/Start-AgentDashboard.ps1'),[ref]$tokens,[ref]$parseErrors)
+if($parseErrors.Count){throw 'Dashboard server syntax is invalid.'}
+$sendBytes=$serverAst.Find({param($node) $node-is[Management.Automation.Language.FunctionDefinitionAst]-and$node.Name-eq'Send-Bytes'},$true)
+if(-not$sendBytes){throw 'Dashboard response writer is missing.'}
+& {
+    . ([scriptblock]::Create($sendBytes.Extent.Text))
+    $stream=[IO.MemoryStream]::new()
+    $response=[pscustomobject]@{StatusCode=0;ContentType='';ContentLength64=0;Headers=@{};OutputStream=$stream}
+    $imageBytes=[byte[]]@(137,80,78,71,13,10,26,10)
+    Send-Bytes -Response $response -Bytes $imageBytes -ContentType 'image/png'
+    $directives=@{}
+    foreach($part in ([string]$response.Headers['Content-Security-Policy']).Split(';')){
+        $pair=$part.Trim()-split'\s+',2
+        if($pair.Count-eq2){$directives[$pair[0]]=$pair[1]}
+    }
+    if($directives['img-src']-ne"'self' blob:"){throw 'Authenticated Wiki blob images are blocked or image origins are too broad.'}
+    foreach($directive in @('default-src','script-src','style-src','connect-src')){
+        if($directives[$directive]-ne"'self'"){throw ('Dashboard origin boundary changed: '+$directive)}
+    }
+    if($directives['frame-ancestors']-ne"'none'"-or$directives['base-uri']-ne"'none'"){throw 'Dashboard document boundary changed.'}
+    if([Convert]::ToBase64String($stream.ToArray())-ne[Convert]::ToBase64String($imageBytes)-or$response.ContentLength64-ne$imageBytes.Length-or$response.ContentType-ne'image/png'){throw 'Dashboard response changed screenshot bytes or MIME.'}
+}
+Write-Output 'PASS: published-only media, exact content hash, MIME, size, path boundary and browser blob-image policy.'

@@ -11,6 +11,30 @@ try{
  $featureDependency=Get-WikiFeatureDependencySha256 -Sources $featureEntries -Artifacts @($chat) -ContractSha256 contract
  $semanticPlan=[pscustomobject]@{schemaVersion='2.0';features=@([pscustomobject]@{featureId='feat-p-cross-category-capability';projectId='p';title='Cross category capability';path='Business/Cross category capability';aliases=@();sourceIds=@($featureEntries|ForEach-Object id);artifactIds=@($chat.artifactId);dependencySha256=$featureDependency});coverage=[pscustomobject]@{assignments=@($featureEntries|ForEach-Object{[pscustomobject]@{id=$_.id;featureId='feat-p-cross-category-capability'}});unclassified=@()}}
  $validatedPlan=Read-ValidatedWikiFeaturePlan -Plan $semanticPlan -Entries $featureEntries -Artifacts @($chat) -ProjectIds p -ContractSha256 contract;if($validatedPlan.features.Count-ne1-or$validatedPlan.coverage.assignments.Count-ne2){throw 'Valid semantic feature plan rejected.'}
+ foreach($case in @(
+   @('Insurance/Policy records','Business/Insurance','Policy capture','Business/Insurance/Policy capture'),
+   @('Business/Insurance/Policy records','Business/Insurance','Policy capture','Business/Insurance/Policy capture'),
+   @('Engineering/Insurance QA and fixtures','Business/Insurance','QA fixtures','Business/Insurance/QA fixtures'),
+   @('Taxes/History','Business/Taxes','Payment history','Business/Taxes/Payment history'),
+   @('Taxes/History','business','Payment history','Business/Taxes/Payment history'),
+   @('Architecture/Navigation','Tech/Architecture','Application navigation','Tech/Architecture/Application navigation'),
+   @('lss/Insurance/Policy records','Business/Insurance','Policy capture','Business/Insurance/Policy capture')
+ )){
+   $location=Resolve-WikiPageLocation -Path $case[0] -Category $case[1] -Title $case[2] -ProjectId lss
+   if($location.path-ne$case[3]){throw ('Legacy taxonomy split a capability: '+$location.path)}
+   $again=Resolve-WikiPageLocation -Path $location.path -Category $location.category -Title $case[2] -ProjectId lss
+   if($again.path-ne$location.path-or$again.category-ne$location.category){throw 'Canonical taxonomy projection is not idempotent.'}
+ }
+ $untyped=($semanticPlan|ConvertTo-Json -Depth 30|ConvertFrom-Json);$untyped.features[0].path='Insurance/Policy capture';$untypedRejected=$false
+ try{Read-ValidatedWikiFeaturePlan -Plan $untyped -Entries $featureEntries -Artifacts @($chat) -ProjectIds p -ContractSha256 contract|Out-Null}catch{$untypedRejected=$_.Exception.Message-like'*canonical Business/*'}
+ if(-not$untypedRejected){throw 'Planner accepted a second root-level capability tree.'}
+ $duplicates=($semanticPlan|ConvertTo-Json -Depth 30|ConvertFrom-Json)
+ $duplicate=($duplicates.features[0]|ConvertTo-Json -Depth 20|ConvertFrom-Json);$duplicate.featureId='feat-p-duplicate-route'
+ $duplicates.features[0].sourceIds=@($featureEntries[0].id);$duplicate.sourceIds=@($featureEntries[1].id)
+ foreach($item in @($duplicates.features[0],$duplicate)){$item.artifactIds=@();$item.PSObject.Properties.Remove('dependencySha256')}
+ $duplicates.features+=@($duplicate);$duplicates.coverage.assignments[1].featureId=$duplicate.featureId
+ $duplicateRejected=$false;try{Read-ValidatedWikiFeaturePlan -Plan $duplicates -Entries $featureEntries -ProjectIds p -ContractSha256 contract|Out-Null}catch{$duplicateRejected=$_.Exception.Message-like'*repeats a canonical*'}
+ if(-not$duplicateRejected){throw 'Planner accepted two documents at one canonical location.'}
  $single=($semanticPlan|ConvertTo-Json -Depth 30|ConvertFrom-Json);$single.features[0].sourceIds=@($featureEntries[0].id);$single.features[0].artifactIds=@();$single.features[0].PSObject.Properties.Remove('dependencySha256');$single.coverage.assignments=@([pscustomobject]@{id=$featureEntries[0].id;featureId=$single.features[0].featureId})
  $singleResult=Read-ValidatedWikiFeaturePlan -Plan $single -Entries @($featureEntries[0]) -Artifacts @() -ProjectIds p -ContractSha256 contract
  if(@($singleResult.features).Count-ne1-or@($singleResult.features[0].sourceIds).Count-ne1){throw 'Single-source feature was rejected.'}

@@ -105,6 +105,12 @@ An operator may explicitly opt only the Wiki curator into the existing host-comp
 
 Focused checks include `tests/Test-WikiCurator.ps1`, `tests/Test-WikiGeneration.ps1`, `tests/Test-WikiResume.ps1`, and `node --test tests/dashboard-wiki.test.cjs`. The normal complete ecosystem validation remains `scripts/Test-AgentEcosystem.ps1`. Browser acceptance includes first-generation loading, project navigation, reading, immutable source links, cancellation of stale page loads, and mobile layouts.
 
+The reader fetches published screenshots through the authenticated media API and renders local blob URLs. The dashboard content security policy permits same-origin and blob images; external image origins remain blocked. Browser acceptance must verify decoded image dimensions, since a valid media hash and HTTP response alone do not prove that a screenshot is visible.
+
+The semantic feature plan owns the documentation taxonomy. Paths begin with `Business/<capability>/` or `Tech/<cross-cutting concern>/`; a business capability has one canonical tree across all source categories. Distinct subworkflows may have separate pages beneath that capability, while duplicate narratives must be reconciled by the planner. The host rejects untyped roots and repeated document paths, then binds each final page's title, path and category to its validated plan. A writer cannot create a parallel Insurance/Taxes tree or split business and technical versions of the same feature.
+
+For older generations, the read API reconciles the stored semantic category and legacy path into one canonical location and uses the document title as the final path segment. Summary and detail responses use the same location. This compatibility projection preserves page IDs, evidence, Markdown, source versions and the immutable generation files; it does not merge documents based on names or shared source counts. Existing links remain usable.
+
 Remove only the Wiki schedule when needed:
 
 ```powershell

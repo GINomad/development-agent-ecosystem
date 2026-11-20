@@ -27,6 +27,9 @@ Export-ModuleMember -Function Export-WikiChatArtifacts
  Remove-Item Env:WIKI_CHAT_ONLY_MAP_SEEN -ErrorAction SilentlyContinue
  $first=& (Join-Path $repo 'scripts/Invoke-WikiCurator.ps1') -ConfigPath $cp;if($first.status-ne'succeeded'-or$first.pages-ne1){throw 'Fresh feature generation failed.'};$fresh=$first.runId;if($env:WIKI_CHAT_ONLY_MAP_SEEN-ne'1'){throw 'Chat-only evidence shard did not exercise its mapping phase.'}
  $cfg.knowledge.wiki|Add-Member -NotePropertyName useElevatedFallback -NotePropertyValue $true -Force;J $cp $cfg
+ $published=Get-Content (Join-Path $cfg.runtime.stateRoot ('wiki/generations/'+$fresh+'/index.json')) -Raw|ConvertFrom-Json
+ $publishedPage=Get-Content (Join-Path $cfg.runtime.stateRoot ('wiki/generations/'+$fresh+'/pages/'+$published.pages[0].id+'.json')) -Raw|ConvertFrom-Json
+ if($publishedPage.title-ne'Synthetic'-or$publishedPage.path-ne'Business/Synthetic'-or$publishedPage.category-ne'Business'-or$published.pages[0].path-ne$publishedPage.path){throw 'Writer relocated or renamed the feature outside the validated plan.'}
  Remove-Item Env:WIKI_EXPECT_ELEVATED;$env:WIKI_EXPECT_HOST_COMPAT='1'
  $hostRun=& (Join-Path $repo 'scripts/Invoke-WikiCurator.ps1') -ConfigPath $cp
  $hostManifest=Get-Content (Join-Path $cfg.runtime.stateRoot ('wiki/.staging-'+$hostRun.runId+'/input/manifest.json')) -Raw|ConvertFrom-Json
