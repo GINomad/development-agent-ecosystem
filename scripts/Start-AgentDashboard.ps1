@@ -38,7 +38,7 @@ function Send-Bytes {
     $Response.Headers['Cache-Control'] = 'no-store'
     $Response.Headers['X-Content-Type-Options'] = 'nosniff'
     $Response.Headers['Referrer-Policy'] = 'no-referrer'
-    $Response.Headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"
+    $Response.Headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"
     $Response.OutputStream.Write($Bytes, 0, $Bytes.Length)
     $Response.OutputStream.Close()
 }

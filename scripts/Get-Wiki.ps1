@@ -4,6 +4,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 if(-not $ConfigPath){$ConfigPath=Join-Path (Split-Path -Parent $PSScriptRoot) 'config/agents.json'}
 Import-Module (Join-Path $PSScriptRoot 'AgentEcosystem.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'WikiGeneration.psm1') -Force
 $config=Get-EcosystemConfig -ConfigPath $ConfigPath -CodexHome $CodexHome
 $policy=$config.knowledge.wiki;if(-not $policy -or -not [bool]$policy.enabled){return [pscustomobject]@{enabled=$false;pages=@()}}
 $root=Resolve-EcosystemPath -Value ([string]$policy.outputRoot) -Config $config -CodexHome $CodexHome
@@ -17,6 +18,10 @@ $index=Get-Content $indexPath -Raw -Encoding UTF8|ConvertFrom-Json
 $allowed=@($config.projects|Where-Object enabled|ForEach-Object{[string]$_.id})+@('global')
 if($ProjectId -and $ProjectId -notin $allowed){throw 'Project is not enabled or does not exist.'}
 $pages=@($index.pages|Where-Object{[string]$_.projectId -in $allowed -and (-not $ProjectId -or [string]$_.projectId -eq $ProjectId)})
+if(-not$MediaId){foreach($summary in $pages){
+    $location=Resolve-WikiPageLocation -Path ([string]$summary.path) -Category ([string]$summary.category) -Title ([string]$summary.title) -ProjectId ([string]$summary.projectId)
+    $summary.path=$location.path;$summary.category=$location.category
+}}
 if($MediaId){
     $relative='media/'+$MediaId;$declared=$null
     foreach($summary in $pages){$safe=(([string]$summary.id-replace'[^A-Za-z0-9._-]','-').Trim('-')).ToLowerInvariant();$document=Get-Content -LiteralPath (Join-Path $current ('pages/'+$safe+'.json')) -Raw -Encoding UTF8|ConvertFrom-Json
@@ -35,5 +40,5 @@ if($MediaId){
     return [pscustomobject]@{Bytes=$data;ContentType=$mime}
 }
 $runPath=Join-Path $root 'wiki-run.json';$run=if(Test-Path -LiteralPath $runPath){Get-Content $runPath -Raw -Encoding UTF8|ConvertFrom-Json}else{$null}
-if($Id){$summary=@($pages|Where-Object{[string]$_.id -eq $Id}|Select-Object -First 1);if(-not $summary.Count){throw 'Wiki page was not found in the selected project.'};$safe=(([string]$summary[0].id -replace '[^A-Za-z0-9._-]','-').Trim('-')).ToLowerInvariant();$pagePath=Join-Path $current ('pages/'+$safe+'.json');if(-not(Test-Path -LiteralPath $pagePath)){throw 'Wiki page content is missing.'};$page=Get-Content $pagePath -Raw -Encoding UTF8|ConvertFrom-Json;return [pscustomobject]@{schemaVersion=$index.schemaVersion;generatedAtUtc=$index.generatedAtUtc;runId=$index.runId;run=$run;schedule=$index.schedule;projects=$configuredProjects;categories=@($pages|ForEach-Object category|Sort-Object -Unique);page=$page;coverage=$index.coverage}}
+if($Id){$summary=@($pages|Where-Object{[string]$_.id -eq $Id}|Select-Object -First 1);if(-not $summary.Count){throw 'Wiki page was not found in the selected project.'};$safe=(([string]$summary[0].id -replace '[^A-Za-z0-9._-]','-').Trim('-')).ToLowerInvariant();$pagePath=Join-Path $current ('pages/'+$safe+'.json');if(-not(Test-Path -LiteralPath $pagePath)){throw 'Wiki page content is missing.'};$page=Get-Content $pagePath -Raw -Encoding UTF8|ConvertFrom-Json;$page.path=$summary[0].path;$page.category=$summary[0].category;return [pscustomobject]@{schemaVersion=$index.schemaVersion;generatedAtUtc=$index.generatedAtUtc;runId=$index.runId;run=$run;schedule=$index.schedule;projects=$configuredProjects;categories=@($pages|ForEach-Object category|Sort-Object -Unique);page=$page;coverage=$index.coverage}}
 [pscustomobject]@{schemaVersion=$index.schemaVersion;generatedAtUtc=$index.generatedAtUtc;runId=$index.runId;run=$run;schedule=$index.schedule;projects=$configuredProjects;categories=@($pages|ForEach-Object category|Sort-Object -Unique);pages=$pages;coverage=$index.coverage}
