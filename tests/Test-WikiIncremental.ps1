@@ -70,11 +70,28 @@ else{
 '@
     [IO.File]::WriteAllText((Join-Path $repo 'scripts/Invoke-GuardedCodex.ps1'),$mock)
     [IO.File]::WriteAllText((Join-Path $repo 'scripts/WikiChatArtifacts.psm1'),@'
-function Export-WikiChatArtifacts {Get-Content -LiteralPath $env:WIKI_INC_ARTIFACTS -Raw|ConvertFrom-Json|ForEach-Object{$_}}
+function Export-WikiChatArtifacts {
+    Get-Content -LiteralPath $env:WIKI_INC_ARTIFACTS -Raw|ConvertFrom-Json|ForEach-Object{
+        # The real collector emits nested hashtables; retained JSON snapshots
+        # deserialize them as PSCustomObjects. Both must compare identically.
+        $_.projectBinding=@{kind=$_.projectBinding.kind;workspace='fixture';threadId=$_.threadId}
+        $_
+    }
+}
 Export-ModuleMember -Function Export-WikiChatArtifacts
 '@)
     Source 'kn-a' 'A';Source 'kn-b' 'B';Chat 'a' 'A' 'PRIVATE-UNCHANGED-CHAT'
     $first=RunWiki;Assert ($first.pages-eq2-and$first.refresh.mode-eq'full') 'Initial bootstrap did not publish two pages.'
+    $publishedCheckpoint=ReadJ (Join-Path $wiki ('generations/'+$first.runId+'/source-checkpoint.json'))
+    Assert ($publishedCheckpoint.sources.artifacts[0].projectBinding.kind-eq'fixture'-and$publishedCheckpoint.sources.artifacts[0].projectBinding.workspace-eq'fixture') 'Fresh collector dictionary metadata was lost from the checkpoint.'
+    Import-Module (Join-Path $repo 'scripts/WikiIncremental.psm1') -Force
+    $referenceFixture=$script:artifacts[0]|Select-Object *
+    $referenceFixture.sourceIds=@(@{id='kn-a';version=1;fingerprint='v1'},@{id='kn-b';version=1;fingerprint='v1'})
+    $dictionaryCheckpoint=New-WikiSourceCheckpoint @() @($referenceFixture)
+    $referenceFixture.projectBinding=[pscustomobject]$referenceFixture.projectBinding
+    $referenceFixture.sourceIds=@([pscustomobject][ordered]@{fingerprint='v1';version=1;id='kn-b'},[pscustomobject][ordered]@{version=1;id='kn-a';fingerprint='v1'})
+    $objectCheckpoint=New-WikiSourceCheckpoint @() @($referenceFixture)
+    Assert (@((Compare-WikiSourceCheckpoint $dictionaryCheckpoint $objectCheckpoint).artifacts.dirty).Count-eq0) 'Reference key order, reference order or dictionary/object shape produced false changes.'
     # Upgrade an existing schema-3 publication which predates durable checkpoints.
     $firstRoot=Join-Path $wiki ('generations/'+$first.runId)
     $legacyIndex=ReadJ (Join-Path $firstRoot 'index.json');$legacyIndex.PSObject.Properties.Remove('sourceCheckpointSha256');J (Join-Path $firstRoot 'index.json') $legacyIndex
