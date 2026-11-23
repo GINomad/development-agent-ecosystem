@@ -3116,6 +3116,8 @@ Add-Check -Name 'agent-token-usage' -Detail 'Per-task iteration/agent usage, act
 & (Join-Path $root 'tests/Test-WikiCurator.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
 & (Join-Path $root 'tests/Test-WikiGeneration.ps1') -OutputRoot $OutputRoot | Out-Null
 & (Join-Path $root 'tests/Test-WikiResume.ps1') -OutputRoot $OutputRoot | Out-Null
+& (Join-Path $root 'tests/Test-WikiIncremental.ps1') -OutputRoot $OutputRoot | Out-Null
+Add-Check -Name 'wiki-incremental-refresh' -Detail 'Version/hash delta, unchanged zero-model byte reuse, affected feature updates, removed evidence, atomic checkpoint, frozen resume and durable baseline integrity'
 & (Join-Path $root 'tests/Test-WikiChatArtifacts.ps1') | Out-Null
 & (Join-Path $root 'tests/Test-WikiMedia.ps1') -ConfigPath $ConfigPath | Out-Null
 & (Join-Path $root 'tests/Test-WikiSchedule.ps1') -OutputRoot $OutputRoot | Out-Null

@@ -32,7 +32,7 @@ The reader supports headings, emphasis, code, nested lists, block quotations, ta
 
 ## Wiki Curator agent
 
-`wiki_curator` is a separate background documentation role. It reads a complete immutable catalog snapshot, synthesizes pages from the full record content, and reports coverage. It uses the existing configured Codex CLI authentication and model configuration. It does not join the normal product delivery sequence or change source knowledge, products, tasks, or delivery approvals.
+`wiki_curator` is a separate background documentation role. It maintains an immutable local source snapshot and reports complete coverage, while sending the model only new/revised evidence and affected document context after the initial publication. It uses the existing configured Codex CLI authentication and model configuration. It does not join the normal product delivery sequence or change source knowledge, products, tasks, or delivery approvals.
 
 Wiki v2 plans documentation by project feature before it generates pages. A feature may use evidence from several Knowledge categories and bounded synthesis shards, but it publishes one narrative page with a stable feature ID. The plan persists feature aliases and immutable dependency hashes so unchanged features can be reused after an interrupted run while affected features regenerate. Category and keyword matches only form candidates; the curator must review supplied evidence before membership is published.
 
@@ -69,12 +69,26 @@ After the model destination for private source data is authorized and the first 
 Enable-ScheduledTask -TaskName 'Development Ecosystem - Wiki Curator'
 ```
 
-Run a full update immediately, or check whether a weekly update is due:
+Run an incremental update immediately, or check whether a weekly update is due:
 
 ```powershell
 .\scripts\Invoke-WikiCurator.ps1
 .\scripts\Invoke-WikiCurator.ps1 -DueOnly
 ```
+
+The first publication reads the complete corpus once. Subsequent manual and weekly runs compare source versions, fingerprints, status/project metadata and immutable chat/media hashes with the **last successfully published generation**. Added or revised evidence is classified using requirements analysis and the existing feature directory. It extends the matching capability document or creates a new feature page. Only affected documents receive the previous readable page plus changed evidence; unchanged raw records and chat texts are not sent to the model again. Unaffected page files are copied byte for byte. If nothing changed, there are **zero model calls**. Local catalog/snapshot enumeration still occurs to detect additions, edits and removals; it does not consume model tokens.
+
+The checkpoint lives in `generations/<runId>/source-checkpoint.json`, with validated page and plan hashes, and becomes current only through the existing atomic publication pointer. A failed run cannot advance it or hide unprocessed changes. Removed evidence is withdrawn from page bindings; affected pages are revised and features with no remaining evidence are retired from the new generation. Earlier published generations remain available as history. Explicit exclusions retain their reasons until the corresponding evidence changes. This uses fingerprints rather than a wall-clock cutoff, so backdated additions and edits are detected too.
+
+The first incremental run after upgrading an existing installation bootstraps its checkpoint from the retained immutable input snapshot of the published generation. If that baseline is missing or corrupt, the runner stops with an error instead of silently paying for a complete rebuild. Once a new checkpoint is published, staging retention no longer affects future incremental scans. Run metadata and the index's `refresh` field report the mode, baseline, source delta, reused/written pages and retired features.
+
+A complete editorial rebuild remains an explicit operator choice:
+
+```powershell
+.\scripts\Invoke-WikiCurator.ps1 -FullRebuild
+```
+
+Prompt/model changes invalidate matching stage caches within a resumed run; they do not automatically rewrite every unchanged published document. Use `-FullRebuild` when intentionally applying a new editorial policy across the whole corpus. It cannot be combined with `-ResumeFromRunId`. An incremental resume uses its frozen source snapshot and pinned publication baseline, reuses validated completed stages, and refuses to overwrite a baseline that another successful run has advanced. Evidence arriving after that frozen snapshot is picked up on the next fresh incremental scan. Legacy retained full runs continue in full mode when resumed.
 
 Inspect the published index or an individual page:
 
@@ -90,7 +104,7 @@ Scripts accept `-ConfigPath` and `-CodexHome` for an alternate installation. The
 
 The Wiki page shows the current processing or failure state and the time of the last successful publication. Run metadata and guarded model logs stay under the Wiki runtime root. Inspect the failed group and guard artifact before rerunning; do not edit source entry versions or invent references to satisfy coverage. Scheduled checks hold a failed weekly run for attention instead of repeatedly submitting the same data. To continue a retained run, use `Invoke-WikiCurator.ps1 -ResumeFromRunId <32-character-run-id>` with the `runId` from `wiki-run.json`.
 
-The host saves the complete source and project-scoped chat snapshot before starting the model. Discovery reads bounded evidence shards and the repository's actual requirements-analysis skill; a project reducer merges their semantic findings into a persisted feature plan. Small features are written directly from their evidence. Large features first produce cited internal notes, then one feature document. Execution shards are never published as separate pages. Feature IDs include a project namespace, and published page IDs derive from the feature ID.
+The host saves the complete local source and project-scoped chat snapshot before starting the model. Discovery reads bounded evidence shards and the repository's actual requirements-analysis skill; a project reducer merges their semantic findings into a persisted feature plan. In incremental mode these shards contain only changed evidence, and the reducer emits a validated patch to the existing feature plan. Small deltas are written directly from their evidence and previous document. Large deltas first produce cited internal notes, then one updated feature document. Execution shards are never published as separate pages. Feature IDs include a project namespace, and published page IDs derive from the feature ID.
 
 Resume verifies the saved record bytes, chat text hashes and selected media, then reuses discovery, planning, map and writing stages only when their immutable inputs, prompts, skill, model, output hashes, coverage and citations still match. The original prior-feature map is pinned for the interrupted run. It generates remaining stages into new staging and publishes the complete result atomically. The five most recent staging directories are retained. A successful receipt uses the completion period, including when a manual run crosses Friday's cutoff. Knowledge and chat coverage are reported separately, with explicit reasons for unclassified inputs.
 
@@ -103,7 +117,7 @@ Microsoft Store PowerShell application aliases cannot reliably run under a sandb
 
 An operator may explicitly opt only the Wiki curator into the existing host-compatible policy with `knowledge.wiki.useElevatedFallback: true` (absent/false by default). This requires `runtime.elevatedFallback.enabled`, its `danger-full-access` sandbox mode, and `requiresDashboardApproval: false`; a dashboard-bound approval policy is never silently bypassed. The model then runs as the signed-in Windows user without the Codex OS sandbox, using the existing OS-policy compatibility instructions. Windows security products and user permissions remain authoritative. Other agents and global Codex settings are unchanged. Evidence, coverage, citation and output validation remain mandatory; the host also rechecks the retained source-record, chat-bundle and screenshot hashes before publication. Changing only the execution profile can reuse completed, revalidated documentation stages.
 
-Focused checks include `tests/Test-WikiCurator.ps1`, `tests/Test-WikiGeneration.ps1`, `tests/Test-WikiResume.ps1`, and `node --test tests/dashboard-wiki.test.cjs`. The normal complete ecosystem validation remains `scripts/Test-AgentEcosystem.ps1`. Browser acceptance includes first-generation loading, project navigation, reading, immutable source links, cancellation of stale page loads, and mobile layouts.
+Focused checks include `tests/Test-WikiCurator.ps1`, `tests/Test-WikiGeneration.ps1`, `tests/Test-WikiResume.ps1`, `tests/Test-WikiIncremental.ps1`, and `node --test tests/dashboard-wiki.test.cjs`. The normal complete ecosystem validation remains `scripts/Test-AgentEcosystem.ps1`. Browser acceptance includes first-generation loading, project navigation, reading, immutable source links, cancellation of stale page loads, and mobile layouts.
 
 The reader fetches published screenshots through the authenticated media API and renders local blob URLs. The dashboard content security policy permits same-origin and blob images; external image origins remain blocked. Browser acceptance must verify decoded image dimensions, since a valid media hash and HTTP response alone do not prove that a screenshot is visible.
 
