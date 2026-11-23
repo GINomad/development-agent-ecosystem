@@ -26,7 +26,7 @@ try {
     [IO.File]::WriteAllText((Join-Path $cfg.runtime.stateRoot 'wiki/last-scheduled-run.json'),('{"periodDate":"'+$period.ToString('yyyy-MM-dd')+'"}'),(New-Object Text.UTF8Encoding($false)))
     $dueOnly=& (Join-Path $root 'scripts/Invoke-WikiCurator.ps1') -DueOnly -ConfigPath $testConfig -CodexHome $CodexHome;if($dueOnly.status -ne 'already-ran' -or $dueOnly.periodDate -ne $period.ToString('yyyy-MM-dd')){throw 'Wiki due-only execution did not honor the weekly receipt.'}
     Remove-Item -LiteralPath (Join-Path $cfg.runtime.stateRoot 'wiki/last-scheduled-run.json') -Force
-    foreach($status in @('failed','running')){
+    foreach($status in @('failed','running','interrupted')){
         [IO.File]::WriteAllText((Join-Path $cfg.runtime.stateRoot 'wiki/wiki-run.json'),(@{status=$status;runId=('a'*32);periodDate=$period.ToString('yyyy-MM-dd');error='interrupted fixture'}|ConvertTo-Json),(New-Object Text.UTF8Encoding($false)))
         $held=& (Join-Path $root 'scripts/Invoke-WikiCurator.ps1') -DueOnly -ConfigPath $testConfig -CodexHome $CodexHome
         if($held.status-ne'needs-attention'-or$held.resumeFromRunId-ne('a'*32)){throw 'Scheduled Wiki retried a failed or interrupted weekly run.'}

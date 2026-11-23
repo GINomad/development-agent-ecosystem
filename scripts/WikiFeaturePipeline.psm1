@@ -33,39 +33,72 @@ function Invoke-WikiFeatureStage {
 }
 function Invoke-WikiFeaturePipeline {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$Staging,[Parameter(Mandatory)][object[]]$Entries,[Parameter(Mandatory)][hashtable]$Records,[object[]]$Artifacts=@(),[Parameter(Mandatory)][string[]]$ProjectIds,[Parameter(Mandatory)][string]$PlannerPrompt,[Parameter(Mandatory)][string]$CuratorPrompt,[Parameter(Mandatory)][string]$RequirementsSkill,[Parameter(Mandatory)][string]$PlanningContract,[Parameter(Mandatory)][string]$WriterContract,[Parameter(Mandatory)][scriptblock]$InvokeModel,[scriptblock]$Progress,[string]$CacheRoot,[object[]]$PreviousFeatures=@())
-    $features=[Collections.Generic.List[object]]::new();$assignments=[Collections.Generic.List[object]]::new();$unclassified=[Collections.Generic.List[object]]::new();$artifactExcluded=[Collections.Generic.List[object]]::new();$pages=[Collections.Generic.List[object]]::new();$reused=0;$step=0;$written=0;$snapshot=Join-Path $Staging 'input'
-    foreach($project in @($Entries|ForEach-Object projectId|Sort-Object -Unique)){
+    param([Parameter(Mandatory)][string]$Staging,[Parameter(Mandatory)][object[]]$Entries,[Parameter(Mandatory)][hashtable]$Records,[object[]]$Artifacts=@(),[Parameter(Mandatory)][string[]]$ProjectIds,[Parameter(Mandatory)][string]$PlannerPrompt,[Parameter(Mandatory)][string]$CuratorPrompt,[Parameter(Mandatory)][string]$RequirementsSkill,[Parameter(Mandatory)][string]$PlanningContract,[Parameter(Mandatory)][string]$WriterContract,[Parameter(Mandatory)][scriptblock]$InvokeModel,[scriptblock]$Progress,[string]$CacheRoot,[object[]]$PreviousFeatures=@(),$Baseline,$Delta,[string]$IncrementalPrompt)
+    $features=[Collections.Generic.List[object]]::new();$assignments=[Collections.Generic.List[object]]::new();$unclassified=[Collections.Generic.List[object]]::new();$artifactExcluded=[Collections.Generic.List[object]]::new();$pages=[Collections.Generic.List[object]]::new();$reused=0;$step=0;$written=0;$modelCalls=0;$artifactAssignments=@();$reusedPageFiles=@();$patches=@();$allEntries=$Entries;$allArtifacts=$Artifacts;$snapshot=Join-Path $Staging 'input'
+    if($Baseline){
+        $Entries=@($allEntries|Where-Object{[string]$_.id-in@($Delta.knowledge.added)+@($Delta.knowledge.changed)})
+        $Artifacts=@($allArtifacts|Where-Object{[string]$_.artifactId-in@($Delta.artifacts.added)+@($Delta.artifacts.changed)})
+        $PlannerPrompt=$IncrementalPrompt
+    }
+    foreach($project in @(@($Entries|ForEach-Object projectId)+@($Artifacts|ForEach-Object projectId)|Sort-Object -Unique)){
         $projectEntries=@($Entries|Where-Object projectId -eq $project);$projectArtifacts=@($Artifacts|Where-Object projectId -eq $project);$fragments=[Collections.Generic.List[object]]::new()
         foreach($shard in @(Split-WikiFeatureEvidence $projectEntries $Records $projectArtifacts)){
             $step++;$r=Join-Path $Staging ('planning/'+$project+'/shard-'+$shard.number);$input=Join-Path $r 'input';Copy-WikiFeatureInputs $input @($shard.entries) $Records @($shard.artifacts) $snapshot
-            Write-WikiFeatureJson (Join-Path $input 'manifest.json') ([ordered]@{phase='feature-discovery';projectId=$project;entries=@($shard.entries);artifacts=@($shard.artifacts)})
+            Write-WikiFeatureJson (Join-Path $input 'manifest.json') ([ordered]@{phase='feature-discovery';incremental=[bool]$Baseline;projectId=$project;entries=@($shard.entries);artifacts=@($shard.artifacts);existingFeatures=@($PreviousFeatures|Where-Object{[string]$_.projectId-eq$project-or$project-eq'global'}|Select-Object featureId,projectId,title,path,aliases)})
             if($Progress){& $Progress 'planning' $step 0}
             $validate={param($out)$p=Join-Path $out 'fragment.json';Assert-WikiFeaturePlain $p;$v=Read-WikiFeatureJson $p;if([string]$v.projectId-ne$project-or(Get-Item $p).Length-gt64KB){throw 'Invalid/oversized discovery fragment.'};$v}
             $result=Invoke-WikiFeatureStage -Phase 'feature-discovery' -Root $r -Staging $Staging -CacheRoot $CacheRoot -Prompt ($PlannerPrompt+"`n`nApply this requirements analysis skill:`n"+$RequirementsSkill+"`n`nRead complete supplied records/artifact texts and inspect relevant supplied screenshots. Write output/fragment.json with projectId, semantic candidate features, exact source/artifact IDs and short cited descriptions of rules, chronology, conflicts and questions. Maximum64KiB. These are internal fragments, never published pages.") -Contract $PlanningContract -InvokeModel $InvokeModel -Validate $validate -Files @('fragment.json')
-            if($result.reused){$reused++};$fragments.Add($result.value)
+            if($result.reused){$reused++}else{$modelCalls++};$fragments.Add($result.value)
         }
         $r=Join-Path $Staging ('planning/'+$project+'/reduce');$input=Join-Path $r 'input'
-        Write-WikiFeatureJson (Join-Path $input 'manifest.json') ([ordered]@{phase='feature-reduce';projectId=$project;entries=$projectEntries;artifacts=@($projectArtifacts|Select-Object artifactId,title,sha256,capturedAt,threadId);fragments=@($fragments);previousFeatures=@($PreviousFeatures|Where-Object projectId -eq $project);contractSha256=$PlanningContract})
-        $validate={param($out)$raw=Read-WikiFeatureJson (Join-Path $out 'feature-plan.json');$plan=Read-ValidatedWikiFeaturePlan -Plan $raw -Entries $projectEntries -Artifacts $projectArtifacts -ProjectIds @($project) -PreviousFeatures @($PreviousFeatures) -ContractSha256 $PlanningContract;Assert-WikiFeatureArtifactCoverage $raw $projectArtifacts|Out-Null;$plan}
+        Write-WikiFeatureJson (Join-Path $input 'manifest.json') ([ordered]@{phase='feature-reduce';projectId=$project;entries=$projectEntries;artifacts=@($projectArtifacts|Select-Object artifactId,title,sha256,capturedAt,threadId);fragments=@($fragments);previousFeatures=@($PreviousFeatures|Where-Object{[string]$_.projectId-eq$project-or$project-eq'global'});incremental=[bool]$Baseline;contractSha256=$PlanningContract})
+        $validationPrevious=@();$validationProjects=@($project);if(-not$Baseline){$validationPrevious=$PreviousFeatures}else{$validationProjects=$ProjectIds}
+        $validate={param($out)$raw=Read-WikiFeatureJson (Join-Path $out 'feature-plan.json');$plan=Read-ValidatedWikiFeaturePlan -Plan $raw -Entries $projectEntries -Artifacts $projectArtifacts -ProjectIds $validationProjects -PreviousFeatures $validationPrevious -ContractSha256 $PlanningContract;Assert-WikiFeatureArtifactCoverage $raw $projectArtifacts|Out-Null;$plan}
         $result=Invoke-WikiFeatureStage -Phase 'feature-reduce' -Root $r -Staging $Staging -CacheRoot $CacheRoot -Prompt ($PlannerPrompt+"`n`nRead ALL semantic fragments in input/manifest.json. Merge sources across categories into coherent feature docs: e.g. one Sync mode feature per project, Insurance, Taxes, Collections as distinct features. Preserve other documented domains. Reuse stable previous feature IDs and aliases. Write output/feature-plan.json with features and primary knowledge coverage. Include artifactCoverage:{assignments:[{artifactId,featureId}],unclassified:[{artifactId,reason}]}, accounting for EVERY artifact exactly once. Sources may support several features. Do not invent facts absent from fragments.") -Contract $PlanningContract -InvokeModel $InvokeModel -Validate $validate -Files @('feature-plan.json')
-        if($result.reused){$reused++};$plan=$result.value;$raw=Read-WikiFeatureJson (Join-Path $r 'output/feature-plan.json');$primary=@{};$ac=Get-WikiFeatureProperty $raw 'artifactCoverage'
+        if($result.reused){$reused++}else{$modelCalls++};$plan=$result.value;$raw=Read-WikiFeatureJson (Join-Path $r 'output/feature-plan.json');$primary=@{};$ac=Get-WikiFeatureProperty $raw 'artifactCoverage'
         foreach($a in @(Get-WikiFeatureProperty $ac 'assignments' @())){$found=@($plan.features|Where-Object featureId -eq $a.featureId);if($primary.ContainsKey([string]$a.artifactId)-or$found.Count-ne1-or[string]$a.artifactId-notin$found[0].artifactIds){throw 'Invalid chat artifact assignment.'};$primary[[string]$a.artifactId]=$a.featureId}
         foreach($a in @(Get-WikiFeatureProperty $ac 'unclassified' @())){if($primary.ContainsKey([string]$a.artifactId)-or[string]$a.artifactId-notin@($projectArtifacts.artifactId)-or[string]::IsNullOrWhiteSpace([string]$a.reason)){throw 'Invalid excluded chat artifact.'};$primary[[string]$a.artifactId]='unclassified';$artifactExcluded.Add($a)}
         if(@($projectArtifacts|Where-Object{-not$primary.ContainsKey([string]$_.artifactId)}).Count){throw 'Chat artifact coverage is incomplete.'}
-        foreach($f in $plan.features){$features.Add($f)};foreach($a in $plan.coverage.assignments){$assignments.Add($a)};foreach($a in $plan.coverage.unclassified){$unclassified.Add($a)}
+        if($Baseline){$patches+=@($raw)}else{
+            foreach($f in $plan.features){$features.Add($f)};foreach($a in $plan.coverage.assignments){$assignments.Add($a)};foreach($a in $plan.coverage.unclassified){$unclassified.Add($a)}
+            $artifactAssignments+=@($ac.assignments)
+        }
+    }
+    if($Baseline){
+        $merged=Merge-WikiIncrementalPlan -Baseline $Baseline -Delta $Delta -Patches $patches -Entries $allEntries -Artifacts $allArtifacts -ProjectIds $ProjectIds -Contract $PlanningContract
+        Assert-WikiFeatureArtifactCoverage $merged.plan $allArtifacts|Out-Null
+        $features.Clear();foreach($f in @($merged.plan.features)){$features.Add($f)}
+        $assignments.Clear();foreach($a in @($merged.plan.coverage.assignments)){$assignments.Add($a)}
+        $unclassified.Clear();foreach($a in @($merged.plan.coverage.unclassified)){$unclassified.Add($a)}
+        $artifactExcluded.Clear();foreach($a in @($merged.plan.artifactCoverage.unclassified)){$artifactExcluded.Add($a)}
+        $artifactAssignments=@($merged.plan.artifactCoverage.assignments)
+        $Entries=$allEntries;$Artifacts=$allArtifacts
     }
     foreach($feature in @($features|Sort-Object projectId,featureId)){
-        $fe=@($Entries|Where-Object{[string]$_.id-in$feature.sourceIds});$fa=@($Artifacts|Where-Object{[string]$_.artifactId-in$feature.artifactIds});$shards=@(Split-WikiFeatureEvidence $fe $Records $fa);$notes=[Collections.Generic.List[object]]::new();$fr=Join-Path $Staging ('features/f-'+(Get-WikiFeatureHash ([string]$feature.featureId)).Substring(0,12))
+        $previousPage=$null
+        if($Baseline){
+            $previousPage=@($Baseline.pages|Where-Object featureId -eq $feature.featureId|Select-Object -First 1)
+            if([string]$feature.featureId-notin$merged.affectedFeatureIds){
+                if($previousPage.Count-ne1){throw 'Missing unchanged Wiki page.'}
+                $relative='pages/'+[string]$previousPage[0].id+'.json'
+                $binding=@($Baseline.files|Where-Object path -eq $relative)
+                if($binding.Count-ne1){throw 'Missing unchanged page hash.'}
+                $source=Join-Path (Split-Path -Parent $Staging) ('generations/'+[string]$Baseline.runId+'/'+$relative)
+                if((Get-FileHash -LiteralPath $source).Hash-ne[string]$binding[0].sha256){throw 'Unchanged Wiki page hash mismatch.'}
+                $pages.Add((Read-WikiFeatureJson $source));$reusedPageFiles+=@([pscustomobject]@{id=$previousPage[0].id;source=$source;sha256=$binding[0].sha256});continue
+            }
+            $previousPage=if($previousPage.Count){$previousPage[0]}else{$null}
+        }
+        $fe=@($Entries|Where-Object{[string]$_.id-in$feature.sourceIds});$fa=@($Artifacts|Where-Object{[string]$_.artifactId-in$feature.artifactIds});$changedEntries=if($Baseline){@($fe|Where-Object{[string]$_.id-in$Delta.knowledge.dirty})}else{$fe};$changedArtifacts=if($Baseline){@($fa|Where-Object{[string]$_.artifactId-in$Delta.artifacts.dirty})}else{$fa};$shards=@(Split-WikiFeatureEvidence $changedEntries $Records $changedArtifacts);$notes=[Collections.Generic.List[object]]::new();$fr=Join-Path $Staging ('features/f-'+(Get-WikiFeatureHash ([string]$feature.featureId)).Substring(0,12))
         if($shards.Count-gt1){foreach($shard in $shards){
             $r=Join-Path $fr ('map-'+$shard.number);$input=Join-Path $r 'input';Copy-WikiFeatureInputs $input @($shard.entries) $Records @($shard.artifacts) $snapshot
             Write-WikiFeatureJson (Join-Path $input 'manifest.json') ([ordered]@{phase='feature-map';feature=$feature;entries=@($shard.entries);artifacts=@($shard.artifacts)})
             $validate={param($out)$p=Join-Path $out 'notes.json';Assert-WikiFeaturePlain $p;if((Get-Item $p).Length-gt64KB){throw 'Feature notes exceed limit.'};Read-WikiFeatureJson $p}
             $result=Invoke-WikiFeatureStage -Phase 'feature-map' -Root $r -Staging $Staging -CacheRoot $CacheRoot -Prompt ($CuratorPrompt+"`n`nWrite only output/notes.json: concise cited textual evidence, scenarios/rules, chronology, contradictions, questions and useful diagram relationships from these inputs. Inspect relevant screenshots. Maximum64KiB. Notes are internal only.") -Contract $WriterContract -InvokeModel $InvokeModel -Validate $validate -Files @('notes.json')
-            if($result.reused){$reused++};$notes.Add($result.value)
+            if($result.reused){$reused++}else{$modelCalls++};$notes.Add($result.value)
         }}
-        $r=Join-Path $fr 'reduce';$input=Join-Path $r 'input';if($shards.Count-eq1){Copy-WikiFeatureInputs $input $fe $Records $fa $snapshot};$ab=if($shards.Count-eq1){$fa}else{@($fa|Select-Object artifactId,title,sha256,threadId,capturedAt,media)}
-        Write-WikiFeatureJson (Join-Path $input 'manifest.json') ([ordered]@{phase='feature-page';feature=$feature;entries=$fe;artifacts=$ab;notes=@($notes)})
+        $r=Join-Path $fr 'reduce';$input=Join-Path $r 'input';if($shards.Count-eq1){Copy-WikiFeatureInputs $input $changedEntries $Records $changedArtifacts $snapshot};$ab=@(if($shards.Count-eq1-and-not$Baseline){$fa}else{$fa|Select-Object artifactId,title,sha256,threadId,capturedAt,media})
+        Write-WikiFeatureJson (Join-Path $input 'manifest.json') ([ordered]@{phase='feature-page';feature=$feature;entries=$fe;artifacts=$ab;notes=@($notes);incremental=[bool]$Baseline;previousPage=$previousPage;changedEntryIds=@($changedEntries|ForEach-Object id);changedArtifacts=$(if($shards.Count-eq1){@($changedArtifacts)}else{@()});removedSourceIds=$(if($previousPage){@($previousPage.sourceIds|Where-Object{$_-notin$feature.sourceIds})}else{@()});removedArtifactIds=$(if($previousPage){@($previousPage.artifactIds|Where-Object{$_-notin$feature.artifactIds})}else{@()})})
         $pageId=$feature.featureId+'-documentation'
         $validate={param($out)
             $v=Read-ValidatedWikiBatch -OutputRoot $out -Entries $fe -Artifacts $fa -ProjectIds @($feature.projectId) -PageIdPrefix ($feature.featureId+'-');if($v.pages.Count-ne1){throw 'Feature needs exactly one documentation page.'};$page=$v.pages[0];if($page.id-ne$pageId){throw 'Feature page ID is not stable.'}
@@ -77,9 +110,9 @@ function Invoke-WikiFeaturePipeline {
             if(@($feature.artifactIds|Where-Object{$_-notin$ids}).Count){throw 'Feature page omitted planned artifacts.'}
             $media=@();foreach($selected in @(Get-WikiFeatureProperty $raw 'media' @())){$matches=@($fa|ForEach-Object{$a=$_;foreach($m in @($a.media)){if([string]$m.sha256-eq[string]$selected.sha256-and[string]$a.artifactId-in$ids){[pscustomobject]@{sha256=$m.sha256;mimeType=$m.mimeType;bytes=$m.bytes;relativePath=$m.relativePath;caption=[string](Get-WikiFeatureProperty $selected 'caption' $m.caption);artifactId=$a.artifactId}}}});if(-not$matches.Count){throw 'Page introduced unknown or uncited media.'};$media+=@($matches[0])};$page|Add-Member -NotePropertyName media -NotePropertyValue $media -Force;$page
         }
-        $result=Invoke-WikiFeatureStage -Phase 'feature-page' -Root $r -Staging $Staging -CacheRoot $CacheRoot -Prompt ($CuratorPrompt+"`n`nRead input/manifest.json and supplied records/notes. Write ONE complete human-readable feature document, ID '$pageId', file output/pages/$pageId.json, plus output/coverage.json. Explain purpose, actors, scenarios, business rules, states, constraints and open questions in prose first, with optional supporting tables/diagrams/screenshots afterwards. Do not list source abstracts. Include all planned sourceIds, artifactIds used, selected media:[{sha256,caption}]. Artifact facts require exact chat-hash citations. Separate superseded decisions and proposed rules. Visuals only supplement relationships described in prose.") -Contract $WriterContract -InvokeModel $InvokeModel -Validate $validate -Files @('coverage.json',('pages/'+$pageId+'.json'))
-        if($result.reused){$reused++};$pages.Add($result.value);$written++;if($Progress){& $Progress 'writing' $written $features.Count}
+        $result=Invoke-WikiFeatureStage -Phase 'feature-page' -Root $r -Staging $Staging -CacheRoot $CacheRoot -Prompt ($CuratorPrompt+$(if($Baseline){"`n`nINCREMENTAL UPDATE: previousPage is the validated existing document, not new evidence. Only changed records and changedArtifacts (or their map notes) have raw bodies. Preserve supported unchanged content and exact current citations. Supersede or remove claims from revised/removed evidence; do not blindly append. Unchanged raw records are intentionally absent, not unavailable. Use manifest.entries/artifacts for complete current bindings. Never read other staging directories, the source catalog, external chats or unrelated files. Update this complete document only; for a new feature write a complete document from its delta evidence."}else{''})+"`n`nRead input/manifest.json and supplied records/notes. Write ONE complete human-readable feature document, ID '$pageId', file output/pages/$pageId.json, plus output/coverage.json. Explain purpose, actors, scenarios, business rules, states, constraints and open questions in prose first, with optional supporting tables/diagrams/screenshots afterwards. Do not list source abstracts. Include all planned sourceIds, artifactIds used, selected media:[{sha256,caption}]. Artifact facts require exact chat-hash citations. Separate superseded decisions and proposed rules. Visuals only supplement relationships described in prose.") -Contract $WriterContract -InvokeModel $InvokeModel -Validate $validate -Files @('coverage.json',('pages/'+$pageId+'.json'))
+        if($result.reused){$reused++}else{$modelCalls++};$pages.Add($result.value);$written++;if($Progress){& $Progress 'writing' $written $(if($Baseline){@($merged.affectedFeatureIds).Count}else{$features.Count})}
     }
-    [pscustomobject]@{features=@($features);pages=@($pages);assignments=@($assignments);unclassified=@($unclassified);artifactUnclassified=@($artifactExcluded);reusedStages=$reused}
+    [pscustomobject]@{features=@($features);pages=@($pages);assignments=@($assignments);unclassified=@($unclassified);artifactUnclassified=@($artifactExcluded);reusedStages=$reused;artifactAssignments=$artifactAssignments;reusedPageFiles=$reusedPageFiles;incrementalStats=$(if($Baseline){[pscustomobject]@{mode='incremental';modelCalls=$modelCalls;baselineRunId=$Baseline.runId;knowledge=$Delta.knowledge;artifacts=$Delta.artifacts;reusedPages=$reusedPageFiles.Count;writtenPages=$written;retiredFeatureIds=$merged.retiredFeatureIds}}else{[pscustomobject]@{mode='full';modelCalls=$modelCalls;writtenPages=$written;reusedPages=0}})}
 }
 Export-ModuleMember -Function Invoke-WikiFeaturePipeline

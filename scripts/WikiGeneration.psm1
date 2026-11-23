@@ -124,7 +124,7 @@ function Resolve-WikiPageLocation {
     [pscustomobject]@{path=(@($folders)+@($Title.Trim()))-join'/';category=$folders-join'/'}
 }
 function Read-ValidatedWikiFeaturePlan {
-    param([Parameter(Mandatory)]$Plan,[Parameter(Mandatory)][object[]]$Entries,[object[]]$Artifacts=@(),[Parameter(Mandatory)][string[]]$ProjectIds,[object[]]$PreviousFeatures=@(),[string]$ContractSha256='')
+    param([Parameter(Mandatory)]$Plan,[Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Entries,[object[]]$Artifacts=@(),[Parameter(Mandatory)][string[]]$ProjectIds,[object[]]$PreviousFeatures=@(),[string]$ContractSha256='')
     if($Plan -is [string]){$Plan=Get-WikiJson $Plan}
     if(-not $Plan.PSObject.Properties['features'] -or -not $Plan.PSObject.Properties['coverage']){throw 'Feature plan requires features and coverage.'}
     $known=@{};foreach($entry in $Entries){$known[[string]$entry.id]=$entry}

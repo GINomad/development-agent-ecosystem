@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$DueOnly,[ValidatePattern('^[a-f0-9]{32}$')][string]$ResumeFromRunId,[string]$ConfigPath,[string]$CodexHome)
+param([switch]$DueOnly,[switch]$FullRebuild,[ValidatePattern('^[a-f0-9]{32}$')][string]$ResumeFromRunId,[string]$ConfigPath,[string]$CodexHome)
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 if(-not $ConfigPath){$ConfigPath=Join-Path (Split-Path -Parent $PSScriptRoot) 'config/agents.json'}
@@ -7,6 +7,7 @@ Import-Module (Join-Path $PSScriptRoot 'AgentEcosystem.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'WikiGeneration.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'WikiChatArtifacts.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'WikiFeaturePipeline.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'WikiIncremental.psm1') -Force
 . (Join-Path $PSScriptRoot 'KnowledgeCatalog.ps1')
 
 function Get-WikiTimeZone([string]$Id){
@@ -46,8 +47,14 @@ function Resolve-WikiSandboxShellDirectory([string]$Executable){
 }
 function Remove-OldWikiStaging([string]$Root){
     $absolute=[IO.Path]::GetFullPath($Root).TrimEnd([IO.Path]::DirectorySeparatorChar)
+    $pinned='';$pointerPath=Join-Path $absolute 'current.json'
+    if(Test-Path -LiteralPath $pointerPath){
+        $published=Read-WikiSnapshotJson $pointerPath
+        if([string]$published.runId-match'^[a-f0-9]{32}$'-and-not(Test-Path -LiteralPath (Join-Path $absolute ('generations/'+[string]$published.runId+'/source-checkpoint.json')))){$pinned='.staging-'+[string]$published.runId}
+    }
     $runs=@(Get-ChildItem -LiteralPath $absolute -Directory -Filter '.staging-*'|Sort-Object LastWriteTimeUtc -Descending)
     foreach($old in @($runs|Select-Object -Skip 5)){
+        if($old.Name-eq$pinned){continue}
         $target=[IO.Path]::GetFullPath($old.FullName)
         if([IO.Path]::GetDirectoryName($target)-ne$absolute-or($old.Attributes-band[IO.FileAttributes]::ReparsePoint)){continue}
         Remove-Item -LiteralPath $target -Recurse -Force
@@ -74,7 +81,7 @@ try{
         if(Test-Path -LiteralPath $statePath){
             $previous=Read-WikiSnapshotJson $statePath
             # Holding the process lock means a previous running marker is interrupted.
-            if([string]$previous.status-in@('failed','running')-and[string](Get-WikiProperty $previous 'periodDate')-eq$periodDate.ToString('yyyy-MM-dd')){
+            if([string]$previous.status-in@('failed','running','interrupted')-and[string](Get-WikiProperty $previous 'periodDate')-eq$periodDate.ToString('yyyy-MM-dd')){
                 return [pscustomobject]@{status='needs-attention';resumeFromRunId=(Get-WikiProperty $previous 'runId');error=(Get-WikiProperty $previous 'error')}
             }
         }
@@ -162,6 +169,21 @@ try{
     }else{$chatArtifacts=@(Export-WikiChatArtifacts -Config $config -InputRoot $snapshotRoot -CatalogEntries @($entries) -CodexHome $CodexHome)}
     Write-WikiJson (Join-Path $snapshotRoot 'chat-artifacts.json') $chatArtifacts
     $chatSnapshotSha=Get-EcosystemFileSha256 (Join-Path $snapshotRoot 'chat-artifacts.json')
+    $baseline=$null;$runMode='full';$baselineSha=''
+    if($FullRebuild-and$ResumeFromRunId){throw 'FullRebuild and ResumeFromRunId are mutually exclusive.'}
+    if($cacheRoot-and-not$legacyResume){
+        $runMode=[string](Get-WikiProperty $saved 'runMode' 'full')
+        if($runMode-eq'incremental'){
+            $baselineFile=Join-Path $cacheRoot 'input/incremental-baseline.json'
+            if((Get-EcosystemFileSha256 $baselineFile)-ne[string]$saved.baselineSha256){throw 'Wiki saved incremental baseline hash mismatch.'}
+            $baseline=Read-WikiSnapshotJson $baselineFile;Assert-WikiBaselineFiles $baseline $root
+        }elseif($runMode-ne'full'){throw 'Invalid saved Wiki run mode.'}
+    }elseif(-not$FullRebuild){$baseline=Get-WikiIncrementalBaseline $root;if($baseline){$runMode='incremental'}}
+    if($baseline){Write-WikiJson (Join-Path $snapshotRoot 'incremental-baseline.json') $baseline;$baselineSha=Get-EcosystemFileSha256 (Join-Path $snapshotRoot 'incremental-baseline.json')}
+    $sourceCheckpoint=New-WikiSourceCheckpoint @($entries) $chatArtifacts
+    $delta=if($baseline){Compare-WikiSourceCheckpoint $baseline.sources $sourceCheckpoint}else{$null}
+    $incrementalPromptPath=Join-Path $PSScriptRoot '../prompts/roles/wiki-incremental-planner.md'
+    $incrementalPrompt=Get-Content -LiteralPath $incrementalPromptPath -Raw -Encoding UTF8
     $writerCacheContract=$promptSha+$model+$effort;$planningCacheContract=$plannerSha+$requirementsSkillSha+$model+$effort
     # Planning does not depend on the writer role.  Preserve an already chosen
     # namespace across every compatible resume, including a schema-3 snapshot
@@ -171,7 +193,7 @@ try{
         if($saved.PSObject.Properties['planningCacheContract']-and-not[string]::IsNullOrWhiteSpace([string]$saved.planningCacheContract)){$planningCacheContract=[string]$saved.planningCacheContract}
         else{$planningCacheContract=[string]$saved.plannerPromptSha256+[string]$saved.requirementsSkillSha256+[string]$saved.promptSha256+[string]$saved.model+[string]$saved.reasoningEffort}
     }
-    Write-WikiJson (Join-Path $snapshotRoot 'manifest.json') ([ordered]@{schemaVersion='3.0';runId=$runId;catalogGeneratedAtUtc=$catalogAt;projects=$projects;entries=@($entries);chatArtifactsSha256=$chatSnapshotSha;chatArtifacts=@($chatArtifacts|ForEach-Object{[ordered]@{artifactId=$_.artifactId;projectId=$_.projectId;threadId=$_.threadId;sha256=$_.sha256;sourceIds=$_.sourceIds;projectBinding=$_.projectBinding;media=$_.media}});model=$model;reasoningEffort=$effort;promptSha256=$promptSha;plannerPromptSha256=$plannerSha;requirementsSkillSha256=$requirementsSkillSha;planningCacheContract=$planningCacheContract;writerCacheContract=$writerCacheContract;windowsSandboxImplementation=$sandbox;sandboxPowerShellExecutable=$sandboxShellExecutable;sandboxMode=$wikiSandboxMode;executionProfile=$(if($useElevatedFallback){'host-compatible'}else{'sandboxed'});compatibilityPromptSha256=$compatibilitySha})
+    Write-WikiJson (Join-Path $snapshotRoot 'manifest.json') ([ordered]@{schemaVersion='3.0';runMode=$runMode;baselineSha256=$baselineSha;runId=$runId;catalogGeneratedAtUtc=$catalogAt;projects=$projects;entries=@($entries);chatArtifactsSha256=$chatSnapshotSha;chatArtifacts=@($chatArtifacts|ForEach-Object{[ordered]@{artifactId=$_.artifactId;projectId=$_.projectId;threadId=$_.threadId;sha256=$_.sha256;sourceIds=$_.sourceIds;projectBinding=$_.projectBinding;media=$_.media}});model=$model;reasoningEffort=$effort;promptSha256=$promptSha;plannerPromptSha256=$plannerSha;requirementsSkillSha256=$requirementsSkillSha;planningCacheContract=$planningCacheContract;writerCacheContract=$writerCacheContract;windowsSandboxImplementation=$sandbox;sandboxPowerShellExecutable=$sandboxShellExecutable;sandboxMode=$wikiSandboxMode;executionProfile=$(if($useElevatedFallback){'host-compatible'}else{'sandboxed'});compatibilityPromptSha256=$compatibilitySha})
     $modelInvoker={param($phase,$working,$prompt)
         $wikiArguments=[Collections.Generic.List[string]]::new()
         foreach($argument in @('exec','--json','--skip-git-repo-check','--sandbox',$wikiSandboxMode,'--model',$model,'--config',('model_reasoning_effort="'+$effort+'"'))){$wikiArguments.Add($argument)}
@@ -192,8 +214,10 @@ try{
     if(Test-Path -LiteralPath $pointerFile){$pointer=Read-WikiSnapshotJson $pointerFile;if([string]$pointer.generation-match'^generations/[a-f0-9]{32}$'){$previousPlan=Join-Path $root ([string]$pointer.generation+'/feature-plan.json');if(Test-Path -LiteralPath $previousPlan){$previousFeatures=@((Read-WikiSnapshotJson $previousPlan).features)}}}
     if($cacheRoot-and(Test-Path -LiteralPath (Join-Path $cacheRoot 'input/previous-features.json'))){$previousFeatures=@(Read-WikiSnapshotJson (Join-Path $cacheRoot 'input/previous-features.json'))}
     Write-WikiJson (Join-Path $snapshotRoot 'previous-features.json') $previousFeatures
-    $progress={param($phase,$step,$total)Write-WikiJson $statePath ([ordered]@{status='running';phase=$phase;runId=$runId;startedAtUtc=$startedAt;periodDate=$periodDate.ToString('yyyy-MM-dd');resumedFromRunId=$ResumeFromRunId;currentBatch=$step;batchCount=$total;catalogEntries=$entries.Count;chatArtifactCount=$chatArtifacts.Count})}
-    $pipeline=Invoke-WikiFeaturePipeline -Staging $staging -Entries @($entries) -Records $records -Artifacts $chatArtifacts -ProjectIds $projectIds -PlannerPrompt $plannerPrompt -CuratorPrompt $rolePrompt -RequirementsSkill $requirementsSkill -PlanningContract $planningCacheContract -WriterContract $writerCacheContract -InvokeModel $modelInvoker -CacheRoot $cacheRoot -PreviousFeatures $previousFeatures -Progress $progress
+    $progress={param($phase,$step,$total)Write-WikiJson $statePath ([ordered]@{status='running';phase=$phase;runId=$runId;startedAtUtc=$startedAt;periodDate=$periodDate.ToString('yyyy-MM-dd');resumedFromRunId=$ResumeFromRunId;currentBatch=$step;batchCount=$total;catalogEntries=$entries.Count;chatArtifactCount=$chatArtifacts.Count;runMode=$runMode;baselineRunId=$(if($baseline){$baseline.runId}else{$null});delta=$delta})}
+    if($baseline){$previousFeatures=@($baseline.features)}
+    if($baseline){$planningCacheContract+=(Get-EcosystemFileSha256 $incrementalPromptPath)}
+    $pipeline=Invoke-WikiFeaturePipeline -Staging $staging -Entries @($entries) -Records $records -Artifacts $chatArtifacts -ProjectIds $projectIds -PlannerPrompt $plannerPrompt -CuratorPrompt $rolePrompt -RequirementsSkill $requirementsSkill -PlanningContract $planningCacheContract -WriterContract $writerCacheContract -InvokeModel $modelInvoker -CacheRoot $cacheRoot -PreviousFeatures $previousFeatures -Progress $progress -Baseline $baseline -Delta $delta -IncrementalPrompt $incrementalPrompt
     # Retain trusted in-memory bindings when a host-compatible model can access
     # the complete snapshot directory. Never publish modified evidence.
     foreach($entry in $entries){if((Get-EcosystemFileSha256 (Join-Path $snapshotRoot $entry.recordPath))-ne[string]$entry.recordSha256){throw 'Wiki snapshot record changed during generation.'}}
@@ -205,23 +229,32 @@ try{
     $batchCount=@($pipeline.features).Count;$batchNumber=$batchCount
     if(-not$pages.Count){throw 'Wiki generation contains no readable pages.'}
     $coverage=[ordered]@{catalogEntries=$entries.Count;considered=$entries.Count;documented=$entries.Count-$unclassified.Count;unclassifiedEntries=@($unclassified);chatArtifacts=$chatArtifacts.Count;documentedArtifacts=$chatArtifacts.Count-@($pipeline.artifactUnclassified).Count;unclassifiedArtifacts=@($pipeline.artifactUnclassified)}
-    $index=[ordered]@{schemaVersion='2.0';generatedAtUtc=[DateTime]::UtcNow.ToString('o');runId=$runId;catalogGeneratedAtUtc=$catalogAt;projects=$projects;pages=@($pages|ForEach-Object{[ordered]@{id=$_.id;projectId=$_.projectId;path=$_.path;title=$_.title;summary=$_.summary;category=$_.category;sourceCount=@($_.sources).Count}});coverage=$coverage;schedule=[ordered]@{dayOfWeek=$policy.dayOfWeek;localTime=$policy.localTime;timeZone=$policy.timeZone}}
+    $index=[ordered]@{schemaVersion='2.0';refresh=$pipeline.incrementalStats;generatedAtUtc=[DateTime]::UtcNow.ToString('o');runId=$runId;catalogGeneratedAtUtc=$catalogAt;projects=$projects;pages=@($pages|ForEach-Object{[ordered]@{id=$_.id;projectId=$_.projectId;path=$_.path;title=$_.title;summary=$_.summary;category=$_.category;sourceCount=@($_.sources).Count}});coverage=$coverage;schedule=[ordered]@{dayOfWeek=$policy.dayOfWeek;localTime=$policy.localTime;timeZone=$policy.timeZone}}
     $next=Join-Path $root ('.next-'+$runId);$generation=Join-Path $root ('generations/'+$runId)
     Write-WikiJson (Join-Path $next 'index.json') $index
-    Write-WikiJson (Join-Path $next 'feature-plan.json') ([ordered]@{features=@($pipeline.features);assignments=@($pipeline.assignments)})
-    foreach($page in $pages){Write-WikiJson (Join-Path $next ('pages/'+(Get-WikiSafeName ([string]$page.id))+'.json')) $page}
+    Write-WikiJson (Join-Path $next 'feature-plan.json') ([ordered]@{features=@($pipeline.features);assignments=@($pipeline.assignments);artifactAssignments=@($pipeline.artifactAssignments)})
+    foreach($page in $pages){
+        $target=Join-Path $next ('pages/'+(Get-WikiSafeName ([string]$page.id))+'.json')
+        $reuse=@($pipeline.reusedPageFiles|Where-Object id -eq $page.id)
+        if($reuse.Count){if((Get-EcosystemFileSha256 $reuse[0].source)-ne[string]$reuse[0].sha256){throw 'Reused Wiki page changed before publication.'};[IO.Directory]::CreateDirectory((Split-Path -Parent $target))|Out-Null;Copy-Item -LiteralPath $reuse[0].source -Destination $target}else{Write-WikiJson $target $page}
+    }
+    $checkpointFiles=@(foreach($relative in @('feature-plan.json')+@($pages|ForEach-Object{'pages/'+(Get-WikiSafeName ([string]$_.id))+'.json'})){[ordered]@{path=$relative;sha256=(Get-EcosystemFileSha256 (Join-Path $next $relative))}})
+    Write-WikiJson (Join-Path $next 'source-checkpoint.json') ([ordered]@{schemaVersion='1.0';sources=$sourceCheckpoint;files=$checkpointFiles})
+    $index.sourceCheckpointSha256=Get-EcosystemFileSha256 (Join-Path $next 'source-checkpoint.json')
+    Write-WikiJson (Join-Path $next 'index.json') $index
     foreach($media in @($pages|ForEach-Object media|Sort-Object relativePath -Unique)){
         $source=Join-Path $snapshotRoot ('chat-artifacts/'+[string]$media.relativePath);$target=Join-Path $next ([string]$media.relativePath)
         if((Get-EcosystemFileSha256 $source).ToLowerInvariant()-ne[string]$media.sha256-or(Get-Item $source).Length-ne[long]$media.bytes){throw 'Publication media binding mismatch.'}
         [IO.Directory]::CreateDirectory((Split-Path -Parent $target))|Out-Null;Copy-Item -LiteralPath $source -Destination $target
     }
+    if($baseline){Assert-WikiBaselineFiles $baseline $root}
     [IO.Directory]::CreateDirectory((Split-Path -Parent $generation))|Out-Null
     Move-Item -LiteralPath $next -Destination $generation
     Write-WikiJson (Join-Path $root 'current.json') ([ordered]@{runId=$runId;generation='generations/'+$runId;publishedAtUtc=[DateTime]::UtcNow.ToString('o')})
     $completedPeriod=Get-WikiPeriodDate ([DateTimeOffset]::UtcNow) $zone ([string]$policy.dayOfWeek) ([string]$policy.localTime)
     Write-WikiJson $receiptPath ([ordered]@{periodDate=$completedPeriod.ToString('yyyy-MM-dd');runId=$runId;completedAtUtc=[DateTime]::UtcNow.ToString('o')})
-    Write-WikiJson $statePath ([ordered]@{status='succeeded';runId=$runId;startedAtUtc=$startedAt;completedAtUtc=[DateTime]::UtcNow.ToString('o');periodDate=$completedPeriod.ToString('yyyy-MM-dd');resumedFromRunId=$ResumeFromRunId;reusedGroups=$reused;pages=$pages.Count;catalogEntries=$entries.Count;coverage=$coverage})
-    [pscustomobject]@{status='succeeded';runId=$runId;pages=$pages.Count;catalogEntries=$entries.Count;reusedGroups=$reused;coverage=$coverage;outputRoot=$generation}
+    Write-WikiJson $statePath ([ordered]@{status='succeeded';runId=$runId;startedAtUtc=$startedAt;completedAtUtc=[DateTime]::UtcNow.ToString('o');periodDate=$completedPeriod.ToString('yyyy-MM-dd');resumedFromRunId=$ResumeFromRunId;reusedGroups=$reused;refresh=$pipeline.incrementalStats;pages=$pages.Count;catalogEntries=$entries.Count;coverage=$coverage})
+    [pscustomobject]@{status='succeeded';runId=$runId;pages=$pages.Count;catalogEntries=$entries.Count;reusedGroups=$reused;refresh=$pipeline.incrementalStats;coverage=$coverage;outputRoot=$generation}
 }catch{
     Write-WikiJson $statePath ([ordered]@{status='failed';runId=$runId;startedAtUtc=$startedAt;failedAtUtc=[DateTime]::UtcNow.ToString('o');periodDate=$periodDate.ToString('yyyy-MM-dd');resumedFromRunId=$ResumeFromRunId;currentBatch=$batchNumber;batchCount=$batchCount;reusedGroups=$reused;error=$_.Exception.Message})
     throw

@@ -25,18 +25,18 @@ Export-ModuleMember -Function Export-WikiChatArtifacts
 '@
  [IO.File]::WriteAllText((Join-Path $repo 'scripts/WikiChatArtifacts.psm1'),$collector,[Text.UTF8Encoding]::new($false))
  Remove-Item Env:WIKI_CHAT_ONLY_MAP_SEEN -ErrorAction SilentlyContinue
- $first=& (Join-Path $repo 'scripts/Invoke-WikiCurator.ps1') -ConfigPath $cp;if($first.status-ne'succeeded'-or$first.pages-ne1){throw 'Fresh feature generation failed.'};$fresh=$first.runId;if($env:WIKI_CHAT_ONLY_MAP_SEEN-ne'1'){throw 'Chat-only evidence shard did not exercise its mapping phase.'}
+ $first=& (Join-Path $repo 'scripts/Invoke-WikiCurator.ps1') -ConfigPath $cp -FullRebuild;if($first.status-ne'succeeded'-or$first.pages-ne1){throw 'Fresh feature generation failed.'};$fresh=$first.runId;if($env:WIKI_CHAT_ONLY_MAP_SEEN-ne'1'){throw 'Chat-only evidence shard did not exercise its mapping phase.'}
  $cfg.knowledge.wiki|Add-Member -NotePropertyName useElevatedFallback -NotePropertyValue $true -Force;J $cp $cfg
  $published=Get-Content (Join-Path $cfg.runtime.stateRoot ('wiki/generations/'+$fresh+'/index.json')) -Raw|ConvertFrom-Json
  $publishedPage=Get-Content (Join-Path $cfg.runtime.stateRoot ('wiki/generations/'+$fresh+'/pages/'+$published.pages[0].id+'.json')) -Raw|ConvertFrom-Json
  if($publishedPage.title-ne'Synthetic'-or$publishedPage.path-ne'Business/Synthetic'-or$publishedPage.category-ne'Business'-or$published.pages[0].path-ne$publishedPage.path){throw 'Writer relocated or renamed the feature outside the validated plan.'}
  Remove-Item Env:WIKI_EXPECT_ELEVATED;$env:WIKI_EXPECT_HOST_COMPAT='1'
- $hostRun=& (Join-Path $repo 'scripts/Invoke-WikiCurator.ps1') -ConfigPath $cp
+ $hostRun=& (Join-Path $repo 'scripts/Invoke-WikiCurator.ps1') -ConfigPath $cp -FullRebuild
  $hostManifest=Get-Content (Join-Path $cfg.runtime.stateRoot ('wiki/.staging-'+$hostRun.runId+'/input/manifest.json')) -Raw|ConvertFrom-Json
  if($hostRun.status-ne'succeeded'-or$hostManifest.sandboxMode-ne'danger-full-access'-or$hostManifest.executionProfile-ne'host-compatible'-or-not$hostManifest.compatibilityPromptSha256){throw 'Approved Wiki host-compatible generation was not recorded correctly.'}
  $beforeTamper=(Get-FileHash (Join-Path $cfg.runtime.stateRoot 'wiki/current.json')).Hash
  $env:WIKI_TAMPER_ROOT_SNAPSHOT='1';$tamperDuringRun=$false
- try{& (Join-Path $repo 'scripts/Invoke-WikiCurator.ps1') -ConfigPath $cp|Out-Null}catch{$tamperDuringRun=$_.Exception.Message-like'*snapshot record changed during generation*'}finally{Remove-Item Env:WIKI_TAMPER_ROOT_SNAPSHOT}
+ try{& (Join-Path $repo 'scripts/Invoke-WikiCurator.ps1') -ConfigPath $cp -FullRebuild|Out-Null}catch{$tamperDuringRun=$_.Exception.Message-like'*snapshot record changed during generation*'}finally{Remove-Item Env:WIKI_TAMPER_ROOT_SNAPSHOT}
  if(-not$tamperDuringRun-or(Get-FileHash (Join-Path $cfg.runtime.stateRoot 'wiki/current.json')).Hash-ne$beforeTamper){throw 'Modified model evidence was published.'}
  $wiki=Join-Path $cfg.runtime.stateRoot 'wiki';$pointer=Join-Path $wiki 'current.json';$pointerHash=(Get-FileHash $pointer).Hash
  $parentPath=$env:PATH;$env:WIKI_FAIL_BATCH='1';$resumed=& (Join-Path $repo 'scripts/Invoke-WikiCurator.ps1') -ConfigPath $cp -ResumeFromRunId $fresh;Remove-Item Env:WIKI_FAIL_BATCH
@@ -50,13 +50,13 @@ Export-ModuleMember -Function Export-WikiChatArtifacts
  $legacyNew=Get-Content (Join-Path $wiki ('.staging-'+$legacyResumed.runId+'/input/manifest.json')) -Raw|ConvertFrom-Json;$legacyExpected=[string]$legacy.plannerPromptSha256+[string]$legacy.requirementsSkillSha256+[string]$legacy.promptSha256+[string]$legacy.model+[string]$legacy.reasoningEffort
  if([string]$legacyNew.planningCacheContract-ne$legacyExpected){throw 'Legacy schema-3 snapshot did not retain its compatible composite planning contract.'}
  $pointerHash=(Get-FileHash $pointer).Hash
- $env:WIKI_FAIL_BATCH='2';$failed=$false;try{& (Join-Path $repo 'scripts/Invoke-WikiCurator.ps1') -ConfigPath $cp|Out-Null}catch{$failed=$true};if(-not$failed){throw 'Forced feature phase failure was accepted.'};Remove-Item Env:WIKI_FAIL_BATCH
+ $env:WIKI_FAIL_BATCH='2';$failed=$false;try{& (Join-Path $repo 'scripts/Invoke-WikiCurator.ps1') -ConfigPath $cp -FullRebuild|Out-Null}catch{$failed=$true};if(-not$failed){throw 'Forced feature phase failure was accepted.'};Remove-Item Env:WIKI_FAIL_BATCH
  if($env:PATH-ne$parentPath){throw 'Wiki leaked its model shell PATH into the parent.'}
  if((Get-FileHash $pointer).Hash-ne$pointerHash){throw 'Failed feature generation changed the published pointer.'}
  $interrupted=(Get-Content (Join-Path $wiki 'wiki-run.json') -Raw|ConvertFrom-Json).runId
  $continued=& (Join-Path $repo 'scripts/Invoke-WikiCurator.ps1') -ConfigPath $cp -ResumeFromRunId $interrupted
  if($continued.status-ne'succeeded'-or$continued.reusedGroups-lt1){throw 'Interrupted feature generation did not reuse completed stages.'}
- $env:WIKI_OMIT_ARTIFACT_CITATION='1';$uncited=$false;try{& (Join-Path $repo 'scripts/Invoke-WikiCurator.ps1') -ConfigPath $cp|Out-Null}catch{$uncited=$_.Exception.Message -like '*artifact*lacks*immutable citation*'};Remove-Item Env:WIKI_OMIT_ARTIFACT_CITATION;if(-not$uncited){throw 'Declared artifact without immutable inline citation was accepted.'}
+ $env:WIKI_OMIT_ARTIFACT_CITATION='1';$uncited=$false;try{& (Join-Path $repo 'scripts/Invoke-WikiCurator.ps1') -ConfigPath $cp -FullRebuild|Out-Null}catch{$uncited=$_.Exception.Message -like '*artifact*lacks*immutable citation*'};Remove-Item Env:WIKI_OMIT_ARTIFACT_CITATION;if(-not$uncited){throw 'Declared artifact without immutable inline citation was accepted.'}
  $role=Join-Path $repo 'prompts/roles/wiki-curator.md';[IO.File]::AppendAllText($role,"`nChanged writer generation contract.")
  # The second hop must retain the namespace persisted by the migration.  A
  # curator-only change therefore skips discovery/reduce and reaches map first.
