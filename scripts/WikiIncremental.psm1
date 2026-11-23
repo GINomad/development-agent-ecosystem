@@ -2,6 +2,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 
 function Get-WikiIncrementalProperty($Object,[string]$Name,$Default=$null){
+    if($Object-is[Collections.IDictionary]){if($Object.Contains($Name)){return $Object[$Name]};return $Default}
     if($null-ne$Object-and$Object.PSObject.Properties[$Name]){$Object.$Name}else{$Default}
 }
 function Get-WikiIncrementalHash($Value){
@@ -27,7 +28,11 @@ function New-WikiSourceCheckpoint {
         [pscustomobject][ordered]@{id=[string]$e.id;projectId=[string]$e.projectId;version=[int]$e.version;fingerprint=[string]$e.fingerprint;title=[string]$e.title;status=[string]$e.status;category=[string]$e.category}
     })
     $chat=@(foreach($a in @($Artifacts|Sort-Object artifactId)){
-        [pscustomobject][ordered]@{artifactId=[string]$a.artifactId;projectId=[string]$a.projectId;sha256=[string]$a.sha256;title=[string]$a.title;threadId=[string]$a.threadId;capturedAt=(Get-WikiIncrementalInstant $a.capturedAt);sourceIds=@($a.sourceIds|Sort-Object -Unique);projectBinding=[ordered]@{kind=[string](Get-WikiIncrementalProperty $a.projectBinding 'kind' '');workspace=[string](Get-WikiIncrementalProperty $a.projectBinding 'workspace' '');threadId=[string](Get-WikiIncrementalProperty $a.projectBinding 'threadId' '')};media=@($a.media|Sort-Object sha256|Select-Object sha256,mimeType,bytes,relativePath,caption)}
+        $references=@(foreach($reference in @($a.sourceIds)){
+            $id=if($reference-is[string]){[string]$reference}else{[string](Get-WikiIncrementalProperty $reference 'id' '')}
+            [pscustomobject][ordered]@{id=$id;version=[int](Get-WikiIncrementalProperty $reference 'version' 0);fingerprint=[string](Get-WikiIncrementalProperty $reference 'fingerprint' '')}
+        })
+        [pscustomobject][ordered]@{artifactId=[string]$a.artifactId;projectId=[string]$a.projectId;sha256=[string]$a.sha256;title=[string]$a.title;threadId=[string]$a.threadId;capturedAt=(Get-WikiIncrementalInstant $a.capturedAt);sourceIds=@($references|Sort-Object id,version,fingerprint -Unique);projectBinding=[ordered]@{kind=[string](Get-WikiIncrementalProperty $a.projectBinding 'kind' '');workspace=[string](Get-WikiIncrementalProperty $a.projectBinding 'workspace' '');threadId=[string](Get-WikiIncrementalProperty $a.projectBinding 'threadId' '')};media=@($a.media|Sort-Object sha256|Select-Object sha256,mimeType,bytes,relativePath,caption)}
     })
     [pscustomobject]@{schemaVersion='1.0';knowledge=$knowledge;artifacts=$chat}
 }
