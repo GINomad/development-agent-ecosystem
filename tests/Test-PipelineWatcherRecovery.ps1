@@ -135,6 +135,30 @@ if (
 $wrapperPipeline.definitionIds = @(17)
 Write-Utf8NoBom -Path $wrapperConfigPath -Content (($wrapperConfig | ConvertTo-Json -Depth 30) + [Environment]::NewLine)
 
+$noRunTaskId = 'pipeline-wrapper-no-run-' + [guid]::NewGuid().ToString('N')
+& (Join-Path $root 'scripts\New-AgentTask.ps1') -TaskId $noRunTaskId -TaskSelector 'synthetic post-push no-run' -Mode manual -RepositoryIds 'azure-palantirplugins-ps-app-delfi' -ConfigPath $wrapperConfigPath -CodexHome $wrapperCodexHome | Out-Null
+New-WrapperWorkspaceManifest -TaskId $noRunTaskId
+$env:ECOSYSTEM_MOCK_PIPELINE_SCENARIO = 'recovery-zero'
+$env:ECOSYSTEM_MOCK_COMMIT = $wrapperCommit
+try {
+    $noRunResult = & (Join-Path $root 'scripts\Invoke-PostPushPipeline.ps1') -TaskId $noRunTaskId -RepositoryId 'azure-palantirplugins-ps-app-delfi' -PushWasSuccessful -Branch $wrapperBranch -Commit $wrapperCommit -QueuedAfter ([DateTime]::UtcNow.AddMinutes(-1)) -AzCli $mockAz -ConfigPath $wrapperConfigPath -CodexHome $wrapperCodexHome
+}
+finally {
+    Remove-Item Env:\ECOSYSTEM_MOCK_PIPELINE_SCENARIO -ErrorAction SilentlyContinue
+    Remove-Item Env:\ECOSYSTEM_MOCK_COMMIT -ErrorAction SilentlyContinue
+}
+$noRunTask = Get-Content -LiteralPath (Join-Path $wrapperStateRoot "tasks\$noRunTaskId\task.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+$noRunEvents = @(Get-Content -LiteralPath (Join-Path $wrapperStateRoot "tasks\$noRunTaskId\task-ledger.jsonl") -Encoding UTF8 | Where-Object { $_ } | ForEach-Object { $_ | ConvertFrom-Json })
+$noRunTerminal = & (Join-Path $root 'scripts\Assert-TargetAgentTerminalState.ps1') -TaskId $noRunTaskId -AgentId pipeline_monitor -ConfigPath $wrapperConfigPath -CodexHome $wrapperCodexHome
+if (
+    [string]$noRunResult.PipelineResult.overallResult -ne 'no-run' -or
+    [string]$noRunTask.agentStatuses.pipeline_monitor.status -ne 'completed' -or
+    @($noRunEvents | Where-Object { [string]$_.type -eq 'agent-result' -and [string]$_.actor -eq 'pipeline_monitor' }).Count -ne 1 -or
+    -not [bool]$noRunTerminal.Terminal
+) {
+    throw 'A terminal no-run post-push result left Pipeline Monitor non-terminal before host continuation.'
+}
+
 $refreshTaskId = 'pipeline-refresh-' + [guid]::NewGuid().ToString('N')
 & (Join-Path $root 'scripts\New-AgentTask.ps1') -TaskId $refreshTaskId -TaskSelector 'synthetic successful pipeline refresh' -Mode manual -RepositoryIds 'azure-palantirplugins-ps-app-delfi' -ConfigPath $wrapperConfigPath -CodexHome $wrapperCodexHome | Out-Null
 New-WrapperWorkspaceManifest -TaskId $refreshTaskId
@@ -183,6 +207,7 @@ if (-not $originGateRejected) { throw 'The production post-push wrapper did not 
     queuedDefinitionCount = 0
     productionWrapper = 'passed'
     postPushRemediationTerminal = 'passed'
+    postPushNoRunTerminal = 'passed'
     refreshTerminalOutcome = 'passed'
     originCommitGate = 'passed'
 }
