@@ -41,8 +41,8 @@ let selectedDiffRepositoryId = null;
 let selectedDiffFilePath = null;
 let selectedDiffLine = null;
 let reviewDiffScope = 'reviewed-commit';
-let reviewDiffRequestInFlight = false;
-let reviewDiffReloadPending = false;
+let diffViewVersion = 0;
+let diffFileVersion = 0;
 let reviewerFeedback = null;
 let reviewVerification = null;
 let reviewArtifactSha256 = '';
@@ -1189,7 +1189,28 @@ function diffProperty(value, pascalName, camelName) {
   return value[pascalName] ?? value[camelName] ?? null;
 }
 
+function setDiffFullscreen(expanded) {
+  const dialog = document.querySelector('#reviewDiffDialog');
+  const panel = document.querySelector('#reviewDiffPanel');
+  const button = document.querySelector('#toggleDiffFullscreen');
+  if (expanded) {
+    dialog.append(panel);
+    dialog.showModal();
+  } else {
+    if (dialog.open) dialog.close();
+    if (panel.parentNode === dialog) dialog.after(panel);
+  }
+  button.textContent = expanded ? 'Exit full screen' : 'Full screen';
+  button.setAttribute('aria-pressed', String(expanded));
+  button.focus();
+}
+
 function closeReviewDiff() {
+  diffViewVersion++;
+  if (document.querySelector('#reviewDiffDialog').open) {
+    setDiffFullscreen(false);
+    document.querySelector('#openReviewDiff').focus();
+  }
   resetReviewDiffCommentEditor();
   reviewDiffIndex = null;
   selectedDiffRepositoryId = null;
@@ -2222,8 +2243,10 @@ function renderReviewDiffPatch(result) {
 }
 
 async function loadReviewDiffFile(repositoryId, filePath) {
-  if (!selectedTaskId || reviewDiffRequestInFlight) return;
-  const requestedScope = reviewDiffScope;
+  if (!selectedTaskId) return;
+  const viewVersion = diffViewVersion;
+  const fileVersion = ++diffFileVersion;
+  const isCurrent = () => viewVersion === diffViewVersion && fileVersion === diffFileVersion;
   selectedDiffRepositoryId = repositoryId;
   selectedDiffFilePath = filePath;
   resetReviewDiffCommentEditor();
@@ -2231,35 +2254,40 @@ async function loadReviewDiffFile(repositoryId, filePath) {
   document.querySelector('#reviewDiffFileName').textContent = repositoryId + ' / ' + filePath;
   document.querySelector('#reviewDiffFileStats').textContent = 'Loading patch...';
   document.querySelector('#reviewDiffLines').replaceChildren();
-  reviewDiffRequestInFlight = true;
+  const { repository, file } = findDiffFile(repositoryId, filePath);
   try {
-    const query = new URLSearchParams({ repositoryId, filePath, scope: requestedScope });
-    const result = await api('/api/tasks/' + encodeURIComponent(selectedTaskId) + '/diff?' + query.toString());
-    if (requestedScope !== reviewDiffScope || repositoryId !== selectedDiffRepositoryId || filePath !== selectedDiffFilePath) return;
-    renderReviewDiffPatch(result.diff);
+    if (!file?.preview) {
+      const query = new URLSearchParams({ repositoryId, filePath, scope: reviewDiffScope });
+      const result = await api('/api/tasks/' + encodeURIComponent(selectedTaskId) + '/diff?' + query);
+      if (!isCurrent()) return;
+      renderReviewDiffPatch(result.diff);
+    } else {
+      renderReviewDiffPatch({ repositoryId, branch: repository.branch, head: repository.head, file, ...file.preview });
+    }
   } catch (error) {
+    if (!isCurrent()) return;
     document.querySelector('#reviewDiffFileStats').textContent = 'Diff unavailable';
     document.querySelector('#reviewDiffLines').textContent = error.message;
     log('Error: ' + error.message);
-  } finally {
-    reviewDiffRequestInFlight = false;
-    if (reviewDiffReloadPending) {
-      reviewDiffReloadPending = false;
-      loadReviewDiff();
-    }
   }
 }
 
 async function loadReviewDiff() {
-  if (!selectedTaskId || reviewDiffRequestInFlight) return;
+  if (!selectedTaskId) return;
+  const version = ++diffViewVersion;
   const taskId = selectedTaskId;
   const requestedScope = reviewDiffScope;
-  reviewDiffRequestInFlight = true;
+  reviewDiffIndex = null;
+  resetReviewDiffCommentEditor();
+  document.querySelector('#reviewDiffFiles').replaceChildren();
+  document.querySelector('#reviewDiffLines').replaceChildren();
+  document.querySelector('#reviewDiffFileStats').textContent = '';
+  document.querySelector('#reviewDiffFileName').textContent = 'Loading files…';
   document.querySelector('#reviewDiffMeta').textContent = requestedScope === 'reviewed-commit' ? 'Loading latest reviewed commit diff...' : 'Loading all task changes...';
   try {
     const query = new URLSearchParams({ scope: requestedScope });
     const result = await api('/api/tasks/' + encodeURIComponent(taskId) + '/diff?' + query.toString());
-    if (selectedTaskId !== taskId || requestedScope !== reviewDiffScope) return;
+    if (version !== diffViewVersion || selectedTaskId !== taskId) return;
     reviewDiffIndex = result.diff;
     const repositories = diffRepositories();
     const stillAvailable = findDiffFile(selectedDiffRepositoryId, selectedDiffFilePath).file;
@@ -2270,7 +2298,6 @@ async function loadReviewDiff() {
     }
     renderReviewDiffIndex();
     if (selectedDiffRepositoryId && selectedDiffFilePath) {
-      reviewDiffRequestInFlight = false;
       await loadReviewDiffFile(selectedDiffRepositoryId, selectedDiffFilePath);
     } else {
       document.querySelector('#reviewDiffFileName').textContent = 'No changed files';
@@ -2278,14 +2305,11 @@ async function loadReviewDiff() {
       document.querySelector('#reviewDiffLines').replaceChildren();
     }
   } catch (error) {
+    if (version !== diffViewVersion) return;
+    document.querySelector('#reviewDiffFileName').textContent = 'Diff unavailable';
     document.querySelector('#reviewDiffMeta').textContent = 'Diff unavailable: ' + error.message;
     log('Error: ' + error.message);
-  } finally {
-    reviewDiffRequestInFlight = false;
-    if (reviewDiffReloadPending) {
-      reviewDiffReloadPending = false;
-      loadReviewDiff();
-    }
+
   }
 }
 
@@ -2938,6 +2962,13 @@ document.querySelector('#closeArtifactViewer').addEventListener('click', closeAr
 document.querySelector('#closeAgentLog').addEventListener('click', closeAgentLog);
 document.querySelector('#closeAgentOutcome').addEventListener('click', closeAgentOutcome);
 document.querySelector('#openReviewDiff').addEventListener('click', openReviewDiff);
+document.querySelector('#toggleDiffFullscreen').addEventListener('click', () => {
+  setDiffFullscreen(!document.querySelector('#reviewDiffDialog').open);
+});
+document.querySelector('#reviewDiffDialog').addEventListener('cancel', event => {
+  event.preventDefault();
+  setDiffFullscreen(false);
+});
 document.querySelector('#closeReviewDiff').addEventListener('click', closeReviewDiff);
 document.querySelector('#refreshReviewDiff').addEventListener('click', () => { loadReviewDiff(); loadReviewerFeedback(); });
 document.querySelector('#reviewDiffScope').addEventListener('change', event => {
@@ -2945,8 +2976,7 @@ document.querySelector('#reviewDiffScope').addEventListener('change', event => {
   selectedDiffRepositoryId = null;
   selectedDiffFilePath = null;
   selectedDiffLine = null;
-  if (reviewDiffRequestInFlight) reviewDiffReloadPending = true;
-  else loadReviewDiff();
+  loadReviewDiff();
 });
 document.querySelector('#reviewDiffCommentTarget').addEventListener('change', event => {
   const kind = document.querySelector('#reviewDiffCommentKind');
@@ -3068,6 +3098,10 @@ document.querySelector('#approveElevatedRecovery').addEventListener('click', asy
       } catch (error) { log(`Linked task unavailable: ${error.message}`); }
     }
     await loadTaskList();
+    if (linkedTaskId && selectedTaskId === linkedTaskId && new URLSearchParams(window.location.search).get('view') === 'diff') {
+      openReviewDiff();
+      setDiffFullscreen(true);
+    }
     await loadInsights();
     const refreshMilliseconds = Math.max(2, Number(config.taskRefreshSeconds) || 5) * 1000;
     agentLogRefreshSeconds = Math.max(2, Number(config.agentLogRefreshSeconds) || 30);

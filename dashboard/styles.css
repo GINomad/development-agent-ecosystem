@@ -709,3 +709,19 @@ details.task-workspace-summary[open] > summary { margin-bottom: 12px; }
 .agent-state-top .agent-state-heading .agent-status-badge:is(.status-waiting,.status-waiting-for-input,.status-review-pending,.status-held){background:#fff4de;color:#80500c;border-color:#dec492}
 .agent-state-top .agent-state-heading .agent-status-badge.status-skipped{background:#f4f5f4;color:#597075;border-color:#d0d8d3}
 .agent-state .agent-state-top .agent-provider-meta{color:var(--muted);font-size:11px;margin-top:6px}
+
+#reviewDiffDialog[open] {
+  position: fixed; inset: 0; margin: 0; padding: 0; border: 0;
+  width: 100%; max-width: none; height: 100%; max-height: none; overscroll-behavior: contain;
+}
+#reviewDiffDialog .review-diff-panel {
+  display: flex; flex-direction: column; height: 100%; overflow: auto;
+  margin: 0; border: 0; border-radius: 0;
+}
+#reviewDiffDialog .review-diff-header { flex: none; position: sticky; top: 0; z-index: 4; background: white; }
+#reviewDiffDialog .review-diff-layout { flex: 1 0 calc(100% - 6rem); height: auto; min-height: 0; }
+#reviewDiffDialog .review-feedback-panel { order: 1; flex: none; }
+@media (max-width: 760px) {
+  #reviewDiffDialog .review-diff-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  #reviewDiffDialog .review-diff-files { max-height: 24vh; }
+}

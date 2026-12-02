@@ -107,6 +107,7 @@
               <p class="agent-outcome-artifact-meta" id="agentOutcomeArtifactMeta"></p>
               <div class="agent-outcome-content" id="agentOutcomeContent"></div>
             </section>
+            <dialog id="reviewDiffDialog" aria-labelledby="reviewDiffTitle"></dialog>
             <section class="review-diff-panel hidden" id="reviewDiffPanel" aria-live="polite">
               <div class="review-diff-header">
                 <div>
@@ -123,6 +124,7 @@
                     </select>
                   </label>
                   <button class="button secondary compact-button" id="refreshReviewDiff" type="button">Refresh diff</button>
+                  <button class="button secondary compact-button" id="toggleDiffFullscreen" type="button" aria-pressed="false">Full screen</button>
                   <button class="text-button" id="closeReviewDiff" type="button">Close</button>
                 </div>
               </div>
