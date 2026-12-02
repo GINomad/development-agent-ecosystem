@@ -26,7 +26,7 @@ function Invoke-SnapshotGitText {
 
 $repositories = [Collections.Generic.List[object]]::new()
 foreach ($scope in @('reviewed-commit','all-task-changes')) {
-    $index = & (Join-Path $PSScriptRoot 'Get-TaskDiff.ps1') -TaskId $TaskId -Scope $scope -ConfigPath $ConfigPath -CodexHome $CodexHome
+    $index = & (Join-Path $PSScriptRoot 'Get-TaskDiff.ps1') -IndexOnly -TaskId $TaskId -Scope $scope -ConfigPath $ConfigPath -CodexHome $CodexHome
     foreach ($repository in @($index.Repositories)) {
         $entry = @($repositories | Where-Object { [string]$_.id -eq [string]$repository.id }) | Select-Object -First 1
         if (-not $entry) {

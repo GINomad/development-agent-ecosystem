@@ -3,6 +3,7 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9._-]+$')][string] $TaskId,
     [string] $RepositoryId,
     [string] $FilePath,
+    [switch] $IndexOnly,
     [ValidateSet('reviewed-commit','all-task-changes')][string] $Scope = 'all-task-changes',
     [string] $ConfigPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'config\agents.json'),
     [string] $CodexHome
@@ -25,6 +26,13 @@ elseif ($task.PSObject.Properties['repositoryId'] -and $task.repositoryId) {
 else { @() })
 if (-not $taskRepositoryIds.Count) { throw "Task '$TaskId' does not persist a repository scope." }
 if ($RepositoryId -and $RepositoryId -notin $taskRepositoryIds) { throw "Repository '$RepositoryId' is not part of task '$TaskId'." }
+# Some dashboard tasks bind a repository that exists only in their task-specific configuration.
+$enabledIds = @($config.repositories | Where-Object enabled | ForEach-Object id)
+if (@($taskRepositoryIds | Where-Object { $_ -notin $enabledIds }).Count) {
+    $launch = & (Join-Path $PSScriptRoot 'Resolve-TaskLaunchConfig.ps1') -TaskId $TaskId -HostConfigPath $ConfigPath -CodexHome $CodexHome
+    $config = $launch.Config
+    $ConfigPath = $launch.ConfigPath
+}
 $diffSnapshot = $null
 $diffSnapshotPath = Join-Path $taskRoot 'diff-snapshots\dashboard-diff.json'
 if (Test-Path -LiteralPath $diffSnapshotPath -PathType Leaf) {
@@ -146,35 +154,30 @@ function Get-RepositoryDiffState {
     }
 
     $files = [Collections.Generic.List[object]]::new()
-    $trackedArguments = @('diff','--name-status','--find-renames',$diffBase)
-    if ($diffTarget) { $trackedArguments += $diffTarget }
-    $trackedArguments += '--'
-    $trackedLines = Invoke-GitText -Workspace $workspace -Arguments $trackedArguments
-    foreach ($line in $trackedLines) {
-        if ([string]::IsNullOrWhiteSpace($line)) { continue }
-        $parts = @($line.Split([char]9))
-        if ($parts.Count -lt 2) { continue }
-        $status = [string]$parts[0]
+    $range = @($diffBase)
+    if ($diffTarget) { $range += $diffTarget }
+    # NUL-delimited Git output keeps renames, whitespace and binary-file statistics unambiguous.
+    $statusText = (Invoke-GitText -Workspace $workspace -Arguments (@('diff','--name-status','--find-renames','-z') + $range + '--')) -join "`n"
+    $statText = (Invoke-GitText -Workspace $workspace -Arguments (@('diff','--numstat','--find-renames','-z') + $range + '--')) -join "`n"
+    $stats = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+    $records = ([string]$statText).Split([char]0)
+    for ($i = 0; $i -lt $records.Length -and $records[$i]; $i++) {
+        $fields = $records[$i] -split "\t", 3
+        $path = $fields[2]
+        if (-not $path) { $i += 2; $path = $records[$i] }
+        $stats[$path] = $fields
+    }
+    $records = ([string]$statusText).Split([char]0)
+    for ($i = 0; $i -lt $records.Length -and $records[$i]; $i++) {
+        $status = $records[$i]
+        $i++
+        $path = $records[$i]
         $oldPath = $null
-        $path = [string]$parts[$parts.Count - 1]
-        if (($status.StartsWith('R') -or $status.StartsWith('C')) -and $parts.Count -ge 3) { $oldPath = [string]$parts[1] }
-        $numstatArguments = [Collections.Generic.List[string]]::new()
-        foreach ($argument in @('diff','--numstat','--find-renames',$diffBase)) { $numstatArguments.Add($argument) }
-        if ($diffTarget) { $numstatArguments.Add($diffTarget) }
-        $numstatArguments.Add('--')
-        if ($oldPath) { $numstatArguments.Add($oldPath) }
-        $numstatArguments.Add($path)
-        $numstat = Invoke-GitText -Workspace $workspace -Arguments @($numstatArguments)
-        $additions = 0
-        $deletions = 0
-        $binary = $false
-        foreach ($statLine in $numstat) {
-            $statParts = @($statLine.Split([char]9))
-            if ($statParts.Count -lt 3) { continue }
-            if ($statParts[0] -eq '-' -or $statParts[1] -eq '-') { $binary = $true; continue }
-            $additions += [int]$statParts[0]
-            $deletions += [int]$statParts[1]
-        }
+        if ($status -match '^[RC]') { $oldPath = $path; $i++; $path = $records[$i] }
+        $fields = $stats[$path]
+        $binary = $null -ne $fields -and $fields[0] -eq '-'
+        $additions = if ($fields -and -not $binary) { [int]$fields[0] } else { 0 }
+        $deletions = if ($fields -and -not $binary) { [int]$fields[1] } else { 0 }
         $files.Add([pscustomobject][ordered]@{
             path = $path
             oldPath = $oldPath
@@ -215,6 +218,57 @@ function Get-RepositoryDiffState {
     }
 }
 
+function Get-FilePatch {
+    param($RepositoryState, $File, [string] $BatchPatch)
+    $contextLines = [int]$config.ui.diffContextLines
+    $maximumBytes = [int]$config.ui.diffMaxBytes
+    if ($PSBoundParameters.ContainsKey('BatchPatch')) {
+        $patch = $BatchPatch
+    }
+    elseif (-not $repositoryState.workspace) {
+        $savedPatch = @($repositoryState.patches | Where-Object { [string]$_.path -ceq $file.path }) | Select-Object -First 1
+        if (-not $savedPatch) { throw "Saved patch for '$($file.path)' is missing from the task diff snapshot." }
+        $patch = [string]$savedPatch.patch
+    }
+    elseif ([bool]$file.untracked) {
+        $patchLines = Invoke-GitText -Workspace $repositoryState.workspace -Arguments @('diff','--no-index','--no-ext-diff','--no-color',"--unified=$contextLines",'--','/dev/null',[string]$file.path) -AllowedExitCodes @(0,1,-1)
+        $patch = $patchLines -join [Environment]::NewLine
+    }
+    else {
+        $patchArguments = [Collections.Generic.List[string]]::new()
+        foreach ($argument in @('diff','--no-ext-diff','--no-color','--find-renames',"--unified=$contextLines",[string]$repositoryState.diffBase)) { $patchArguments.Add($argument) }
+        if ($repositoryState.diffTarget) { $patchArguments.Add([string]$repositoryState.diffTarget) }
+        $patchArguments.Add('--')
+        if ($file.oldPath) { $patchArguments.Add([string]$file.oldPath) }
+        $patchArguments.Add([string]$file.path)
+        $patchLines = Invoke-GitText -Workspace $repositoryState.workspace -Arguments @($patchArguments)
+        $patch = $patchLines -join [Environment]::NewLine
+    }
+    $encoding = New-Object Text.UTF8Encoding($false, $false)
+    $patchBytes = $encoding.GetBytes($patch)
+    $truncated = $patchBytes.Length -gt $maximumBytes
+    if ($truncated -and $repositoryState.workspace) {
+        $patch = $encoding.GetString($patchBytes, 0, $maximumBytes) + [Environment]::NewLine + '[diff truncated at configured byte limit]'
+    }
+    [pscustomobject][ordered]@{
+        TaskId = $TaskId
+        GeneratedAtUtc = [DateTime]::UtcNow.ToString('o')
+        RepositoryId = $repositoryState.id
+        Repository = [string]$repositoryState.repository
+        Branch = [string]$repositoryState.branch
+        Head = [string]$repositoryState.head
+        BaseRef = [string]$repositoryState.baseRef
+        DiffBase = [string]$repositoryState.diffBase
+        DiffTarget = [string]$repositoryState.diffTarget
+        Scope = [string]$repositoryState.scope
+        RevisionSource = [string]$repositoryState.revisionSource
+        File = $file
+        Patch = $patch
+        Length = if ($repositoryState.workspace) { $patchBytes.Length } else { $savedPatch.length }
+        Truncated = $truncated -or (-not $repositoryState.workspace -and $savedPatch.truncated)
+    }
+}
+
 $repositories = [Collections.Generic.List[object]]::new()
 foreach ($id in $taskRepositoryIds) {
     if ($RepositoryId -and $id -ne $RepositoryId) { continue }
@@ -224,6 +278,42 @@ foreach ($id in $taskRepositoryIds) {
 }
 
 if ([string]::IsNullOrWhiteSpace($FilePath)) {
+    # Keep large reviews navigable. Files outside the initial payload use the individual patch endpoint.
+    $remainingBytes = 2MB
+    $remainingFiles = 64
+    foreach ($state in $repositories) {
+        if ($IndexOnly) { break }
+        # Read ordinary tracked patches together on small reviews. Other paths use the same file reader as before.
+        $batch = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+        $changedLines = ($state.files | Measure-Object -Property additions,deletions -Sum | Measure-Object -Property Sum -Sum).Sum
+        if ($state.workspace -and $state.files.Count -and $state.files.Count -le $remainingFiles -and $changedLines -le 16000) {
+            $arguments = @('diff','--no-ext-diff','--no-color','--find-renames', '--src-prefix=a/', '--dst-prefix=b/', "--unified=$($config.ui.diffContextLines)", $state.diffBase)
+            if ($state.diffTarget) { $arguments += $state.diffTarget }
+            $raw = (Invoke-GitText -Workspace $state.workspace -Arguments ($arguments + '--')) -join [Environment]::NewLine
+            foreach ($part in [regex]::Split([string]$raw, '(?m)(?=^diff --git )')) {
+                if (-not $part) { continue }
+                $header = ($part -split '\r?\n', 2)[0]
+                $batch[$header] = $part.TrimEnd([char]13,[char]10)
+            }
+        }
+        foreach ($entry in $state.files) {
+            if ($remainingFiles -le 0 -or $remainingBytes -le 0) { break }
+            $remainingFiles--
+            try {
+                $from = if ($entry.oldPath) { $entry.oldPath } else { $entry.path }
+                $header = "diff --git a/$from b/$($entry.path)"
+                if ($batch.ContainsKey($header)) {
+                    $preview = Get-FilePatch -RepositoryState $state -File $entry -BatchPatch $batch[$header]
+                }
+                else { $preview = Get-FilePatch -RepositoryState $state -File $entry }
+                $size = [Text.Encoding]::UTF8.GetByteCount($preview.Patch)
+                if ($size -gt $remainingBytes) { continue }
+                $remainingBytes -= $size
+                $entry | Add-Member -NotePropertyName preview -NotePropertyValue ([pscustomobject]@{ patch=$preview.Patch; truncated=$preview.Truncated })
+            }
+            catch { Write-Verbose "Patch unavailable for $($entry.path): $_" }
+        }
+    }
     return [pscustomobject][ordered]@{
         TaskId = $TaskId
         GeneratedAtUtc = [DateTime]::UtcNow.ToString('o')
@@ -251,47 +341,4 @@ if (-not $repositoryState) { throw "Repository '$RepositoryId' was not resolved.
 $file = @($repositoryState.files | Where-Object { [string]$_.path -ceq $FilePath }) | Select-Object -First 1
 if (-not $file) { throw "File '$FilePath' is not present in the current task diff." }
 
-$contextLines = [int]$config.ui.diffContextLines
-$maximumBytes = [int]$config.ui.diffMaxBytes
-if (-not $repositoryState.workspace) {
-    $savedPatch = @($repositoryState.patches | Where-Object { [string]$_.path -ceq $FilePath }) | Select-Object -First 1
-    if (-not $savedPatch) { throw "Saved patch for '$FilePath' is missing from the task diff snapshot." }
-    $patch = [string]$savedPatch.patch
-}
-elseif ([bool]$file.untracked) {
-    $patchLines = Invoke-GitText -Workspace $repositoryState.workspace -Arguments @('diff','--no-index','--no-ext-diff','--no-color',"--unified=$contextLines",'--','/dev/null',[string]$file.path) -AllowedExitCodes @(0,1,-1)
-    $patch = $patchLines -join [Environment]::NewLine
-}
-else {
-    $patchArguments = [Collections.Generic.List[string]]::new()
-    foreach ($argument in @('diff','--no-ext-diff','--no-color','--find-renames',"--unified=$contextLines",[string]$repositoryState.diffBase)) { $patchArguments.Add($argument) }
-    if ($repositoryState.diffTarget) { $patchArguments.Add([string]$repositoryState.diffTarget) }
-    $patchArguments.Add('--')
-    if ($file.oldPath) { $patchArguments.Add([string]$file.oldPath) }
-    $patchArguments.Add([string]$file.path)
-    $patchLines = Invoke-GitText -Workspace $repositoryState.workspace -Arguments @($patchArguments)
-    $patch = $patchLines -join [Environment]::NewLine
-}
-$encoding = New-Object Text.UTF8Encoding($false, $false)
-$patchBytes = $encoding.GetBytes($patch)
-$truncated = $patchBytes.Length -gt $maximumBytes
-if ($truncated) {
-    $patch = $encoding.GetString($patchBytes, 0, $maximumBytes) + [Environment]::NewLine + '[diff truncated at configured byte limit]'
-}
-[pscustomobject][ordered]@{
-    TaskId = $TaskId
-    GeneratedAtUtc = [DateTime]::UtcNow.ToString('o')
-    RepositoryId = $RepositoryId
-    Repository = [string]$repositoryState.repository
-    Branch = [string]$repositoryState.branch
-    Head = [string]$repositoryState.head
-    BaseRef = [string]$repositoryState.baseRef
-    DiffBase = [string]$repositoryState.diffBase
-    DiffTarget = [string]$repositoryState.diffTarget
-    Scope = [string]$repositoryState.scope
-    RevisionSource = [string]$repositoryState.revisionSource
-    File = $file
-    Patch = $patch
-    Length = $patchBytes.Length
-    Truncated = $truncated
-}
+Get-FilePatch -RepositoryState $repositoryState -File $file
