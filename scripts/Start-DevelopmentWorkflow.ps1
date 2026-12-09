@@ -908,6 +908,15 @@ catch {
     }
     catch { Write-Warning 'Workflow failure metrics could not be persisted; retaining the original workflow exception.' }
     $failureMessage = [string]$workflowHostError.Exception.Message
+    # If a nested targeted role returns while still running, make that role
+    # terminal before attributing the continuation failure to Orchestrator.
+    # Codex/Claude child processes cannot outlive this host process.
+    if ($continuationInProgress) {
+        try {
+            & (Join-Path $PSScriptRoot 'Resolve-UnterminatedTargetAgentState.ps1') -TaskId $TaskId -Diagnostic $failureMessage -ExecutionRunId ([string]$workspaceLease.RunId) -ExecutionAttemptId $roleAttemptId -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
+        }
+        catch { Write-Warning "Could not terminalize nested targeted role: $($_.Exception.Message)" }
+    }
     $failureAgentId = if ($continuationInProgress) { 'orchestrator' } elseif ((Get-Variable -Name executedAgentId -ErrorAction SilentlyContinue) -and $executedAgentId) { [string]$executedAgentId } elseif ($TargetAgentId) { $TargetAgentId } else { 'orchestrator' }
     $isProviderLimit = [bool](& (Join-Path $PSScriptRoot 'Test-ProviderLimitDiagnostic.ps1') -Diagnostic $failureMessage)
     if ($isProviderLimit) {
