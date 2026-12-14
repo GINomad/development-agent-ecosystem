@@ -258,6 +258,9 @@ $null = & (Join-Path $PSScriptRoot 'Test-WorkflowDispatchContract.ps1') -TaskId 
 if (-not $ExecutionRunId) { $ExecutionRunId = [guid]::NewGuid().ToString('N') }
 $leaseParameters = @{ TaskId=$TaskId; RunId=$ExecutionRunId; PrepareOnly=[bool]$PrepareOnly; ConfigPath=$ConfigPath; CodexHome=$CodexHome }
 if ($WorkspaceLeaseId) { $leaseParameters.ExpectedLeaseId = $WorkspaceLeaseId }
+if ($Resume -and $TargetAgentId -eq 'developer' -and $UserInstruction -like 'Process the explicit approved review finding *') {
+    $leaseParameters.ReviewResumeInstruction=$UserInstruction
+}
 $workspaceLease = & (Join-Path $PSScriptRoot 'Switch-TaskWorkspace.ps1') @leaseParameters
 if ([string]$workspaceLease.Status -in @('queued','would-queue')) {
     return [pscustomobject]@{ Mode=$Mode; TaskId=$TaskId; TaskRoot=$task.TaskRoot; RepositoryIds=@($RepositoryIds); WorkspaceLease=$workspaceLease; Status=[string]$workspaceLease.Status }

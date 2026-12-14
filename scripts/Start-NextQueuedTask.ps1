@@ -20,17 +20,23 @@ if (Test-Path -LiteralPath $tasksRoot -PathType Container) {
         if ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
         $taskFile=Join-Path $directory.FullName 'task.json'
         if (-not (Test-Path -LiteralPath $taskFile -PathType Leaf)) { continue }
-        try { $task = Get-Content -LiteralPath $taskFile.FullName -Raw -Encoding UTF8 | ConvertFrom-Json } catch { continue }
+        try { $task = Get-Content -LiteralPath $taskFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { continue }
         if (-not $task.PSObject.Properties['taskId'] -or [string]$task.taskId -ne $directory.Name -or -not $task.PSObject.Properties['status']) { continue }
         if ([string]$task.status -ne 'queued' -or [string]$task.taskId -eq $CompletedTaskId) { continue }
         $queued.Add($task)
     }
 }
 $coordinatorPath = Resolve-EcosystemPath -Value ([string]$config.workflow.workspaceScheduling.coordinatorStatePath) -Config $config -CodexHome $CodexHome
+$reviewResumes=@{}
 $leasedTaskIds = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 if (Test-Path -LiteralPath $coordinatorPath -PathType Leaf) {
     try {
         $coordinator = Get-Content -LiteralPath $coordinatorPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($coordinator.PSObject.Properties['queuedTasks']) {
+            foreach ($pending in $coordinator.queuedTasks) {
+                if ($pending.PSObject.Properties['reviewResumeInstruction']) { $reviewResumes[$pending.taskId]=[string]$pending.reviewResumeInstruction }
+            }
+        }
         foreach ($lease in @($coordinator.leases)) { $null = $leasedTaskIds.Add([string]$lease.taskId) }
     }
     catch { }
@@ -47,6 +53,17 @@ foreach ($next in $candidates) {
         Resume = $true
         ConfigPath = $ConfigPath
         CodexHome = $CodexHome
+    }
+    # Only the fixed dashboard binding is resumable. Developer startup checks
+    # the artifact, independent verification and latest decisions again.
+    if ($reviewResumes.ContainsKey($next.taskId)) {
+        $instruction=$reviewResumes[$next.taskId]
+        if ($instruction -cnotmatch "^Process the explicit approved review finding 'REV-[0-9]{3,}' bound to review revision '[^'\r\n]+' and artifact SHA-256 '[a-fA-F0-9]{64}'\.$") {
+            throw 'Invalid queued Developer review binding.'
+        }
+        $parameters.TargetAgentId='developer'
+        $parameters.UserInstruction=$instruction
+        $parameters.ContinueChain=$true
     }
     if ($ElevatedApproved -or [bool]$config.workflow.automaticContinuation.useElevatedExecution) { $parameters.ElevatedApproved = $true }
     try { return & (Join-Path $PSScriptRoot 'Start-DevelopmentWorkflow.ps1') @parameters }
