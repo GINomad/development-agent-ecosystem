@@ -49,7 +49,7 @@ try {
         if(-not (Test-Path -LiteralPath $marker)){throw 'Published already exists without the ecosystem marker. Move personal notes to Personal first.'}
         $previous=Read-Document $marker
         if($previous.owner -ne 'development-agent-ecosystem'){throw 'Unmanaged vault folder.'}
-        if($IfChanged -and $previous.run -eq $run -and $previous.catalogHash -eq $catalogHash -and (Test-Path -LiteralPath (Join-Path $target 'Home.md'))){
+        if($IfChanged -and $previous.PSObject.Properties['format'] -and $previous.format -eq 2 -and $previous.run -eq $run -and $previous.catalogHash -eq $catalogHash -and (Test-Path -LiteralPath (Join-Path $target 'Home.md'))){
             return [pscustomobject]@{Status='current';Vault=$vault;Run=$run}
         }
     }
@@ -115,6 +115,14 @@ try {
         foreach($chat in @($doc.artifacts | Group-Object threadId)){
             if($chat.Name -match '^[a-f0-9-]{36}$'){$note+="- [Codex thread $($chat.Name)](codex://threads/$($chat.Name)) · $($chat.Count) artifacts"}
         }
+        if(@($doc.artifacts).Count){
+            $note+=@('', '> [!info]- Confirm a specific source in a task comment', '> Read the source before confirming. Copy only the matching line.')
+            foreach($artifact in $doc.artifacts){
+                if($artifact.artifactId -notmatch '^chat-[a-f0-9]{24}$' -or $artifact.threadId -notmatch '^[a-f0-9-]{36}$' -or $artifact.projectId -ne $doc.projectId){continue}
+                $label=(Label $artifact.title) -replace '[`*#]',' '
+                $note+=@('>',"> **$label** · $($artifact.capturedAt)",("> "+[char]96+"Confirm knowledge: codex://threads/$($artifact.threadId) $($artifact.artifactId)"+[char]96))
+            }
+        }
         foreach($media in $doc.media){
             if($media.relativePath -notmatch '^media/([a-f0-9]{64}\.(png|jpe?g))$'){throw 'Invalid media path.'}
             $filename=$Matches[1]
@@ -128,7 +136,7 @@ try {
     $pending=@($catalog.Keys | Where-Object { -not $sources.ContainsKey($_) -or $sources[$_].fingerprint -ne $catalog[$_].fingerprint })
     Save-Note (Join-Path $stage 'Home.md') ($toc -join [Environment]::NewLine)
     Save-Note (Join-Path $stage 'Review.md') ((@('# Review queue','',"Changes pending Wiki refresh · $($pending.Count)") + @($pending | Sort-Object | ForEach-Object {"- $(Label $catalog[$_].title)"}) + @('','## Review or source check required','') + $attention.ToArray()) -join [Environment]::NewLine)
-    $result=[ordered]@{owner='development-agent-ecosystem';run=$run;catalogHash=$catalogHash;pages=$index.pages.Count;sources=$sources.Count;links=$links;pending=$pending.Count}
+    $result=[ordered]@{format=2;owner='development-agent-ecosystem';run=$run;catalogHash=$catalogHash;pages=$index.pages.Count;sources=$sources.Count;links=$links;pending=$pending.Count}
     if(-not $index.pages.Count -or (Read-Document $pointer).runId -ne $run){throw 'Wiki publication changed during export.'}
     [IO.File]::WriteAllText((Join-Path $stage '.ecosystem.json'),($result|ConvertTo-Json))
     $backup=Join-Path $homeRoot "previous-$batch"

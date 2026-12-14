@@ -104,10 +104,12 @@ $weeklyKnowledgeAt = [DateTime]::ParseExact([string]$config.knowledge.weeklyRepo
 $dailyHealthTrigger = New-ScheduledTaskTrigger -Daily -At ([string]$config.health.dailyIncidentScan.localTime)
 $weeklyKnowledgeTrigger = New-ScheduledTaskTrigger -Weekly -WeeksInterval 1 -DaysOfWeek $weeklyKnowledgeDay -At $weeklyKnowledgeAt
 $wikiCuratorTrigger = New-ScheduledTaskTrigger -Once -At ((Get-Date).Date.AddHours((Get-Date).Hour + 1)) -RepetitionInterval (New-TimeSpan -Hours 1)
-# Floating local boundaries follow the Windows time zone across DST changes.
-foreach ($calendarTrigger in @($weeklyKnowledgeTrigger,$dailyHealthTrigger,$dailyTrigger)) {
-    $calendarTrigger.StartBoundary = ([string]$calendarTrigger.StartBoundary) -replace '(Z|[+-]\d\d:\d\d)$',''
-}
+# The ScheduledTasks cmdlet serializes -At in UTC on some Windows hosts.
+# Use the configured wall clock directly, without a UTC suffix or fixed offset.
+$today=(Get-Date).ToString('yyyy-MM-dd',[Globalization.CultureInfo]::InvariantCulture)
+$dailyTrigger.StartBoundary = $today + 'T' + $config.operation.automate.dailyTime + ':00'
+$dailyHealthTrigger.StartBoundary = $today + 'T' + $config.health.dailyIncidentScan.localTime + ':00'
+$weeklyKnowledgeTrigger.StartBoundary = $today + 'T' + $config.knowledge.weeklyReport.localTime + ':00'
 $dashboardSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
 $continuationSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
 

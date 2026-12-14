@@ -251,6 +251,10 @@ function Write-ActiveAssignedReviews {
         $repository = $entry.Repository; $pr = $entry.PullRequest
         $key = "$($pr.provider)/$($pr.repositoryConfigId)/$($pr.pullRequestId)"
         $saved = $PullRequestState[$key]
+        $reviewedAt = if ($saved -and $saved.reviewedAtUtc) {
+            if ($saved.reviewedAtUtc -is [datetime]) { $saved.reviewedAtUtc.ToUniversalTime().ToString('o') }
+            else { [string]$saved.reviewedAtUtc }
+        } else { '' }
         $hasCurrentReport = $saved -and [string]::Equals([string]$saved.version, [string]$pr.version, [StringComparison]::OrdinalIgnoreCase) -and [string]::Equals([string]$saved.sourceCommit, [string]$pr.sourceCommit, [StringComparison]::OrdinalIgnoreCase)
         [ordered]@{
             key = $key
@@ -263,10 +267,10 @@ function Write-ActiveAssignedReviews {
             sourceRef = [string]$pr.sourceBranch
             targetRef = [string]$pr.targetBranch
             sourceCommit = [string]$pr.sourceCommit
-            updatedAtUtc = if ($saved -and $saved.reviewedAtUtc) { [string]$saved.reviewedAtUtc } else { '' }
+            updatedAtUtc = $reviewedAt
             assignedReviewer = [string]$repository.reviewer
             reviewState = if ($hasCurrentReport) { 'reviewed' } else { 'pending' }
-            lastReviewAtUtc = if ($hasCurrentReport) { [string]$saved.reviewedAtUtc } else { '' }
+            lastReviewAtUtc = if ($hasCurrentReport) { $reviewedAt } else { '' }
             findingsPath = if ($hasCurrentReport) { [string]$saved.findingsPath } else { '' }
             htmlPath = if ($hasCurrentReport) { [string]$saved.htmlPath } else { '' }
         }

@@ -79,6 +79,7 @@ $commentEvidence = [Collections.Generic.List[string]]::new()
 $chatConfirmation=$null
 if($CommentKind-eq'instruction'){
     $match=[regex]::Match($commentText,'(?im)^\s*(?:Confirm knowledge:|Подтверждаю знание[: ]*)\s*(?<url>codex://threads/(?<thread>[a-f0-9-]{36}))\s+(?<artifact>chat-[a-f0-9]{24})\s*$')
+    if ($match.Success -and $Author -ne 'user') { throw 'Only the user may confirm chat knowledge.' }
     if($match.Success){$chatConfirmation=[pscustomobject]@{sourceUrl=$match.Groups['url'].Value;threadId=$match.Groups['thread'].Value;artifactId=$match.Groups['artifact'].Value};$commentEvidence.Add('chat-artifact:'+$chatConfirmation.artifactId);$commentEvidence.Add('chat-thread:'+$chatConfirmation.threadId)}
 }
 if ($QuestionId) { $commentEvidence.Add($QuestionId) }

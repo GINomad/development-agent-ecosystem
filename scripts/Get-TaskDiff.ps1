@@ -229,6 +229,52 @@ function Get-RepositoryDiffState {
     }
 }
 
+# Consume one Git stream for the full snapshot. Retain at most the configured
+# preview size per tracked path. Quoted and untracked paths use the literal reader.
+function Get-TrackedSnapshotPatches {
+    param($State)
+    $parts=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+    if (-not $State.workspace -or -not $State.files.Count) { return $parts }
+    $range=@([string]$State.diffBase)
+    if ($State.diffTarget) { $range += [string]$State.diffTarget }
+    foreach ($revision in $range) {
+        if ($revision -notmatch '^(HEAD|[0-9a-fA-F]{40,64})$') { throw 'Unexpected snapshot revision.' }
+    }
+    $context=[int]$config.ui.diffContextLines
+    $limit=[int]$config.ui.diffMaxBytes
+    $start=[Diagnostics.ProcessStartInfo]::new()
+    $start.FileName=(Get-Command git -CommandType Application | Select-Object -First 1).Source
+    $start.WorkingDirectory=$State.workspace
+    $start.Arguments="diff --no-ext-diff --no-textconv --no-color --find-renames --src-prefix=a/ --dst-prefix=b/ --unified=$context "+($range -join ' ')+' --'
+    $start.UseShellExecute=$false
+    $start.CreateNoWindow=$true
+    $start.RedirectStandardOutput=$true
+    $start.RedirectStandardError=$true
+    $start.StandardOutputEncoding=[Text.UTF8Encoding]::new($false)
+    $proc=[Diagnostics.Process]::Start($start)
+    try {
+        $diagnostics=$proc.StandardError.ReadToEndAsync()
+        $buffer=[Text.StringBuilder]::new()
+        $header=$null
+        while ($null -ne ($line=$proc.StandardOutput.ReadLine())) {
+            if ($line.StartsWith('diff --git ',[StringComparison]::Ordinal)) {
+                if ($header) { $parts.Add($header,$buffer.ToString().TrimEnd([char]13,[char]10)) }
+                $header=$line
+                [void]$buffer.Clear()
+            }
+            if ($header -and $buffer.Length -le ($limit+2)) {
+                [void]$buffer.AppendLine($line.Substring(0,[Math]::Min($line.Length,$limit+3-$buffer.Length)))
+            }
+        }
+        if ($header) { $parts.Add($header,$buffer.ToString().TrimEnd([char]13,[char]10)) }
+        $proc.WaitForExit()
+        $detail=$diagnostics.GetAwaiter().GetResult()
+        if ($proc.ExitCode -ne 0) { throw "Git snapshot failed ($($proc.ExitCode)): $detail" }
+    }
+    finally { $proc.Dispose() }
+    return $parts
+}
+
 function Get-FilePatch {
     param($RepositoryState, $File, [string] $BatchPatch)
     $contextLines = [int]$config.ui.diffContextLines
@@ -242,12 +288,12 @@ function Get-FilePatch {
         $patch = [string]$savedPatch.patch
     }
     elseif ([bool]$file.untracked) {
-        $patchLines = Invoke-GitText -Workspace $repositoryState.workspace -Arguments @('diff','--no-index','--no-ext-diff','--no-color',"--unified=$contextLines",'--','/dev/null',[string]$file.path) -AllowedExitCodes @(0,1,-1)
+        $patchLines = Invoke-GitText -Workspace $repositoryState.workspace -Arguments @('diff','--no-index','--no-ext-diff','--no-textconv','--no-color',"--unified=$contextLines",'--','/dev/null',[string]$file.path) -AllowedExitCodes @(0,1,-1)
         $patch = $patchLines -join [Environment]::NewLine
     }
     else {
         $patchArguments = [Collections.Generic.List[string]]::new()
-        foreach ($argument in @('diff','--no-ext-diff','--no-color','--find-renames',"--unified=$contextLines",[string]$repositoryState.diffBase)) { $patchArguments.Add($argument) }
+        foreach ($argument in @('--literal-pathspecs','diff','--no-ext-diff','--no-textconv','--no-color','--find-renames',"--unified=$contextLines",[string]$repositoryState.diffBase)) { $patchArguments.Add($argument) }
         if ($repositoryState.diffTarget) { $patchArguments.Add([string]$repositoryState.diffTarget) }
         $patchArguments.Add('--')
         if ($file.oldPath) { $patchArguments.Add([string]$file.oldPath) }
@@ -295,8 +341,14 @@ if ([string]::IsNullOrWhiteSpace($FilePath)) {
     foreach ($state in $repositories) {
         if ($SnapshotPatches) {
             # Resolve the full Git index once per scope, not once per file.
+            $tracked = Get-TrackedSnapshotPatches -State $state
             $state.patches = @(foreach ($entry in $state.files) {
-                $part = Get-FilePatch -RepositoryState $state -File $entry
+                $from = if ($entry.oldPath) { $entry.oldPath } else { $entry.path }
+                $header = "diff --git a/$from b/$($entry.path)"
+                if (-not $entry.untracked -and $tracked.ContainsKey($header)) {
+                    $part = Get-FilePatch -RepositoryState $state -File $entry -BatchPatch $tracked[$header]
+                }
+                else { $part = Get-FilePatch -RepositoryState $state -File $entry }
                 [pscustomobject]@{path=$entry.path;file=$part.File;patch=$part.Patch;length=$part.Length;truncated=$part.Truncated}
             })
             continue
@@ -306,7 +358,7 @@ if ([string]::IsNullOrWhiteSpace($FilePath)) {
         $batch = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
         $changedLines = ($state.files | Measure-Object -Property additions,deletions -Sum | Measure-Object -Property Sum -Sum).Sum
         if ($state.workspace -and $state.files.Count -and $state.files.Count -le $remainingFiles -and $changedLines -le 16000) {
-            $arguments = @('diff','--no-ext-diff','--no-color','--find-renames', '--src-prefix=a/', '--dst-prefix=b/', "--unified=$($config.ui.diffContextLines)", $state.diffBase)
+            $arguments = @('diff','--no-ext-diff','--no-textconv','--no-color','--find-renames', '--src-prefix=a/', '--dst-prefix=b/', "--unified=$($config.ui.diffContextLines)", $state.diffBase)
             if ($state.diffTarget) { $arguments += $state.diffTarget }
             $raw = (Invoke-GitText -Workspace $state.workspace -Arguments ($arguments + '--')) -join [Environment]::NewLine
             foreach ($part in [regex]::Split([string]$raw, '(?m)(?=^diff --git )')) {

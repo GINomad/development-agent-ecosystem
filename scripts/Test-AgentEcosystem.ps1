@@ -2362,6 +2362,12 @@ $outcomeManifest = [ordered]@{ schemaVersion='2.0.0'; taskId=$outcomeTaskId; rep
 Write-Utf8NoBom -Path $outcomeManifest.manifestPath -Content (($outcomeManifest | ConvertTo-Json -Depth 8) + [Environment]::NewLine)
 $outcomeTaskDiff = & (Join-Path $root 'scripts\Get-TaskDiff.ps1') -TaskId $outcomeTaskId -Scope all-task-changes -ConfigPath $outcomeConfigPath
 if ([string]$outcomeTaskDiff.Repositories[0].diffBase -ne $outcomeBaseCommit -or [string]$outcomeTaskDiff.Repositories[0].baseRef -ne "manifest-baseSha:$outcomeBaseCommit") { throw 'Task diff did not use the immutable workspace manifest baseSha.' }
+$snapshotTest = & (Join-Path $root 'scripts\Get-TaskDiff.ps1') -TaskId $outcomeTaskId -Scope all-task-changes -ConfigPath $outcomeConfigPath -SnapshotPatches
+if ($snapshotTest.Repositories[0].patches.Count -ne $outcomeTaskDiff.Repositories[0].files.Count) { throw 'Incomplete task diff snapshot.' }
+foreach ($patch in $snapshotTest.Repositories[0].patches) {
+    $expectedPatch = @($outcomeTaskDiff.Repositories[0].files | Where-Object path -CEQ $patch.path)[0].preview.patch
+    if ($patch.patch -cne $expectedPatch) { throw 'Streamed snapshot patch differs from dashboard preview.' }
+}
 Add-Check -Name 'manifest-base-task-diff' -Detail 'All-task diff uses the verified immutable workspace manifest baseSha instead of an unrelated configured remote branch'
 $generatedEvidence = & (Join-Path $root 'scripts\New-DeveloperPublicationEvidence.ps1') -TaskId $outcomeTaskId -Workspace $outcomeGitRoot -PesterPath @('tests\Synthetic.Tests.ps1') -ConfigPath $outcomeConfigPath
 $publicationEvidencePath = [string]$generatedEvidence.EvidencePath

@@ -235,7 +235,7 @@
         "artifactSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
         "artifactPath": { "type": "string", "pattern": "^chat-evidence/chat-[a-f0-9]{24}\\.json$" },
         "sourceUrl": { "type": "string", "pattern": "^codex://threads/[a-f0-9-]{36}$" },
-        "confirmationType": { "enum": ["confirmed-by-user", "confirmed-by-owner", "corroborated-by-source"] },
+        "confirmationType": { "enum": ["confirmed-by-user"] },
         "confirmationEvidenceId": { "type": "string", "minLength": 1 },
         "confirmedAtUtc": { "type": "string", "format": "date-time" },
         "confirmedBy": { "type": "string", "minLength": 1 }

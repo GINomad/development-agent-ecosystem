@@ -32,7 +32,7 @@ $note=Join-Path $initial.Vault 'Personal/keep.md'
 $id='1'*32
 $dir="$state/wiki/generations/$id"
 $source=@{id=('kn-'+('f'*24));projectId='sample';status='unreviewed';version=1;fingerprint=('a'*64);title='Sample'}
-$page=@{id='sample';projectId='sample';title='A topic';markdown='# A topic';sources=@($source);artifacts=@();media=@()}
+$page=@{id='sample';projectId='sample';title='A topic';markdown='# A topic';sources=@($source);artifacts=@(@{title='Chat';capturedAt='2026-01-01';projectId='sample';threadId='00000000-0000-0000-0000-000000000001';artifactId=('chat-'+('a'*24))});media=@()}
 Save-Fixture "$dir/pages/sample.json" $page
 Save-Fixture "$dir/source-checkpoint.json" @{sources=@{knowledge=@($source)};files=@(@{path='pages/sample.json';sha256=(Get-FileHash "$dir/pages/sample.json").Hash})}
 Save-Fixture "$dir/index.json" @{runId=$id;pages=@($page);generatedAtUtc=[datetime]::UtcNow;sourceCheckpointSha256=(Get-FileHash "$dir/source-checkpoint.json").Hash}
@@ -40,6 +40,7 @@ Save-Fixture "$state/wiki/current.json" @{runId=$id}
 $first=& $export -ConfigPath $configPath
 $again=& $export -ConfigPath $configPath -IfChanged
 if($first.Summary.links -ne 1 -or $again.Status -ne 'current'){throw 'Incorrect export or repeat behavior.'}
+if((Get-Content (Join-Path $first.Vault 'Published/Topics/sample.md') -Raw) -notmatch 'Confirm knowledge: codex://threads/00000000-0000-0000-0000-000000000001 chat-a{24}'){throw 'Missing confirmation shortcut.'}
 [IO.File]::AppendAllText("$dir/pages/sample.json",'x')
 $rejected=$false
 try{& $export -ConfigPath $configPath|Out-Null}catch{if($_.Exception.Message -like 'Changed Wiki file*'){$rejected=$true}else{throw}}
