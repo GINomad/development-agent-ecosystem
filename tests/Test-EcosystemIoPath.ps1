@@ -30,7 +30,11 @@ Import-Module $collision -Force
 try {
     Assert-That (@(Get-Module -Name AgentEcosystem).Count -ge 2) 'Duplicate AgentEcosystem module fixture was not loaded.'
     Assert-That ((Convert-ForTest 'C:\collision-check') -eq [IO.Path]::GetFullPath('C:\collision-check')) 'Captured canonical module was replaced by same-name module.'
-} finally { Remove-Module $collision -Force -ErrorAction SilentlyContinue }
+}
+finally {
+    Remove-Module $collision -Force -ErrorAction SilentlyContinue
+    Import-Module (Join-Path $root 'scripts\AgentEcosystem.psm1') -Force
+}
 $short=New-ExactPath 'C:\' 247 'a';$boundary=New-ExactPath 'C:\' 248 'b';$long=('C:\'+('c'*300))
 $uncPrefix='\\server\share\';$shortUnc=New-ExactPath $uncPrefix 247 'd';$boundaryUnc=New-ExactPath $uncPrefix 248 'e'
 Assert-That ((Convert-ForTest $short)-eq[IO.Path]::GetFullPath($short)) '247-character local path was extended.'

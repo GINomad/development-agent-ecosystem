@@ -91,6 +91,50 @@ $staleFailureGuard = [regex]::Match($workflowSource, '(?s)\$failureHandoff\s*=\s
 $continuationAttribution = [regex]::Match($workflowSource, '(?s)\$continuationInProgress\s*=\s*\$false.*?\$continuationInProgress\s*=\s*\$true.*?Invoke-OrchestratorContinuation.*?\$failureAgentId\s*=\s*if \(\$continuationInProgress\) \{ ''orchestrator'' \}')
 Assert-True ($staleFailureGuard.Success -and $continuationAttribution.Success) 'Workflow must suppress only stale terminal failures and attribute post-result continuation failures to the control plane.'
 
+# A provider shell timeout can put the watcher in the background. Waiting
+# must neither queue a second build nor accept the previous commit's result.
+$waitScript = Join-Path $root 'scripts\Wait-TaskPipelineOutcome.ps1'
+$waitId = 'wait-' + [guid]::NewGuid().ToString('N')
+$waitRoot = Join-Path $fixtureConfig.runtime.stateRoot "tasks\$waitId"
+New-Item -ItemType Directory -Path $waitRoot -Force | Out-Null
+$waitArgs = @{ TaskId=$waitId; Commit=('b' * 40); WaitSeconds=0; ConfigPath=$fixtureConfigPath }
+$waitTask = @{agentStatuses=@{pipeline_monitor=@{status='running'}}}
+$delivery = @{taskId=$waitId; repositoryId='excel'; branch='feature/test'; commit=$waitArgs.Commit; pushedAtUtc='2026-01-02T00:00:00Z'}
+$result = $delivery.Clone()
+$result.observedAtUtc='2026-01-03T00:00:00Z'
+$result.overallResult='succeeded'
+$result.commit='a' * 40
+$waitTask | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath "$waitRoot/task.json" -Encoding UTF8
+$delivery | ConvertTo-Json | Set-Content -LiteralPath "$waitRoot/delivery-result.json" -Encoding UTF8
+$result | ConvertTo-Json | Set-Content -LiteralPath "$waitRoot/pipeline-result.json" -Encoding UTF8
+Assert-True ((& $waitScript @waitArgs).Status -eq 'waiting') 'An older build incorrectly ended a live monitor wait.'
+$waitTask.agentStatuses.pipeline_monitor.status='completed'
+$waitTask | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath "$waitRoot/task.json" -Encoding UTF8
+$staleRejected = $false
+try { & $waitScript @waitArgs | Out-Null } catch { $staleRejected = $_.Exception.Message -like '*stale*' }
+Assert-True $staleRejected 'A stale terminal monitor result was accepted.'
+$result.commit = $waitArgs.Commit
+$result.overallResult = 'failed'
+$result | ConvertTo-Json | Set-Content -LiteralPath "$waitRoot/pipeline-result.json" -Encoding UTF8
+$observed = & $waitScript @waitArgs
+Assert-True ($observed.Status -eq 'published' -and $observed.OverallResult -eq 'failed') 'A terminal failed build must remain a published analysis.'
+
+$watcherWait = Join-Path $root 'scripts\Wait-ActivePipelineWatcher.ps1'
+$run = '1' * 32
+$lease = '2' * 32
+$probePath = Join-Path $waitRoot "pipeline-watcher-$run-$lease.lock"
+$probe = [IO.File]::Open($probePath,'OpenOrCreate','ReadWrite','None')
+$watchArgs = @{ TaskRoot=$waitRoot; RunId=$run; LeaseId=$lease; DeadlineUtc=[datetime]::UtcNow.AddSeconds(15); PollSeconds=1 }
+try {
+    $watchArgs.RunId = '3' * 32
+    Assert-True (-not (& $watcherWait @watchArgs -Heartbeat { throw 'Wrong run.' })) 'A different run retained the host.'
+    $watchArgs.RunId = $run
+    $release = { $probe.Dispose(); [pscustomobject]@{ Status='updated' } }.GetNewClosure()
+    Assert-True (& $watcherWait @watchArgs -Heartbeat $release) 'A live watcher did not retain the task lease.'
+}
+finally { $probe.Dispose() }
+Assert-True (-not (& $watcherWait @watchArgs -Heartbeat { throw 'Stale watcher.' })) 'A stale lock retained the host.'
+
 $chainSource = Get-Content -LiteralPath (Join-Path $root 'scripts\Continue-AgentChain.ps1') -Raw -Encoding UTF8
 $failedTargetDispatchGuard = [regex]::Match($chainSource, '(?s)\$transitionCounts\[\$transitionKey\].*?\$nextAgentStatus\s*=.*?if \(\$nextAgentStatus\s+-eq\s+''failed''\).*?Status\s*=\s+''failed''.*?has handed evidence to Health Check.*?if \(\$PrepareOnly\)')
 Assert-True $failedTargetDispatchGuard.Success 'Automatic continuation must return the existing failed target to Health Check before dispatching the nested workflow.'

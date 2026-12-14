@@ -40,6 +40,8 @@ $review = Get-Content -LiteralPath $reviewPath -Raw -Encoding UTF8 | ConvertFrom
 $verification = Get-Content -LiteralPath $verificationPath -Raw -Encoding UTF8 | ConvertFrom-Json
 & (Join-Path $PSScriptRoot 'Test-AgentOutcomeArtifact.ps1') -TaskId $TaskId -AgentId review_verifier -ArtifactName 'review-verification.json' -Path $verificationPath -TaskRoot $taskRoot
 if ([string]$verification.verificationStatus -ne 'passed') { throw 'Review coverage or lifecycle verification requires Reviewer rework before delivery.' }
+$deliveryRepository = & (Join-Path $PSScriptRoot 'Resolve-ReviewedDeliveryRepository.ps1') -Task $task -Review $review -Config $config -ConfigPath $ConfigPath -CodexHome $CodexHome -ConfirmRemote:(-not ($PrepareOnly -or $WhatIfPreference))
+if ($deliveryRepository -ne $RepositoryId) { throw 'Review scope does not identify this repository as the sole outstanding delivery.' }
 $coverageGate = & (Join-Path $PSScriptRoot 'Test-PrePushReviewCoverage.ps1') -Review $review -Verification $verification -RepositoryId $RepositoryId
 if (-not [bool]$coverageGate.Allowed) { throw "Blocked review coverage dimensions prevent delivery: $(@($coverageGate.BlockingReasons) -join ', ')." }
 $reviewArtifactSha256 = Get-EcosystemFileSha256 -Path $reviewPath
@@ -91,6 +93,8 @@ $commit = [string](Invoke-Git @('rev-parse','HEAD') | Select-Object -First 1)
 $expectedBranch = if ($task.PSObject.Properties['branchName']) { [string]$task.branchName } else { '' }
 Assert-TaskDeliveryBranch -BranchName $branch -ExpectedBranchName $expectedBranch -ForbiddenBranches @($config.pipeline.delivery.forbiddenBranches)
 if ($commit -notmatch '^[0-9a-fA-F]{40}$') { throw 'Could not resolve the full local commit SHA.' }
+$reviewedScope = @($review.reviewScope.repositories | Where-Object { $_.repositoryId -eq $RepositoryId })[0]
+if ($commit -ne ([string]$reviewedScope.targetRevision -replace '^git:', '') -or $commit -ne ([string]$review.reviewedRevision -replace '^git:', '')) { throw 'Workspace HEAD does not match the independently verified delivery commit.' }
 $statusLines = @(Invoke-Git @('status','--porcelain=v1','--untracked-files=all'))
 if ([bool]$config.pipeline.delivery.requireCleanWorktree -and @($statusLines | Where-Object { $_ }).Count) { throw 'The worktree is not clean. Developer must commit the reviewed changes before automatic delivery.' }
 $remoteUrl = [string](Invoke-Git @('remote','get-url',[string]$config.pipeline.delivery.remote) | Select-Object -First 1)
@@ -98,7 +102,7 @@ if ($remoteUrl -notmatch [regex]::Escape([string]$repository.repository)) { thro
 
 $plan = [pscustomobject][ordered]@{
     taskId=$TaskId; repositoryId=$RepositoryId; workspace=$workspace; remote='origin'; remoteUrl=$remoteUrl
-    branch=$branch; commit=$commit.ToLowerInvariant(); pushRef="HEAD:refs/heads/$branch"; force=$false; tags=$false
+    branch=$branch; commit=$commit.ToLowerInvariant(); pushRef="$($commit):refs/heads/$branch"; force=$false; tags=$false
     reviewPath=$reviewPath; reviewVerificationPath=$verificationPath; reviewArtifactSha256=$reviewArtifactSha256
     reviewDecisionsPath=if (Test-Path -LiteralPath $decisionsPath) { $decisionsPath } else { $null }
     techDebtItemsPath=if (Test-Path -LiteralPath $debtPath) { $debtPath } else { $null }
@@ -108,7 +112,7 @@ $plan = [pscustomobject][ordered]@{
 if ($PrepareOnly -or -not $PSCmdlet.ShouldProcess("origin/$branch", "push reviewed commit $commit and monitor its build")) { return $plan }
 
 $queuedAfter = [DateTime]::UtcNow
-$pushOutput = @(Invoke-Git @('push','origin',"HEAD:refs/heads/$branch"))
+$pushOutput = @(Invoke-Git @('push','origin',$plan.pushRef))
 $deliveryPath = Join-Path $taskRoot 'delivery-result.json'
 $delivery = [ordered]@{ taskId=$TaskId; repositoryId=$RepositoryId; branch=$branch; commit=$commit.ToLowerInvariant(); remote='origin'; pushedAtUtc=[DateTime]::UtcNow.ToString('o'); pushOutputTail=@($pushOutput | Select-Object -Last 20); force=$false; tags=$false }
 Write-Utf8NoBom -Path $deliveryPath -Content (($delivery | ConvertTo-Json -Depth 8) + [Environment]::NewLine)

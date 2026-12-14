@@ -1976,12 +1976,13 @@ $deliveryCommit = ([string](& git -C $deliveryWorkspace rev-parse HEAD)).Trim()
 $legacyWorkspaceManifest = [ordered]@{ schemaVersion='2.0.0'; taskId=$legacyDeliveryTaskId; repositoryId=$deliveryRepositoryId; clonePath=[IO.Path]::GetFullPath($deliveryWorkspace); canonicalOrigin='https://example.invalid/synthetic-reviewed-delivery'; baseSha=$deliveryCommit; branch=$deliveryBranch; lifecycle='active'; runId=('e' * 32); leaseId=('f' * 32); createdAtUtc=[DateTime]::UtcNow.ToString('o'); updatedAtUtc=[DateTime]::UtcNow.ToString('o'); manifestPath=(Join-Path $legacyWorkspaceManifestRoot "$deliveryRepositoryId.json") }
 Write-Utf8NoBom -Path $legacyWorkspaceManifest.manifestPath -Content (($legacyWorkspaceManifest | ConvertTo-Json -Depth 8) + [Environment]::NewLine)
 $legacyReviewPath = Join-Path $legacyDeliveryTaskRoot 'review-result.json'
-$legacyReview = New-SyntheticReviewResult -TaskId $legacyDeliveryTaskId
+$legacyReview = New-SyntheticReviewResult -TaskId $legacyDeliveryTaskId -ReviewedRevision $deliveryCommit
+$legacyReview.reviewScope.repositories[0].repositoryId = $deliveryRepositoryId
 Write-Utf8NoBom -Path $legacyReviewPath -Content (($legacyReview | ConvertTo-Json -Depth 20) + [Environment]::NewLine)
 $legacyVerification = New-SyntheticReviewVerification -TaskId $legacyDeliveryTaskId -ReviewPath $legacyReviewPath
 Write-Utf8NoBom -Path (Join-Path $legacyDeliveryTaskRoot 'review-verification.json') -Content (($legacyVerification | ConvertTo-Json -Depth 20) + [Environment]::NewLine)
 $deliveryPlan = & (Join-Path $root 'scripts\Invoke-ReviewedBranchDelivery.ps1') -TaskId $legacyDeliveryTaskId -RepositoryId $deliveryRepositoryId -PrepareOnly -ConfigPath $deliveryConfigPath
-if ([string]$deliveryPlan.repositoryId -ne $deliveryRepositoryId -or [string]$deliveryPlan.workspace -ne [IO.Path]::GetFullPath($deliveryWorkspace) -or [string]$deliveryPlan.branch -ne $deliveryBranch -or [string]$deliveryPlan.pushRef -ne "HEAD:refs/heads/$deliveryBranch") { throw 'Prepare-only reviewed delivery did not accept the legacy singular repositoryId task scope.' }
+if ([string]$deliveryPlan.repositoryId -ne $deliveryRepositoryId -or [string]$deliveryPlan.workspace -ne [IO.Path]::GetFullPath($deliveryWorkspace) -or [string]$deliveryPlan.branch -ne $deliveryBranch -or [string]$deliveryPlan.pushRef -ne "$($deliveryCommit):refs/heads/$deliveryBranch") { throw 'Prepare-only reviewed delivery did not accept the legacy singular repositoryId task scope.' }
 Add-Check -Name 'reviewed-branch-delivery-task-workspace' -Detail 'Prepare-only delivery accepts legacy singular repositoryId scope but resolves Git state from its task workspace manifest'
 
 $processReviewTaskId = "process-review-$deliveryFixtureId"
@@ -2020,7 +2021,8 @@ $bypassFinding = [ordered]@{
     id='REV-201'; severity='medium'; category='maintainability'; location='sample.ps1:1'
     evidence='Synthetic evidence.'; impact='Synthetic debt impact.'; correctionDirection='Resolve the synthetic debt.'; decisionStatus='proposed'
 }
-$bypassReview = New-SyntheticReviewResult -TaskId $bypassTaskId -ProductFindings @($bypassFinding)
+$bypassReview = New-SyntheticReviewResult -TaskId $bypassTaskId -ProductFindings @($bypassFinding) -ReviewedRevision $deliveryCommit
+$bypassReview.reviewScope.repositories[0].repositoryId = $deliveryRepositoryId
 Write-Utf8NoBom -Path (Join-Path $bypassTaskRoot 'task.json') -Content (($bypassTask | ConvertTo-Json -Depth 8) + [Environment]::NewLine)
 $bypassManifestRoot = Join-Path $bypassTaskRoot 'workspaces'
 New-Item -ItemType Directory -Path $bypassManifestRoot -Force | Out-Null
@@ -3206,6 +3208,7 @@ Add-Check -Name 'workspace-stability-races' -Detail 'Deterministic contention, m
 Add-Check -Name 'provision-queue-races' -Detail 'Real offline clones, three-task FIFO drain without starvation, and explicit-barrier old provisioning cleanup versus replacement run'
 
 & (Join-Path $root 'tests/Test-EcosystemIoPath.ps1') -OutputRoot (Join-Path $OutputRoot 'io-path') | Out-Null
+if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT -and (ConvertTo-EcosystemIoPath -Path 'C:\check') -ne 'C:\check') { throw 'I/O path fixture leaked its module collision into the calling session.' }
 Add-Check -Name 'ecosystem-io-path' -Detail 'Short Windows paths remain ordinary while boundary, long local, UNC and explicit extended paths preserve required conversion; PS5 and pwsh write, atomically replace and hash Unicode fixtures'
 
 if ((Get-EcosystemFileSha256 -Path $suiteGitConfig) -ne $suiteGitConfigHash) { throw 'Full suite changed the ecosystem Git configuration; refusing a successful isolation verdict.' }

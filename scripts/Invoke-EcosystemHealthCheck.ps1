@@ -84,6 +84,9 @@ try {
         Add-HealthCheck -Id 'ecosystem-validation' -Status failed -Summary $_.Exception.Message
     }
 
+    # Nested validation imports and unloads the same module. Restore the health
+    # script's local commands before checking immutable task bundle hashes.
+    Import-Module (Join-Path $PSScriptRoot 'AgentEcosystem.psm1') -Force -Scope Local
     $agentInstallRoot = Resolve-EcosystemPath -Value ([string]$config.runtime.agentInstallRoot) -Config $config -CodexHome $CodexHome
     $resolvedCodexHome = Get-DefaultCodexHome -Override $CodexHome
     $compatibilitySuffix = [string]$config.runtime.elevatedFallback.agentProfileSuffix

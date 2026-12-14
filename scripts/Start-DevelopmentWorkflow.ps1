@@ -721,6 +721,12 @@ try {
         $mcpJsonlFailedServers=@($mcpTranscriptSummary.TransportFailedServers)
         if($mcpJsonlFailedServers.Count){ throw ('MCP transport failure recorded in Codex JSONL for server(s): '+($mcpJsonlFailedServers -join ', ')) }
     }
+    if ($executedAgentId -eq 'pipeline_monitor') {
+        # The provider may exit while its shell still holds the exact watcher.
+        # Keep the lease until publication, then apply the normal terminal guard.
+        $watcherDeadline = $workflowStartedAtUtc.AddMinutes([int]$config.runtime.executionGuard.maxRunMinutes)
+        $null = & (Join-Path $PSScriptRoot 'Wait-ActivePipelineWatcher.ps1') -TaskRoot $task.TaskRoot -RunId $heartbeatRunId -LeaseId $heartbeatLeaseId -Heartbeat $leaseHeartbeatAction -DeadlineUtc $watcherDeadline
+    }
     $terminalState = & (Join-Path $PSScriptRoot 'Assert-TargetAgentTerminalState.ps1') -TaskId $TaskId -AgentId $executedAgentId -ConfigPath $ConfigPath -CodexHome $CodexHome
     $mcpTerminalOutcome = & (Join-Path $PSScriptRoot 'Resolve-McpTerminalOutcome.ps1') -AgentStatus ([string]$terminalState.AgentStatus)
     $qualityEvidence=$null
