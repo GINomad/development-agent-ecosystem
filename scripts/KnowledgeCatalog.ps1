@@ -311,12 +311,21 @@ function Update-KnowledgeCatalog {
             foreach ($candidate in $orderedCandidates) {
                 $classification = [ordered]@{title=$candidate.title;description=$candidate.description;content=$candidate.content;category=$candidate.category;tags=@($candidate.tags);classificationSource=$candidate.classificationSource;status=$candidate.status;kind=$candidate.kind;applicability=$candidate.applicability;sourceBindings=@($candidate.sourceBindings);sourceRevision=$candidate.source.revision;revalidation=$candidate.revalidation;owner=$candidate.owner;chatEvidence=(Get-KnowledgeProperty $candidate 'chatEvidence');evidence=@($candidate.evidence);supersedes=@($candidate.supersedes);discussions=@($candidate.source.discussionIds);map=$candidate.map}
                 # An optional field must not change the identity of every existing rule.
-                if ($null -eq $classification.chatEvidence) { $classification.Remove('chatEvidence') }
+                $nullFieldFingerprint = $null
+                if ($null -eq $classification.chatEvidence) {
+                    if ($old -and $candidate -eq $orderedCandidates[-1]) {
+                        $nullFieldFingerprint = Get-KnowledgeHash ($classification | ConvertTo-Json -Depth 12 -Compress)
+                    }
+                    $classification.Remove('chatEvidence')
+                }
                 $classificationKey = $classification | ConvertTo-Json -Depth 12 -Compress
                 $fingerprint = Get-KnowledgeHash $classificationKey
                 $existingVersion = @($versions | Where-Object fingerprint -eq $fingerprint | Select-Object -First 1)
                 $isLatestCandidate = $candidate -eq $orderedCandidates[-1]
                 $isReversion = $isLatestCandidate -and $old -and $old.fingerprint -ne $fingerprint -and $existingVersion.Count
+                # Reuse the canonical version after the transitional null-field build.
+                # Preserve every record and history entry. Real content reversions still get a new version.
+                if ($isReversion -and $nullFieldFingerprint -and $old.fingerprint -eq $nullFieldFingerprint) { $isReversion = $false }
                 if (-not $existingVersion.Count -or $isReversion) {
                     $version = $versions.Count+1
                     $updatedAt = if ($old) { [DateTime]::UtcNow.ToString('o') } else { $candidate.observedAtUtc }

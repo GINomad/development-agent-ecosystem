@@ -116,7 +116,7 @@ function Get-CodexMcpOverrides {
 
 
 function Invoke-CodexReview {
-    param([string] $CodexPath, [string] $WorkingDirectory, [string] $ReportPath, [string] $Prompt, [string[]] $McpOverrides)
+    param([string] $CodexPath, [string] $WorkingDirectory, [string] $ReportPath, [string] $Prompt, [string[]] $McpOverrides, [string] $ReviewModel)
     $startInfo = New-Object Diagnostics.ProcessStartInfo
     $startInfo.FileName = $CodexPath
     $startInfo.UseShellExecute = $false; $startInfo.CreateNoWindow = $true
@@ -125,6 +125,10 @@ function Invoke-CodexReview {
     # Arguments string lets Windows split it again, corrupting mcp_servers.<name>.args. ArgumentList
     # preserves the exact argv element supplied to Codex and is available on supported PowerShell hosts.
     foreach ($argument in @('-s','read-only','-a','never')) { [void]$startInfo.ArgumentList.Add($argument) }
+    if ($ReviewModel) {
+        [void]$startInfo.ArgumentList.Add('-m')
+        [void]$startInfo.ArgumentList.Add($ReviewModel)
+    }
     foreach ($override in @($McpOverrides)) { [void]$startInfo.ArgumentList.Add('-c'); [void]$startInfo.ArgumentList.Add($override) }
     foreach ($argument in @('-C',$WorkingDirectory,'exec','--ephemeral','--output-last-message',$ReportPath,'-')) { [void]$startInfo.ArgumentList.Add($argument) }
     $process = New-Object Diagnostics.Process; $process.StartInfo = $startInfo
@@ -137,10 +141,20 @@ function Invoke-CodexReview {
             $stderr = ''; $stdout = ''
             try { $stderr = $stderrTask.Result } catch { }
             try { $stdout = $stdoutTask.Result } catch { }
-            throw "Codex CLI terminated before accepting the review prompt: $($_.Exception.Message).`nSTDERR:`n$stderr`nSTDOUT:`n$stdout"
+            throw "Codex CLI terminated before accepting the review prompt. Check the CLI and account configuration."
         }
         $process.WaitForExit()
-        if ($process.ExitCode -ne 0) { throw "Codex CLI failed with exit code $($process.ExitCode).`n$($stderrTask.Result)`n$($stdoutTask.Result)" }
+        if ($process.ExitCode -ne 0) {
+            # Never include the echoed prompt, patch, chat evidence or tool output in an error report.
+            $detail = 'Check Codex CLI authentication, connectivity and model availability.'
+            $lastError = @($stderrTask.Result -split '\r?\n' | Where-Object { $_ -match '^ERROR:' } | Select-Object -Last 1)
+            if ($lastError.Count) {
+                if ($lastError[0] -match 'model_not_found|not supported.*account') { $detail = "Unsupported review model ($ReviewModel)." }
+                elseif ($lastError[0] -match 'quota|rate.limit|capacity') { $detail = 'Provider quota or capacity exhausted.' }
+                elseif ($lastError[0] -match 'unauthorized|authentication|401') { $detail = 'Provider authentication required.' }
+            }
+            throw "Codex CLI failed with exit code $($process.ExitCode). $detail"
+        }
     }
     finally { $process.Dispose() }
 }
@@ -425,7 +439,7 @@ Start with exactly REVIEW_STATUS: COMPLETE only after analyzing the patch. Other
 $patch
 </git_patch>
 "@
-            Invoke-CodexReview -CodexPath $codexPath -WorkingDirectory $repositoryPath -ReportPath $reportPath -Prompt $prompt -McpOverrides $mcpOverrides
+            Invoke-CodexReview -CodexPath $codexPath -WorkingDirectory $repositoryPath -ReportPath $reportPath -Prompt $prompt -McpOverrides $mcpOverrides -ReviewModel (Get-AgentOptionalPropertyValue -InputObject $config.review -Name codexModel)
             if (-not (Test-Path $reportPath) -or (Get-Item $reportPath).Length -eq 0) { throw 'Codex completed without creating a review report.' }
             if ((Get-Content -Raw $reportPath) -notmatch '(?m)^REVIEW_STATUS: COMPLETE\s*$') { throw 'Codex did not confirm a completed patch review; state was not advanced.' }
             if ($verifiedContext) {

@@ -36,6 +36,10 @@ $repositories = foreach ($repository in @($config.repositories | Where-Object { 
         excludeAuthors = @($repository.excludeAuthors)
     }
 }
+$reviewer = @($config.agents | Where-Object id -eq 'reviewer')[0]
+$reviewModel = if ($reviewer.provider -eq 'codex') { [string]$reviewer.model } else {
+    [string](@($config.modelRouting.tiers | Where-Object id -eq 'standard')[0].model)
+}
 $derived = [pscustomobject][ordered]@{
     version = 2
     schedule = [pscustomobject][ordered]@{
@@ -43,6 +47,7 @@ $derived = [pscustomobject][ordered]@{
         dailyTime = [string]$config.operation.automate.dailyTime
     }
     review = [pscustomobject][ordered]@{
+        codexModel = $reviewModel
         excludeSelfAuthored = [bool]$config.review.excludeSelfAuthored
         maxFilesPerReview = [int]$config.review.maxFilesPerReview
         maxDiffCharacters = [int]$config.review.maxDiffCharacters
