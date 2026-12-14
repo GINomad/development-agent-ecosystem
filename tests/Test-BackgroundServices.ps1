@@ -26,7 +26,7 @@ if($data.lookbackHours -lt 71 -or $scan.incidentCount -ne 3 -or @($data.incident
     -not ($data.incidents.evidence.summary -match 'missing cliPath') -or -not ($data.incidents.evidence.summary -match 'cleanup rejected')){throw 'Scheduled results lost their diagnostic or time coverage.'}
 $export=Join-Path $root 'scripts/Export-ObsidianVault.ps1'
 $initial=& $export -ConfigPath $configPath
-if($initial.Status -ne 'waiting-for-wiki'){throw 'Fresh vault initialization failed.'}
+if($initial.Status -ne 'waiting-for-knowledge' -or -not (Test-Path -LiteralPath (Join-Path $initial.Vault 'Personal') -PathType Container)){throw 'Fresh vault initialization failed.'}
 $note=Join-Path $initial.Vault 'Personal/keep.md'
 [IO.File]::WriteAllText($note,'personal')
 $id='1'*32
