@@ -309,7 +309,10 @@ function Update-KnowledgeCatalog {
             $latest = $null
             $orderedCandidates=@($group.Group | Sort-Object { try { [DateTimeOffset]::Parse($_.observedAtUtc) } catch { [DateTimeOffset]::MinValue } }, { if($_.source.published){2}elseif((Get-KnowledgeProperty $_.source 'publicationBinding' '') -eq 'legacy-summary-only'){0}else{1} }, { $_.source.path })
             foreach ($candidate in $orderedCandidates) {
-                $classificationKey = [ordered]@{title=$candidate.title;description=$candidate.description;content=$candidate.content;category=$candidate.category;tags=@($candidate.tags);classificationSource=$candidate.classificationSource;status=$candidate.status;kind=$candidate.kind;applicability=$candidate.applicability;sourceBindings=@($candidate.sourceBindings);sourceRevision=$candidate.source.revision;revalidation=$candidate.revalidation;owner=$candidate.owner;chatEvidence=(Get-KnowledgeProperty $candidate 'chatEvidence');evidence=@($candidate.evidence);supersedes=@($candidate.supersedes);discussions=@($candidate.source.discussionIds);map=$candidate.map} | ConvertTo-Json -Depth 12 -Compress
+                $classification = [ordered]@{title=$candidate.title;description=$candidate.description;content=$candidate.content;category=$candidate.category;tags=@($candidate.tags);classificationSource=$candidate.classificationSource;status=$candidate.status;kind=$candidate.kind;applicability=$candidate.applicability;sourceBindings=@($candidate.sourceBindings);sourceRevision=$candidate.source.revision;revalidation=$candidate.revalidation;owner=$candidate.owner;chatEvidence=(Get-KnowledgeProperty $candidate 'chatEvidence');evidence=@($candidate.evidence);supersedes=@($candidate.supersedes);discussions=@($candidate.source.discussionIds);map=$candidate.map}
+                # An optional field must not change the identity of every existing rule.
+                if ($null -eq $classification.chatEvidence) { $classification.Remove('chatEvidence') }
+                $classificationKey = $classification | ConvertTo-Json -Depth 12 -Compress
                 $fingerprint = Get-KnowledgeHash $classificationKey
                 $existingVersion = @($versions | Where-Object fingerprint -eq $fingerprint | Select-Object -First 1)
                 $isLatestCandidate = $candidate -eq $orderedCandidates[-1]
