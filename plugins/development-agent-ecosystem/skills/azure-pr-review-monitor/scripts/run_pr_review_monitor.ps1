@@ -389,7 +389,7 @@ try {
                 $contextRoot = Join-Path $DataRoot 'review-context-packs'
                 $contextPath = Join-Path $contextRoot ("$($repository.id)-pr-$($pr.pullRequestId)-$($pr.sourceCommit.Substring(0,7)).json")
                 New-Item -ItemType Directory -Force -Path $contextRoot | Out-Null
-                $selection = & (Join-Path $ecosystemRoot 'scripts\New-PrReviewContextPack.ps1') -RepositoryId ([string]$repository.id) -PullRequestId ([int]$pr.pullRequestId) -SourceCommit ([string]$pr.sourceCommit) -AutoSelectVerified -OutputPath $contextPath
+                $selection = & (Join-Path $ecosystemRoot 'scripts\New-PrReviewContextPack.ps1') -RepositoryId ([string]$repository.id) -PullRequestId ([int]$pr.pullRequestId) -SourceCommit ([string]$pr.sourceCommit) -AutoSelectVerified -ChangedFiles $changedFiles -OutputPath $contextPath
                 if ($selection.SourceCount -eq 0 -and $selection.Status -eq 'no-applicable-knowledge') {
                     Write-Warning "No applicable verified knowledge for $stateKey. Reviewing the patch without knowledge."
                 } else {

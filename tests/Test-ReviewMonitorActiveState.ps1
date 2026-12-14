@@ -109,6 +109,22 @@ try {
         Assert-True ($pack.SourceCount -gt 0) 'Auto-selected context contains no verified knowledge.'
         $validated = & $contextValidatorPath -Path $contextPath -EcosystemRoot $root -ExpectedKey 'azure-devops/azure-planningspace-planningspace/9999'
         Assert-True (@($validated.sources | Where-Object { $_.kind -eq 'catalog-record' }).Count -gt 0) 'Auto-selected context does not preserve verified catalog provenance.'
+        $entries=@($record)
+        foreach ($id in @('other','exact','same')) {
+            $sample=$record | ConvertTo-Json | ConvertFrom-Json
+            $sample.knowledgeId=$id
+            $sample.id="kn-$id"
+            $sample.recordPath="records/$id.json"
+            $target=if ($id -eq 'other') {'azure-planningspace-ps-excel-agent'} else {'azure-planningspace-planningspace'}
+            $sample|Add-Member -NotePropertyName sourceBindings -NotePropertyValue @(@{repositoryId=$target;path="src/$id.cs"})
+            [IO.File]::WriteAllText((Join-Path $catalogRoot $sample.recordPath),($sample|ConvertTo-Json -Depth 6))
+            $entries+=$sample
+        }
+        [IO.File]::WriteAllText((Join-Path $catalogRoot 'index.json'),(@{entries=$entries}|ConvertTo-Json -Depth 6))
+        $pack=& $contextPackerPath -RepositoryId 'azure-planningspace-planningspace' -PullRequestId 9999 -SourceCommit 'abcdef0123456789abcdef0123456789abcdef01' -AutoSelectVerified -ChangedFiles 'src\exact.cs' -OutputPath $contextPath -ConfigPath $ConfigPath -CodexHome $CodexHome
+        $validated=& $contextValidatorPath -Path $contextPath -EcosystemRoot $root -ExpectedKey 'azure-devops/azure-planningspace-planningspace/9999'
+        Assert-True (($validated.sources.knowledgeId -join ',') -eq 'exact,same,synthetic') 'Prefer matching paths, then repository and shared context without unrelated services.'
+
     }
     finally { $env:LOCALAPPDATA = $priorLocalAppData }
 }
