@@ -85,6 +85,8 @@ Assert-True (-not [string]::IsNullOrWhiteSpace((Get-AzureCliPath -Profile $noCli
     }
 }
 
+Assert-True ($runner -match 'ArgumentList.Add\(\$ReviewModel\)' -and $runner -match 'Name codexModel') 'Reviewer model must override machine-specific CLI defaults.'
+Assert-True ($runner -notmatch 'throw "Codex CLI failed.*stderrTask.Result') 'CLI failures must not persist the echoed review prompt.'
 $temporaryRoot = Join-Path ([IO.Path]::GetTempPath()) ('review-monitor-test-' + [guid]::NewGuid().ToString('N'))
 try {
     New-Item -ItemType Directory -Force -Path $temporaryRoot | Out-Null
