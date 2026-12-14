@@ -75,13 +75,26 @@ function Get-GitHubProviderPullRequestStatus {
 function Sync-GitHubProviderRepository {
     param([Parameter(Mandatory)] $Repository, [Parameter(Mandatory)] $Profile, [Parameter(Mandatory)] $PullRequest, [Parameter(Mandatory)][string] $RepositoryPath)
     $descriptor = Get-RepositoryDescriptor -Url ([string]$Repository.url)
+    $account = Get-AgentOptionalPropertyValue -InputObject $Profile -Name 'githubAccount'
+    $remote='origin'
+    $gitOptions=@()
+    $environment=@{}
+    if ($account) {
+        if ($descriptor.host -ne 'github.com') { throw 'Named logins require github.com.' }
+        $remote="https://github.com/$($descriptor.fullName).git"
+        $environment=Get-GitHubReviewEnvironment -Profile $Profile
+        $environment.GIT_TERMINAL_PROMPT='0'
+        $gitOptions=@('-c','credential.helper=','-c','credential.https://github.com.helper=!gh auth git-credential','-c','core.longpaths=true')
+    }
     if (-not (Test-Path -LiteralPath (Join-Path $RepositoryPath '.git'))) {
-        Invoke-AgentNative -FilePath (Get-GitHubCliPath -Profile $Profile) -Arguments @('repo', 'clone', (Get-GitHubRepositorySpec $descriptor), $RepositoryPath, '--', '--no-checkout') -Environment (Get-GitHubReviewEnvironment -Profile $Profile) | Out-Null
+        if ($account) {
+            Invoke-AgentNative -FilePath 'git.exe' -Arguments ($gitOptions + @('clone','--no-checkout','--',$remote,$RepositoryPath)) -Environment $environment | Out-Null
+        } else {
+            Invoke-AgentNative -FilePath (Get-GitHubCliPath -Profile $Profile) -Arguments @('repo', 'clone', (Get-GitHubRepositorySpec $descriptor), $RepositoryPath, '--', '--no-checkout') -Environment (Get-GitHubReviewEnvironment -Profile $Profile) | Out-Null
+        }
     }
     Invoke-AgentNative -FilePath 'git.exe' -WorkingDirectory $RepositoryPath -Arguments @('config', 'core.longpaths', 'true') | Out-Null
-    $account = Get-AgentOptionalPropertyValue -InputObject $Profile -Name 'githubAccount'
-    $gitOptions = if ($account) { @('-c',"credential.https://github.com.username=$account") } else { @() }
-    Invoke-AgentNative -FilePath 'git.exe' -WorkingDirectory $RepositoryPath -Arguments (@($gitOptions) + @('fetch', '--prune', 'origin', "+refs/pull/$($PullRequest.pullRequestId)/head:refs/remotes/origin/pr/$($PullRequest.pullRequestId)", "+refs/heads/$($PullRequest.targetBranch):refs/remotes/origin/$($PullRequest.targetBranch)")) | Out-Null
+    Invoke-AgentNative -FilePath 'git.exe' -WorkingDirectory $RepositoryPath -Arguments ($gitOptions + @('fetch', '--prune', $remote, "+refs/pull/$($PullRequest.pullRequestId)/head:refs/remotes/origin/pr/$($PullRequest.pullRequestId)", "+refs/heads/$($PullRequest.targetBranch):refs/remotes/origin/$($PullRequest.targetBranch)")) -Environment $environment | Out-Null
 }
 
 function Publish-GitHubProviderFinding {
