@@ -136,4 +136,55 @@ if ($provisionSource -notmatch 'Resolve-UnownedWorkspaceRecoveryPath' -or $provi
     throw 'Workspace provisioning does not preserve an unowned path before allocating a recovery clone.'
 }
 
-[pscustomobject]@{ Passed=$true; Checks=@('active-lease-heartbeat','transient-task-state-sharing-retry','manual-closure-knowledge-handoff','owner-authorized-reviewer-retry-gate','unrelated-answer-rejected','unowned-workspace-recovery-path'); OutputRoot=$runRoot }
+# A fresh lease at the same path must survive retirement of a released clone.
+& {
+    $sandbox=Join-Path $runRoot 'cleanup-test'
+    $clone=Join-Path $sandbox 'clones/task/repo'
+    $targetTask=Join-Path $sandbox 'state/tasks/test-cleanup'
+    $testScripts=Join-Path $sandbox 'scripts'
+    New-Item -ItemType Directory -Force $clone,"$targetTask/workspaces",$testScripts | Out-Null
+    $local=Get-Content $fixtureConfig -Raw|ConvertFrom-Json
+    $local.runtime.stateRoot=Join-Path $sandbox 'state'
+    $local.workflow.workspaceScheduling.workspaceRoot=Join-Path $sandbox 'clones'
+    $local.workflow.workspaceScheduling.coordinatorStatePath=Join-Path $sandbox 'state/workspace-coordinator.json'
+    $cfg=Join-Path $sandbox 'agents.json'
+    Write-Utf8NoBom -Path $cfg -Content ($local|ConvertTo-Json -Depth 60)
+    Write-Utf8NoBom -Path "$targetTask/task.json" -Content '{"status":"completed","taskId":"test-cleanup","closure":{"status":"completed"}}'
+    Write-Utf8NoBom -Path "$targetTask/task-summary.json" -Content '{"taskId":"test-cleanup","status":"completed"}'
+    Write-Utf8NoBom -Path "$targetTask/workspaces/repo.json" -Content (@{taskId='test-cleanup';repositoryId='repo';lifecycle='released';clonePath=$clone}|ConvertTo-Json)
+    [void][IO.Directory]::CreateDirectory((Join-Path $clone '.git'))
+    $long='\\?\'+[IO.Path]::GetFullPath($clone)+('\deep-path'*32)+'\leaf'
+    if ($PSVersionTable.PSVersion.Major -lt 7) {
+        # The legacy framework cannot create a deep fixture with CreateDirectory.
+        Add-Type -Namespace LongPathFixture -Name Native -MemberDefinition '[System.Runtime.InteropServices.DllImport("kernel32.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode,SetLastError=true)] public static extern bool CreateDirectoryW(string path,System.IntPtr attributes);'
+        $cursor='\\?\'+[IO.Path]::GetFullPath($clone)
+        foreach($segment in @(1..32|ForEach-Object {'deep-path'})+@('leaf')){
+            $cursor+='\'+$segment
+            if(-not [LongPathFixture.Native]::CreateDirectoryW($cursor,[IntPtr]::Zero)){throw "Long directory fixture failed ($([Runtime.InteropServices.Marshal]::GetLastWin32Error()))."}
+        }
+    } else {
+        [void][IO.Directory]::CreateDirectory($long)
+        [IO.File]::WriteAllText(($long+'\original.txt'),'long path')
+    }
+    Write-Utf8NoBom -Path "$clone/original" -Content 'old'
+    Write-Utf8NoBom -Path "$testScripts/Save-TaskDiffSnapshot.ps1" -Content '[pscustomobject]@{SnapshotPath=$taskPath}'
+    $cleanup=Get-Content (Join-Path $root 'scripts/Remove-CompletedTaskWorkspaces.ps1') -Raw
+    $cleanup=$cleanup.Replace("(Join-Path "+'$PSScriptRoot'+" 'AgentEcosystem.psm1')","'$(Join-Path $root 'scripts/AgentEcosystem.psm1')'")
+    $probe=@'
+                $probe=[IO.File]::Open("$coordinatorPath.lock",'OpenOrCreate','ReadWrite','None')
+                $probe.Dispose()
+                if (Test-Path -LiteralPath $clone) { throw 'Clone still attached.' }
+                [void][IO.Directory]::CreateDirectory($clone)
+                [IO.File]::WriteAllText((Join-Path $clone 'replacement'),'new')
+                Remove-WorkspaceDirectoryWithRetry -Path $safePath
+'@
+    $cleanup=$cleanup.Replace('                Remove-WorkspaceDirectoryWithRetry -Path $safePath',$probe)
+    Write-Utf8NoBom -Path "$testScripts/Remove-CompletedTaskWorkspaces.ps1" -Content $cleanup
+    $cleanupResult=& "$testScripts/Remove-CompletedTaskWorkspaces.ps1" -TaskId 'test-cleanup' -ConfigPath $cfg
+    if($cleanupResult.Status -ne 'cleaned' -or -not (Test-Path "$clone/replacement") -or (Test-Path "$clone/original") -or @(Get-ChildItem (Split-Path $clone -Parent) -Filter '.retired-*' -Force).Count){throw 'Cleanup did not preserve the new workspace.'}
+    # Missing .git after a legacy interruption cannot authorize disposal.
+    Write-Utf8NoBom -Path "$targetTask/workspaces/repo.json" -Content (@{taskId='test-cleanup';repositoryId='repo';lifecycle='released';clonePath=$clone}|ConvertTo-Json)
+    $retry=& "$testScripts/Remove-CompletedTaskWorkspaces.ps1" -TaskId 'test-cleanup' -ConfigPath $cfg
+    if($retry.Status -ne 'retained' -or -not (Test-Path "$clone/replacement") -or -not (Test-Path "$targetTask/workspace-cleanup-retained.json")){throw 'An unverified partial clone must be retained.'}
+}
+[pscustomobject]@{ Passed=$true; Checks=@('cleanup-outside-coordinator-lock','active-lease-heartbeat','transient-task-state-sharing-retry','manual-closure-knowledge-handoff','owner-authorized-reviewer-retry-gate','unrelated-answer-rejected','unowned-workspace-recovery-path'); OutputRoot=$runRoot }
