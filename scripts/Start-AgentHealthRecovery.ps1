@@ -213,6 +213,27 @@ function Test-HealthRecoveryOwnsCurrentRun {
 $failure = Get-Content -LiteralPath $FailurePath -Raw -Encoding UTF8 | ConvertFrom-Json
 if ([string]$failure.taskId -ne $TaskId) { throw 'Failure artifact task ID does not match the requested task.' }
 $signature = [string]$failure.failureSignature
+# A shell can finish publishing while deterministic health diagnostics run.
+# Do not launch a new repair or targeted retry for that exact completed attempt.
+if ([string]$failure.agentId -eq 'pipeline_monitor' -and
+    $failure.PSObject.Properties['executionAgentId'] -and $failure.executionAgentId -eq 'pipeline_monitor' -and
+    $failure.PSObject.Properties['executionRunId'] -and $failure.executionRunId -and
+    $failure.PSObject.Properties['executionAttemptId'] -and $failure.executionAttemptId) {
+    $liveTask = Get-Content -LiteralPath $taskPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $ledger = Join-Path $taskRoot 'task-ledger.jsonl'
+    if ($liveTask.agentStatuses.pipeline_monitor.status -eq 'completed' -and (Test-Path -LiteralPath $ledger -PathType Leaf)) {
+        foreach ($line in [IO.File]::ReadLines($ledger)) {
+            try { $event = $line | ConvertFrom-Json } catch { continue }
+            if ($event -and $event.type -eq 'agent-result' -and $event.actor -eq 'pipeline_monitor' -and
+                [datetimeoffset]$event.timestampUtc -gt [datetimeoffset]$failure.occurredAtUtc -and
+                @($event.evidence) -contains 'agent:pipeline_monitor' -and
+                @($event.evidence) -contains "execution-run:$($failure.executionRunId)" -and
+                @($event.evidence) -contains "execution-attempt:$($failure.executionAttemptId)") {
+                return [pscustomobject]@{ SchemaVersion='1.0.0'; Status='superseded'; TaskId=$TaskId; FailureSignature=$signature; TaskProgressRestored=$true; ResultPath=$null; RecoveryCommit=$null; TargetedResume=$null }
+            }
+        }
+    }
+}
 $providerDiagnostic = @(
     if ($failure.PSObject.Properties['summary']) { [string]$failure.summary }
     if ($failure.PSObject.Properties['diagnostic']) { [string]$failure.diagnostic }
