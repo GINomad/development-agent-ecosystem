@@ -67,6 +67,24 @@ Assert-True (-not [string]::IsNullOrWhiteSpace((Get-AzureCliPath -Profile $noCli
     Assert-True ($fixtureRepo.reviewer -eq 'sample-owner') 'Reviewer placeholder was not resolved to the signed-in user.'
 }
 
+& {
+    function Get-GitHubReviewEnvironment { param($Profile) return @{GH_TOKEN=('fixture-'+$Profile.githubAccount)} }
+    function Invoke-AgentNative {
+        param($FilePath,$Arguments,$WorkingDirectory,$Environment)
+        if ($Arguments -contains 'config') { return }
+        Assert-True ($Environment.GH_TOKEN -eq ('fixture-'+$expectedLogin)) 'Git did not use the selected login.'
+        Assert-True ($Arguments -contains 'credential.helper=' -and $Arguments -contains 'credential.https://github.com.helper=!gh auth git-credential') 'Global Git credentials may override the selected account.'
+        Assert-True ($Arguments -contains 'https://github.com/example/project.git') 'Named login was not scoped to the selected repository.'
+        Assert-True (-not ($Arguments -join ' ').Contains($Environment.GH_TOKEN)) 'Credential in Git command line.'
+        $seen.Add($(if ($Arguments -contains 'clone'){'clone'}else{'fetch'}))
+    }
+    foreach ($expectedLogin in @('sample-a','sample-b')) {
+        $seen=[Collections.Generic.List[string]]::new()
+        Sync-GitHubProviderRepository -Repository ([pscustomobject]@{url='https://github.com/example/project'}) -Profile ([pscustomobject]@{githubAccount=$expectedLogin}) -PullRequest ([pscustomobject]@{pullRequestId=42;targetBranch='main'}) -RepositoryPath (Join-Path $root 'nonexistent-fixture-checkout')
+        Assert-True (($seen -join ',') -eq 'clone,fetch') 'Named-account clone/fetch missing.'
+    }
+}
+
 $temporaryRoot = Join-Path ([IO.Path]::GetTempPath()) ('review-monitor-test-' + [guid]::NewGuid().ToString('N'))
 try {
     New-Item -ItemType Directory -Force -Path $temporaryRoot | Out-Null
