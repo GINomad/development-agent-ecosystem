@@ -43,7 +43,7 @@ foreach ($scope in @('reviewed-commit','all-task-changes')) {
             New-Item -ItemType Directory -Path $repositoryCommitRoot -Force | Out-Null
             $commitPath = Join-Path $repositoryCommitRoot ("$([string]$repository.diffTarget).patch")
             if (-not (Test-Path -LiteralPath $commitPath -PathType Leaf)) {
-                $text = (Invoke-SnapshotGitText -Workspace ([string]$workspace.Path) -Arguments @('format-patch','--stdout','--full-index','--binary',"$([string]$repository.diffTarget)^..$([string]$repository.diffTarget)")) -join [Environment]::NewLine
+                $text = (Invoke-SnapshotGitText -Workspace ([string]$workspace.Path) -Arguments @('format-patch','--no-textconv','--stdout','--full-index','--binary',"$([string]$repository.diffTarget)^..$([string]$repository.diffTarget)")) -join [Environment]::NewLine
                 if ([string]::IsNullOrWhiteSpace($text)) { throw "Reviewed commit patch is empty: $($repository.diffTarget)" }
                 Write-Utf8NoBomAtomic -Path $commitPath -Content ($text + [Environment]::NewLine)
             }

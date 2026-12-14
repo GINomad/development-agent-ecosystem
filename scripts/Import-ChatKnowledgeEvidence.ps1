@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory)][string] $ArtifactPath,
     [ValidatePattern('^chat-[a-f0-9]{24}$')][string] $ArtifactId,
     [Parameter(Mandatory)][string] $SourceUrl,
-    [ValidateSet('confirmed-by-user','confirmed-by-owner','corroborated-by-source')][string] $ConfirmationType='confirmed-by-user',
+    [ValidateSet('confirmed-by-user')][string] $ConfirmationType='confirmed-by-user',
     [Parameter(Mandatory)][string] $ConfirmationEvidenceId,
     [Parameter(Mandatory)][string] $ConfirmedBy,
     [string] $ConfigPath=(Join-Path (Split-Path -Parent $PSScriptRoot) 'config/agents.json'),
@@ -40,9 +40,7 @@ if([string]$artifact.artifactId-notmatch'^chat-[a-f0-9]{24}$'-or[string]$artifac
 if([string]$artifact.projectId-ne[string]$task.projectId-or[string]$artifact.projectBinding.kind-ne'configured-project-chat-scope'){throw 'Chat artifact project binding does not match the task.'}
 if((Get-TextSha256 ([string]$artifact.text))-ne[string]$artifact.sha256){throw 'Chat artifact text does not match its immutable hash.'}
 if($SourceUrl-ne('codex://threads/'+[string]$artifact.threadId)){throw 'SourceUrl must use the canonical Codex link for the same chat thread.'}
-$ledgerPath=Join-Path $taskRoot 'task-ledger.jsonl';$confirmation=@();if(Test-Path -LiteralPath $ledgerPath){$confirmation=@(Get-Content -LiteralPath $ledgerPath -Encoding UTF8|Where-Object{$_.Trim()}|ForEach-Object{$_|ConvertFrom-Json}|Where-Object{[string]$_.eventId-eq$ConfirmationEvidenceId-and[string]$_.type-in@('user-comment','question-resolved','review-decision')})}
-if($confirmation.Count-ne1-or[string]$confirmation[0].actor-ne$ConfirmedBy){throw 'ConfirmationEvidenceId must identify one permitted task event by ConfirmedBy.'}
-$confirmationEvidence=@($confirmation[0].evidence);if(($confirmationEvidence-notcontains('chat-artifact:'+[string]$artifact.artifactId))-or($confirmationEvidence-notcontains('chat-thread:'+[string]$artifact.threadId))){throw 'Confirmation event must bind the same immutable chat artifact and thread.'}
+& (Join-Path $PSScriptRoot 'Assert-ChatKnowledgeConfirmation.ps1') -TaskRoot $taskRoot -EventId $ConfirmationEvidenceId -ConfirmedBy $ConfirmedBy -ThreadId $artifact.threadId -ArtifactId $artifact.artifactId
 $targetRelative='chat-evidence/'+[string]$artifact.artifactId+'.json';$target=Join-Path $taskRoot $targetRelative
 [IO.Directory]::CreateDirectory((Split-Path -Parent $target))|Out-Null
 Write-Utf8NoBomAtomic -Path $target -Content (($artifact|ConvertTo-Json -Depth 20)+[Environment]::NewLine)
