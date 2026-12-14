@@ -1,0 +1,67 @@
+#Requires -Version 7.0
+[CmdletBinding()]
+param([string]$OutputRoot=(Join-Path ([IO.Path]::GetTempPath()) ('obsidian-catalog-'+[guid]::NewGuid().ToString('N'))))
+$OutputRoot=Join-Path $OutputRoot ('vault-'+[guid]::NewGuid().ToString('N').Substring(0,8))
+Set-StrictMode -Version Latest
+$ErrorActionPreference='Stop'
+$root=Split-Path -Parent $PSScriptRoot
+$config=Get-Content (Join-Path $root 'config/agents.json') -Raw|ConvertFrom-Json -Depth 100
+$config.runtime.stateRoot=Join-Path $OutputRoot 'state'
+$config.knowledge.wiki.outputRoot=Join-Path $OutputRoot 'wiki'
+$configPath=Join-Path $OutputRoot 'agents.json'
+[IO.Directory]::CreateDirectory($OutputRoot)|Out-Null
+[IO.File]::WriteAllText($configPath,($config|ConvertTo-Json -Depth 100),[Text.UTF8Encoding]::new($false))
+function Write-Json([string]$Path,$Value){
+    [IO.Directory]::CreateDirectory((Split-Path -Parent $Path))|Out-Null
+    [IO.File]::WriteAllText($Path,($Value|ConvertTo-Json -Depth 30),[Text.UTF8Encoding]::new($false))
+}
+$state=$config.runtime.stateRoot
+$wiki=$config.knowledge.wiki.outputRoot
+$run='0123456789abcdef0123456789abcdef'
+$generation=Join-Path $wiki "generations/$run"
+$page=@{id='sample';projectId='project';title='Sample topic';markdown='Published topic';sources=@(@{id='kn-111111111111111111111111';fingerprint=('a'*64)});artifacts=@();media=@()}
+$pagePath=Join-Path $generation 'pages/sample.json'
+Write-Json $pagePath $page
+$source=@{id='kn-111111111111111111111111';fingerprint=('a'*64);projectId='project';title='Published source';status='verified';version=1}
+$checkpoint=@{files=@(@{path='pages/sample.json';sha256=(Get-FileHash $pagePath).Hash});sources=@{knowledge=@($source)}}
+$checkpointPath=Join-Path $generation 'source-checkpoint.json'
+Write-Json $checkpointPath $checkpoint
+$index=@{runId=$run;generatedAtUtc='2026-12-14T00:00:00Z';sourceCheckpointSha256=(Get-FileHash $checkpointPath).Hash;pages=@(@{id='sample';projectId='project';title='Sample topic'})}
+Write-Json (Join-Path $generation 'index.json') $index
+Write-Json (Join-Path $wiki 'current.json') @{runId=$run}
+$wikiOnly=& (Join-Path $root 'scripts/Export-ObsidianVault.ps1') -ConfigPath $configPath
+if ($wikiOnly.Status -ne 'published' -or $wikiOnly.Summary.catalogEntries -ne 0 -or $wikiOnly.Summary.pages -ne 1) { throw 'Wiki-only initial export failed.' }
+$entry1=@{id='kn-111111111111111111111111';knowledgeId='one';projectId='project';title='Published source';description='Published description';applicability='project';category='business';tags=@('published');classificationSource='test';status='verified';kind='fact';version=1;fingerprint=('a'*64);updatedAtUtc='2026-12-14T00:00:00Z';freshness='current';recordPath='records/kn-111111111111111111111111/1.json';history=@();provenance=@(@{path='source-one.md';revision='rev-one'});sourceBindings=@()}
+$entry2=@{id='kn-222222222222222222222222';knowledgeId='two';projectId='project';title='Catalog-only';description='Catalog-only description';applicability='project';category='business';tags=@('pending');classificationSource='test';status='proposed';kind='fact';version=1;fingerprint=('b'*64);updatedAtUtc='2026-12-14T00:00:00Z';freshness='unreviewed';recordPath='records/kn-222222222222222222222222/1.json';history=@();provenance=@(@{path='source-two.md';revision='rev-two'});sourceBindings=@(@{repositoryId='repo';path='src/two.cs';revision='rev-two'})}
+foreach($entry in @($entry1,$entry2)){
+    $record=@{id=$entry.id;fingerprint=$entry.fingerprint;title=$entry.title;description=$entry.description;content="Full knowledge for $($entry.id)";applicability=$entry.applicability;sourceBindings=$entry.sourceBindings}
+    Write-Json (Join-Path (Join-Path $state 'knowledge-catalog') $entry.recordPath) $record
+}
+Write-Json (Join-Path $state 'knowledge-catalog/index.json') @{schemaVersion='1.0';generatedAtUtc='2026-12-14T00:00:00Z';entries=@($entry1,$entry2);categories=@();tags=@();coverage=@{}}
+$result=& (Join-Path $root 'scripts/Export-ObsidianVault.ps1') -ConfigPath $configPath
+if($result.Status -ne 'published'){throw 'Catalog export did not publish.'}
+$published=Join-Path $state 'obsidian/Agent Knowledge/Published'
+$catalogOnly=Get-Content (Join-Path $published 'Catalog/kn-222222222222222222222222.md') -Raw
+if($catalogOnly -notmatch 'Full knowledge' -or $catalogOnly -notmatch 'proposed / unreviewed' -or $catalogOnly -notmatch 'src/two.cs'){throw 'Catalog-only knowledge was not exported with status, content and provenance.'}
+$metrics=Get-Content (Join-Path $state 'obsidian/metrics.json') -Raw|ConvertFrom-Json
+if($metrics.status -ne 'published' -or $metrics.catalogEntries -ne 2 -or $metrics.catalogVerified -ne 1 -or $metrics.catalogSourceLinks -lt 2){throw 'Catalog metrics are incomplete.'}
+if((Get-Content (Join-Path $published 'Catalog.md') -Raw) -notmatch 'Catalog-only'){throw 'Catalog summary is incomplete.'}
+if((Get-Content (Join-Path $published 'Catalog.md') -Raw) -notmatch '\(Catalog/kn-222222222222222222222222\.md\)'){throw 'Catalog summary links must resolve from Published.'}
+[IO.File]::Delete((Join-Path $published 'Catalog/kn-222222222222222222222222.md'))
+$recovered=& (Join-Path $root 'scripts/Export-ObsidianVault.ps1') -ConfigPath $configPath -IfChanged
+if($recovered.Status -ne 'published' -or -not (Test-Path -LiteralPath (Join-Path $published 'Catalog/kn-222222222222222222222222.md'))){throw 'Missing catalog note was not regenerated.'}
+$publishedAtUtc=(Get-Content (Join-Path $state 'obsidian/metrics.json') -Raw|ConvertFrom-Json).publishedAtUtc
+$current=& (Join-Path $root 'scripts/Export-ObsidianVault.ps1') -ConfigPath $configPath -IfChanged
+$checked=Get-Content (Join-Path $state 'obsidian/metrics.json') -Raw|ConvertFrom-Json
+if($current.Status -ne 'current' -or -not $checked.checkedAtUtc -or $checked.publishedAtUtc -ne $publishedAtUtc -or $checked.successfulRuns -lt 2){throw 'Current check did not preserve publication metrics.'}
+$freshRoot=Join-Path $OutputRoot 'fresh'
+[IO.Directory]::CreateDirectory((Join-Path $freshRoot 'state'))|Out-Null
+Copy-Item -LiteralPath (Join-Path $state 'knowledge-catalog') -Destination (Join-Path $freshRoot 'state/knowledge-catalog') -Recurse
+$freshConfig=Get-Content $configPath -Raw|ConvertFrom-Json -Depth 100
+$freshConfig.runtime.stateRoot=Join-Path $freshRoot 'state'
+$freshConfig.knowledge.wiki.outputRoot=Join-Path $freshRoot 'no-wiki'
+$freshConfigPath=Join-Path $freshRoot 'agents.json'
+[IO.File]::WriteAllText($freshConfigPath,($freshConfig|ConvertTo-Json -Depth 100),[Text.UTF8Encoding]::new($false))
+$catalogOnly=& (Join-Path $root 'scripts/Export-ObsidianVault.ps1') -ConfigPath $freshConfigPath -IfChanged
+if($catalogOnly.Status -ne 'published' -or -not (Test-Path -LiteralPath (Join-Path $freshRoot 'state/obsidian/Agent Knowledge/Published/Catalog/kn-222222222222222222222222.md'))){throw 'Catalog-only first installation did not export knowledge.'}
+[pscustomobject]@{Passed=$true;CatalogEntries=$metrics.catalogEntries;Verified=$metrics.catalogVerified;OutputRoot=$OutputRoot}

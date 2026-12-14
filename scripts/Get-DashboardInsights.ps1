@@ -279,11 +279,11 @@ if (Test-Path -LiteralPath $tasksRoot -PathType Container) {
             foreach ($summaryFile in @(foreach ($artifactRoot in $knowledgeArtifactRoots) { $artifactPath = Join-Path $artifactRoot 'task-summary.json'; if (Test-Path -LiteralPath $artifactPath -PathType Leaf) { Get-Item -LiteralPath $artifactPath } })) {
                 $summary = Read-JsonDocument -Path $summaryFile.FullName
                 if (-not $summary) { continue }
-                foreach ($outcome in @($summary.outcomes | Where-Object { [string]$_.agentId -eq 'knowledge_keeper' })) {
+                foreach ($outcome in @((Get-ObjectValue $summary 'outcomes' @()) | Where-Object { (Get-ObjectValue $_ 'agentId') -eq 'knowledge_keeper' -and (Get-ObjectValue $_ 'summary') })) {
                     if (-not [string]::IsNullOrWhiteSpace([string]$outcome.summary) -and -not $keeperOutcomes.Contains([string]$outcome.summary)) { $keeperOutcomes.Add([string]$outcome.summary) }
                 }
                 if ($summary.PSObject.Properties['humanReadable'] -and $summary.humanReadable) {
-                    foreach ($update in @($summary.humanReadable.knowledgeUpdates)) { $knowledgeSummaries.Add($update) }
+                    foreach ($update in @(Get-ObjectValue $summary.humanReadable 'knowledgeUpdates' @())) { $knowledgeSummaries.Add($update) }
                 }
             }
             if ($knowledgeEntries.Count -or $knowledgeSummaries.Count -or $keeperOutcomes.Count) {
@@ -347,6 +347,7 @@ $fullScanCount = Get-Sum -Records @($scanSummaries) -Property FullScanCount
 $scanMapEventCount = Get-Sum -Records @($scanSummaries) -Property MapEventCount
 $mapEligibleCount = $mapReusedCount + $mapBuiltCount
 $knowledgeSummary = [pscustomobject][ordered]@{
+    obsidianLinkedReads=@($knowledgeUsageRecords | Where-Object { $_.PSObject.Properties['detail'] -and $_.detail -eq 'MCP read with linked Obsidian card.' -and $_.accessMode -eq 'read' }).Count
     eventCount=$knowledgeUsageRecords.Count; taskCount=@($knowledgeUsageRecords | ForEach-Object { [string](Get-ObjectValue $_ 'taskId' '') } | Where-Object { $_ } | Select-Object -Unique).Count; skillSelectionCount=@($knowledgeUsageRecords | Where-Object { [string](Get-ObjectValue $_ 'sourceKind' '') -eq 'skill' -and [string](Get-ObjectValue $_ 'accessMode' '') -eq 'selected' }).Count; sourceReadCount=@($knowledgeUsageRecords | Where-Object { [string](Get-ObjectValue $_ 'accessMode' '') -in @('read','used') }).Count; mapReusedCount=$mapReusedCount; mapBuiltCount=$mapBuiltCount; mapReuseRate=if($mapEligibleCount){[Math]::Round($mapReusedCount/$mapEligibleCount,4)}else{$null}; fullScanCount=$fullScanCount; scanAvoidanceRate=if($scanMapEventCount+$fullScanCount){[Math]::Round($scanMapEventCount/($scanMapEventCount+$fullScanCount),4)}else{$null}; scanMeasurement='attempt-covered-terminal-command-heuristic'; scanMapEventCount=$scanMapEventCount; scanCoveredAttemptCount=(Get-Sum -Records @($scanSummaries) -Property CoveredAttemptCount); targetedSearchCount=(Get-Sum -Records @($scanSummaries) -Property TargetedSearchCount); scanExcludedCommandCount=(Get-Sum -Records @($scanSummaries) -Property ExcludedCommandCount); scanUnclassifiedCommandCount=(Get-Sum -Records @($scanSummaries) -Property UnclassifiedCommandCount); scanExcludedMapEventCount=(Get-Sum -Records @($scanSummaries) -Property ExcludedMapEventCount); sourceCount=@($knowledgeUsageRecords | ForEach-Object { "$(Get-ObjectValue $_ 'sourceKind' '')|$(Get-ObjectValue $_ 'sourceId' '')" } | Select-Object -Unique).Count
 }
 $mcpSummary = [pscustomobject][ordered]@{

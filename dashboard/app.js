@@ -331,6 +331,30 @@ function renderKnowledge(knowledge = {}) {
   });
 }
 
+let vaultRequest = false;
+let linkedReads = null;
+async function loadVaultStatus() {
+  const status = document.querySelector('#obsidianStatus');
+  if (!status || vaultRequest) return;
+  vaultRequest = true;
+  const list = document.querySelector('#obsidianMetrics');
+  try {
+    const data = await api('/api/obsidian');
+    list.replaceChildren();
+    const published = Boolean(data.publishedAtUtc);
+    for (const id of ['#obsidianHome', '#obsidianCatalog']) document.querySelector(id).classList.toggle('hidden', !published);
+    status.textContent = 'All projects · ' + data.status + (published ? ' · checked ' + formatDate(data.checkedAtUtc) + ' · published ' + formatDate(data.publishedAtUtc) : '');
+    if (published) {
+      appendMetric(list, 'Catalog cards', formatCount(data.catalogEntries), formatCount(data.catalogVerified) + ' verified · ' + formatCount(data.catalogSourceLinks) + ' references');
+      appendMetric(list, 'Wiki topics', formatCount(data.wikiPages), formatCount(data.wikiSources) + ' sources · ' + formatCount(data.wikiLinks) + ' links');
+      appendMetric(list, 'Pending Wiki refresh', formatCount(data.pendingWikiRefresh), 'Differences from published Wiki');
+      appendMetric(list, 'Vault publications', formatCount(data.successfulRuns), 'Last export ' + formatCount(data.durationMilliseconds) + ' ms');
+      appendMetric(list, 'MCP reads with card link', linkedReads == null ? '—' : formatCount(linkedReads), 'Selected project · desktop opens are not tracked');
+    }
+  } catch (error) { status.textContent = 'Vault status unavailable · ' + error.message; }
+  finally { vaultRequest = false; }
+}
+
 async function loadInsights({ silent = false } = {}) {
   if (insightsRequestInFlight) {
     if (!silent) {
@@ -349,12 +373,14 @@ async function loadInsights({ silent = false } = {}) {
     if (projectId !== projectPicker.value) { insightsReloadPending = true; return; }
     const project = configuredProjects.find(item => item.id === projectId);
     document.querySelector('#insightsScope').textContent = `${project?.name || 'All projects'} · updated ${formatDate(result.generatedAtUtc)}`;
+    linkedReads = Number(result.analytics?.knowledgeUsage?.obsidianLinkedReads || 0);
     renderAnalytics(result.analytics);
     renderKnowledge(result.knowledge);
   } catch (error) {
     if (projectId === projectPicker.value) document.querySelector('#insightsScope').textContent = `Insights unavailable: ${error.message}`;
     if (!silent) log(`Error: ${error.message}`);
   } finally {
+    void loadVaultStatus();
     insightsRequestInFlight = false;
     button.disabled = false;
     button.textContent = 'Refresh insights';
@@ -486,7 +512,9 @@ async function selectReviewTab(tab) {
 
 function taskNeedsAttention(task) {
   const status = String(task.status || '').replaceAll('-', '_');
-  if (['completed', 'skipped', 'closed'].includes(status)) return false;
+  if (['completed', 'skipped', 'closed'].includes(status) || task.activity?.label === 'cancelled') return false;
+  if (task.activity?.label === 'fixes approved') return false;
+  if (['heartbeat overdue', 'lease missing'].includes(task.activity?.label)) return true;
   return ['waiting_for_input', 'held', 'review_pending', 'failed', 'interrupted'].includes(status)
     || (Array.isArray(task.openQuestions) && task.openQuestions.length > 0);
 }
@@ -522,7 +550,7 @@ function renderTaskList(tasks) {
     id.textContent = item.taskId;
     const badge = document.createElement('span');
     badge.className = `mini-status ${statusClass(item.status)}`;
-    badge.textContent = item.status;
+    badge.textContent = item.activity?.label || item.status;
     heading.append(id, badge);
     const selector = document.createElement('span');
     selector.className = 'tracked-task-selector';
@@ -531,7 +559,8 @@ function renderTaskList(tasks) {
     meta.className = 'tracked-task-meta';
     const scheduling = item.scheduler || {};
     const slotText = item.status === 'queued' && scheduling.queuePosition ? `queue #${scheduling.queuePosition}` : scheduling.lease ? `lease ${scheduling.lease.lifecycle || 'active'}` : 'no active lease';
-    meta.textContent = `${item.currentStage || 'no stage'} · ${slotText} · ${formatDate(item.updatedAtUtc)}`;
+    const cardStage = item.activity?.hint || item.currentStage || 'no stage';
+    meta.textContent = [cardStage, item.activity?.leaseStale ? 'stale lease' : slotText, formatDate(item.updatedAtUtc)].join(' · ');
     button.append(heading, selector, meta);
     button.addEventListener('click', async () => {
       if (selectedTaskId !== item.taskId) {
@@ -575,12 +604,13 @@ function renderTaskDetail(task) {
   document.querySelector('#selectedTaskTitle').textContent = task.selector;
   const status = document.querySelector('#selectedTaskStatus');
   status.className = `task-status ${statusClass(task.status)}`;
-  status.textContent = task.status;
+  status.textContent = task.activity?.label || task.status;
+  status.title = 'Persisted state · ' + task.status;
   const taskRepositoryIds = Array.isArray(task.repositoryIds) && task.repositoryIds.length ? task.repositoryIds : [task.repositoryId].filter(Boolean);
   const scheduling = task.scheduler || {};
   const queueText = task.status === 'queued' && scheduling.queuePosition ? ` · queue #${scheduling.queuePosition}` : '';
   document.querySelector('#selectedTaskMeta').textContent = `${taskRepositoryIds.join(', ') || 'repositories not recorded'} · stage: ${task.currentStage || 'not reported'}${queueText} · updated ${formatDate(task.updatedAtUtc)}`;
-  document.querySelector('#selectedTaskMessage').textContent = task.lastMessage || 'No status message has been recorded.';
+  document.querySelector('#selectedTaskMessage').textContent = task.activity?.hint || task.lastMessage || 'No status message has been recorded.';
   const lease = scheduling.lease;
   const controllerText = lease?.controllerProcessId ? ` · controller PID ${lease.controllerProcessId}` : '';
   const heartbeatText = lease?.heartbeatAtUtc ? ` · heartbeat ${formatDate(lease.heartbeatAtUtc)}` : '';
@@ -662,7 +692,9 @@ function renderTaskDetail(task) {
     name.textContent = label;
     const badge = document.createElement('span');
     badge.className = `agent-status-badge ${statusClass(state.status)}`;
-    badge.textContent = agentStatusLabel(state.status);
+    const historical = state.status === 'failed' && ['review_pending','completed'].includes(task.status) && task.currentStage !== id;
+    badge.textContent = historical ? 'Previous run failed' : agentStatusLabel(state.status);
+    if (historical) logButton.setAttribute('aria-label', 'Open activity for ' + label + '. Previous run failed.');
     const heading = document.createElement('div');
     heading.className = 'agent-state-heading';
     heading.append(name, badge);
@@ -2604,8 +2636,9 @@ async function loadTaskDetail(taskId, expectedRevision = taskStateRevision) {
   renderTaskDetail(result.task);
 }
 
+let taskRefreshPending = false;
 async function loadTaskList({ silent = false } = {}) {
-  if (taskRefreshInFlight) return;
+  if (taskRefreshInFlight) { if (!silent) taskRefreshPending = true; return; }
   const expectedRevision = taskStateRevision;
   taskRefreshInFlight = true;
   try {
@@ -2619,10 +2652,13 @@ async function loadTaskList({ silent = false } = {}) {
     document.querySelector('#capacityStatus').textContent = capacity ? `${active} of ${capacity} task slots active · ${queued} queued` : 'Scheduler capacity is unavailable.';
     renderTaskList(Array.isArray(result.tasks) ? result.tasks : []);
     if (selectedTaskId) await loadTaskDetail(selectedTaskId, expectedRevision);
+    if (expectedRevision === taskStateRevision) document.querySelector('#connectionStatus').textContent = 'Updated ' + formatDate(result.generatedAtUtc);
   } catch (error) {
+    document.querySelector('#connectionStatus').textContent = 'Tasks stale · ' + error.message;
     if (!silent) log(`Error: ${error.message}`);
   } finally {
     taskRefreshInFlight = false;
+    if (taskRefreshPending) { taskRefreshPending = false; void loadTaskList(); }
   }
 }
 
@@ -3101,7 +3137,8 @@ document.querySelector('#approveElevatedRecovery').addEventListener('click', asy
       taskStateRevision += 1;
       selectedTaskId = null;
       renderEmptyTaskDetail();
-      void loadTaskList({ silent: true });
+      linkedReads = null;
+      void loadTaskList();
       void loadInsights();
     });
     renderProjectRepositories();
@@ -3130,7 +3167,8 @@ document.querySelector('#approveElevatedRecovery').addEventListener('click', asy
     if (new URLSearchParams(location.search).get('view') === 'reviews') await selectReviewTab('external');
     else void loadExternalReviews();
     window.setInterval(() => { if (!document.hidden) void loadExternalReviews(); }, 60000);
-    await loadInsights();
+    void loadVaultStatus();
+    void loadInsights();
     const refreshMilliseconds = Math.max(2, Number(config.taskRefreshSeconds) || 5) * 1000;
     agentLogRefreshSeconds = Math.max(2, Number(config.agentLogRefreshSeconds) || 30);
     window.setInterval(() => loadTaskList({ silent: true }), refreshMilliseconds);

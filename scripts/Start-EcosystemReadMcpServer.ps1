@@ -9,9 +9,20 @@ function Reply($Value) { [Console]::Out.WriteLine(($Value | ConvertTo-Json -Dept
 function FileSha([string] $Path) { $sha=[Security.Cryptography.SHA256]::Create();try{$stream=[IO.File]::OpenRead($Path);try{([BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-','').ToLowerInvariant()}finally{$stream.Dispose()}}finally{$sha.Dispose()} }
 if ($Probe) { Write-Output 'ecosystem-read: healthy'; exit 0 }
 if ([string]::IsNullOrWhiteSpace($SessionPath) -or -not (Test-Path -LiteralPath $SessionPath -PathType Leaf)) { throw 'A bound immutable MCP session is required.' }
-$session = Get-Content -LiteralPath $SessionPath -Raw -Encoding UTF8 | ConvertFrom-Json
+$sessionJson = [IO.File]::ReadAllText($SessionPath,[Text.Encoding]::UTF8).TrimEnd([char[]]@(13,10))
+$session = $sessionJson | ConvertFrom-Json
 foreach ($name in 'taskId','agentId','runId','leaseId','taskRoot','allowedTools','publicArtifacts','publicArtifactRevisions','contextPackSha256','metricsPath','signingKeyPath','maxCalls','maxResponseBytes','toolTimeoutSeconds','sessionHmac') { if (-not $session.PSObject.Properties[$name]) { throw "MCP session is missing '$name'." } }
-$keyPath=[IO.Path]::GetFullPath([string]$session.signingKeyPath);if($keyPath.StartsWith([IO.Path]::GetFullPath([string]$session.taskRoot),[StringComparison]::OrdinalIgnoreCase) -or -not(Test-Path -LiteralPath $keyPath)){throw 'MCP session signing key is missing or unsafe.'};$copy=[ordered]@{};foreach($property in $session.PSObject.Properties){if($property.Name -ne 'sessionHmac'){$copy[$property.Name]=$property.Value}};$hmac=[Security.Cryptography.HMACSHA256]::new([IO.File]::ReadAllBytes($keyPath));try{$expected=([BitConverter]::ToString($hmac.ComputeHash([Text.Encoding]::UTF8.GetBytes(($copy|ConvertTo-Json -Depth 8 -Compress))))).Replace('-','').ToLowerInvariant()}finally{$hmac.Dispose()};if($expected -ne [string]$session.sessionHmac){throw 'MCP session integrity validation failed.'}
+$keyPath=[IO.Path]::GetFullPath([string]$session.signingKeyPath);if($keyPath.StartsWith([IO.Path]::GetFullPath([string]$session.taskRoot),[StringComparison]::OrdinalIgnoreCase) -or -not(Test-Path -LiteralPath $keyPath)){throw 'MCP session signing key is missing or unsafe.'}
+if ($session.PSObject.Properties['signatureEncoding']) {
+    $suffix=',"sessionHmac":"'+[string]$session.sessionHmac+'"}'
+    if ($session.signatureEncoding -cne 'compact-json-v1' -or $session.sessionHmac -cnotmatch '^[0-9a-f]{64}$' -or -not $sessionJson.EndsWith($suffix,[StringComparison]::Ordinal)) { throw 'MCP session integrity validation failed.' }
+    $signedJson=$sessionJson.Substring(0,$sessionJson.Length-$suffix.Length)+'}'
+} else {
+    $copy=[ordered]@{}
+    foreach($property in $session.PSObject.Properties){if($property.Name -ne 'sessionHmac'){$copy[$property.Name]=$property.Value}}
+    $signedJson=$copy|ConvertTo-Json -Depth 8 -Compress
+}
+$hmac=[Security.Cryptography.HMACSHA256]::new([IO.File]::ReadAllBytes($keyPath));try{$expected=([BitConverter]::ToString($hmac.ComputeHash([Text.Encoding]::UTF8.GetBytes($signedJson)))).Replace('-','').ToLowerInvariant()}finally{$hmac.Dispose()};if($expected -ne [string]$session.sessionHmac){throw 'MCP session integrity validation failed.'}
 $taskRoot = [IO.Path]::GetFullPath([string]$session.taskRoot).TrimEnd('\') + '\'
 $taskDocument=Get-Content (Join-Path $taskRoot 'task.json') -Raw -Encoding UTF8|ConvertFrom-Json;$persistedTaskId=if($taskDocument.PSObject.Properties['taskId']){[string]$taskDocument.taskId}else{[string]$taskDocument.id};if($persistedTaskId -ne [string]$session.taskId){throw 'MCP session task binding does not match task.json.'}
 $agentStatus=$null;if(-not $taskDocument.PSObject.Properties['agentStatuses'] -or -not $taskDocument.agentStatuses.PSObject.Properties[[string]$session.agentId]){throw 'MCP session agent status is missing for this task.'};$agentStatus=[string]$taskDocument.agentStatuses.([string]$session.agentId).status;if($agentStatus -ne 'running'){throw 'MCP session agent is not actively running for this task.'}
@@ -91,6 +102,7 @@ function Read-SourcePage($Kind,$Arguments) {
     if ($record) {
         $data.knowledge=@{}
         foreach ($field in @('knowledgeId','projectId','title','description','applicability','category','tags','status','version','updatedAtUtc','sourceBindings','revalidation','classificationSource')) { $data.knowledge[$field]=Get-KnowledgeProperty $record $field }
+        if ($source.PSObject.Properties['obsidianUri']) { $data.knowledge.obsidianUri=[string]$source.obsidianUri }
         $data.knowledge.freshness=$source.freshness; $data.knowledge.provenance=@($source.provenance)
         $data.knowledge.updatedAtUtc=ConvertTo-KnowledgeTimestamp $record.updatedAtUtc
     }
@@ -139,7 +151,9 @@ function ToolResult($Name,$ToolArguments) {
  $text=$value|ConvertTo-Json -Depth 12 -Compress;if([Text.Encoding]::UTF8.GetByteCount($text) -gt [int]$session.maxResponseBytes){throw 'MCP response exceeds configured limit.'}
  if($Name -in @('read_knowledge','read_skill')){
     $kind=if($Name -eq 'read_skill'){'skill'}else{'knowledge'}
-    try{& (Join-Path $PSScriptRoot 'Write-KnowledgeAccessMetric.ps1') -TaskRoot $taskRoot -TaskId ([string]$session.taskId) -AttemptId ([string]$session.attemptId) -RunId ([string]$session.runId) -LeaseId ([string]$session.leaseId) -AgentId ([string]$session.agentId) -SourceKind $kind -AccessMode read -SourceId ([string]$value.data.id) -SourceLocation ([string]$value.source) -SourceRevision ([string]$value.revision) -DurationMs $started.ElapsedMilliseconds -EvidenceKind observed -Detail 'Content read through the task-bound MCP server.' -LockTimeoutSeconds 1|Out-Null}catch{Write-Verbose 'Knowledge usage metric could not be persisted; MCP call metrics remain authoritative.'}
+    $readDetail='Content read through the task-bound MCP server.'
+    if ($kind -eq 'knowledge' -and $value.data.ContainsKey('knowledge') -and $value.data.knowledge.ContainsKey('obsidianUri')) { $readDetail='MCP read with linked Obsidian card.' }
+    try{& (Join-Path $PSScriptRoot 'Write-KnowledgeAccessMetric.ps1') -TaskRoot $taskRoot -TaskId ([string]$session.taskId) -AttemptId ([string]$session.attemptId) -RunId ([string]$session.runId) -LeaseId ([string]$session.leaseId) -AgentId ([string]$session.agentId) -SourceKind $kind -AccessMode read -SourceId ([string]$value.data.id) -SourceLocation ([string]$value.source) -SourceRevision ([string]$value.revision) -DurationMs $started.ElapsedMilliseconds -EvidenceKind observed -Detail $readDetail -LockTimeoutSeconds 1|Out-Null}catch{Write-Verbose 'Knowledge usage metric could not be persisted; MCP call metrics remain authoritative.'}
  }
  WriteMetric 'succeeded' $Name $started.ElapsedMilliseconds ([Text.Encoding]::UTF8.GetByteCount($text)) $null $script:requestBytes ([string]$value.revision);@{content=@(@{type='text';text=$text});isError=$false}
  } catch {WriteMetric 'failed' $Name $started.ElapsedMilliseconds 0 (Get-McpToolErrorClass $_.Exception.Message) $script:requestBytes;throw}

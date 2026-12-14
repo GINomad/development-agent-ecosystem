@@ -273,6 +273,8 @@ function Update-CurrentWorkspaceLeaseHeartbeat {
     & $heartbeatScriptPath -TaskId $heartbeatTaskId -RunId $heartbeatRunId -LeaseId $heartbeatLeaseId -ConfigPath $HeartbeatConfigPath -CodexHome $CodexHome | Out-Null
 }
 try {
+$sourceConfigPath = $ConfigPath
+$launchPrepared = $false
 $roleAttemptId = [guid]::NewGuid().ToString('N')
 Update-CurrentWorkspaceLeaseHeartbeat -HeartbeatConfigPath $ConfigPath
 $workspaceRecords = @($workspaceLease.Workspaces)
@@ -639,6 +641,7 @@ foreach ($directory in $additionalDirectories) {
 }
 foreach ($argument in @('-s', $workflowSandboxMode, '--json', '-o', $finalResponsePath, '-')) { $arguments.Add([string]$argument) }
 $workflowStartedAtUtc = [DateTime]::UtcNow
+$launchPrepared = $true
 try {
     $runHeader = [ordered]@{ type='ecosystem-workflow-run'; taskId=$TaskId; attemptId=$roleAttemptId; startedAtUtc=$workflowStartedAtUtc.ToString('o'); runner=([string]$providerRoute.provider + ' cli'); provider=[string]$providerRoute.provider; providerRouteDecisionId=[string]$providerRoute.decisionId; modelRouteDecisionId=[string]$modelRoute.decisionId; model=[string]$providerRoute.model; reasoningEffort=[string]$providerRoute.reasoningEffort } | ConvertTo-Json -Compress
     Add-EcosystemUtf8Line -Path $codexLogPath -Line $runHeader
@@ -1077,6 +1080,19 @@ catch {
     }
     throw $workflowHostError
 }
+}
+catch {
+    $startupFailure=$_
+    if ($ownsWorkspaceLease -and -not $launchPrepared) {
+        # This step did not launch an agent. Never attribute the error to a
+        # completed role, or let a late startup failure overwrite another run.
+        try {
+            $message="Workflow startup failed before agent launch: $($startupFailure.Exception.Message)"
+            if ($message.Length -gt 600) { $message=$message.Substring(0,600) }
+            & (Join-Path $PSScriptRoot 'Set-AgentTaskStatus.ps1') -TaskId $TaskId -Status interrupted -Stage launch_failed -Message $message -ClearProcessId -ExpectedExecutionRunId $heartbeatRunId -ExpectedWorkspaceLeaseId $heartbeatLeaseId -ConfigPath $sourceConfigPath -CodexHome $CodexHome | Out-Null
+        } catch { Write-Warning "Cannot reconcile failed workflow startup: $($_.Exception.Message)" }
+    }
+    throw $startupFailure
 }
 finally {
     if ($ownsWorkspaceLease) {

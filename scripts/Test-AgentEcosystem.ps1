@@ -3159,7 +3159,7 @@ Add-Check -Name 'wiki-incremental-refresh' -Detail 'Version/hash delta, unchange
 & (Join-Path $root 'tests/Test-WikiChatArtifacts.ps1') | Out-Null
 & (Join-Path $root 'tests/Test-WikiMedia.ps1') -ConfigPath $ConfigPath | Out-Null
 if ($PSVersionTable.PSVersion.Major -ge 7) {
-    foreach ($case in @('BackgroundServices','KnowledgeChatEvidence','ChatKnowledgeConfirmationE2E','WorkflowRecoveryDecember')) {
+    foreach ($case in @('BackgroundServices','KnowledgeChatEvidence','ChatKnowledgeConfirmationE2E','WorkflowRecoveryDecember','ObsidianCatalog')) {
         & (Join-Path $root "tests/Test-$case.ps1") -OutputRoot $OutputRoot | Out-Null
         Add-Check -Name $case -Detail 'Isolated regression suite passed'
     }
