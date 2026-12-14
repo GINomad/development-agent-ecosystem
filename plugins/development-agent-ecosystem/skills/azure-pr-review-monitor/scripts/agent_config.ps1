@@ -138,6 +138,11 @@ function Get-AgentCredentialProfile {
     $profile = @($Config.credentialProfiles | Where-Object { $_.id -eq $Repository.credentialProfile }) | Select-Object -First 1
     if (-not $profile) { throw "Credential profile '$($Repository.credentialProfile)' was not found for repository '$($Repository.id)'." }
     if ($profile.provider -ne $Repository.provider) { throw "Credential profile '$($profile.id)' does not match provider '$($Repository.provider)'." }
+    if ($profile.PSObject.Properties['githubAccount'] -and $profile.githubAccount) {
+        if ($profile.provider -ne 'github' -or $profile.mode -ne 'gh-cli' -or ([uri]$Repository.url).Host -ne 'github.com') {
+            throw 'Named GitHub CLI accounts require a github.com repository.'
+        }
+    }
     return $profile
 }
 

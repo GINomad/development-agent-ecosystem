@@ -80,7 +80,8 @@ try {
         if($same){
             if($live.PSObject.Properties['chatEvidence'] -and $live.chatEvidence){
                 $evidence=$live.chatEvidence
-                $body=@($body[0..5]) + @("artifact_id: $(Quote-Property $evidence.artifactId)","confirmed_by: $(Quote-Property $evidence.confirmedBy)","confirmed_at: $(Quote-Property $evidence.confirmedAtUtc)","confirmation_type: $(Quote-Property $evidence.confirmationType)") + @($body[6..($body.Count-1)])
+                $artifactRef=if($evidence.PSObject.Properties['artifactId']){[string]$evidence.artifactId}else{[string]$evidence.confirmationEvidenceId}
+                $body=@($body[0..5]) + @("artifact_id: $(Quote-Property $artifactRef)","confirmed_by: $(Quote-Property $evidence.confirmedBy)","confirmed_at: $(Quote-Property $evidence.confirmedAtUtc)","confirmation_type: $(Quote-Property $evidence.confirmationType)") + @($body[6..($body.Count-1)])
             }
             $body+=@('',[string]$live.description)
             if($live.PSObject.Properties['chatEvidence'] -and $live.chatEvidence){

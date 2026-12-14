@@ -43,6 +43,30 @@ Assert-True (-not [string]::IsNullOrWhiteSpace((Get-GitHubCliPath -Profile $noCl
 $noCliAzureProfile = [pscustomobject]@{ id='azure-default'; provider='azure-devops'; mode='azure-cli' }
 Assert-True (-not [string]::IsNullOrWhiteSpace((Get-AzureCliPath -Profile $noCliAzureProfile))) 'Azure CLI discovery fails when cliPath is omitted.'
 
+# A failed access check must not turn into a successful empty review search.
+& {
+    $fixtureProfile = [pscustomobject]@{ id='fixture'; provider='github'; mode='gh-cli' }
+    $fixtureRepo = [pscustomobject]@{ id='fixture'; provider='github'; url='https://github.com/example/project'; reviewer='local-review' }
+    function Invoke-GitHubJson {
+        param($Profile,$Arguments)
+        if ($Arguments[0] -eq 'repo') { throw 'Fixture access denied' }
+        throw 'Search executed before confirming access.'
+    }
+    $rejected=$false
+    try { Get-GitHubProviderPullRequests -Repository $fixtureRepo -Profile $fixtureProfile | Out-Null }
+    catch { $rejected=$_.Exception.Message -like '*Fixture access denied*' }
+    Assert-True $rejected 'An inaccessible private repository looked empty.'
+    function Invoke-GitHubJson {
+        param($Profile,$Arguments)
+        if ($Arguments[0] -eq 'repo') { return }
+        if ($Arguments[0] -eq 'api') { return [pscustomobject]@{login='sample-owner'} }
+        if ($Arguments -notcontains 'review-requested:sample-owner') { throw 'Unexpected reviewer filter.' }
+        return @()
+    }
+    Get-GitHubProviderPullRequests -Repository $fixtureRepo -Profile $fixtureProfile | Out-Null
+    Assert-True ($fixtureRepo.reviewer -eq 'sample-owner') 'Reviewer placeholder was not resolved to the signed-in user.'
+}
+
 $temporaryRoot = Join-Path ([IO.Path]::GetTempPath()) ('review-monitor-test-' + [guid]::NewGuid().ToString('N'))
 try {
     New-Item -ItemType Directory -Force -Path $temporaryRoot | Out-Null

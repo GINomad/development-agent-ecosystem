@@ -198,7 +198,11 @@ if ($ArtifactName -eq 'knowledge-update.json') {
             Assert-RequiredProperties -Document $entry.revalidation -Names @('lastVerifiedAtUtc','triggers') -Label 'Knowledge revalidation'
             $chatMarkers = @(@([string]$entry.source) + @($entry.discussionIds) + @($entry.evidence) | Where-Object { [string]$_ -match '(?i)(^chat-|chat|conversation|correspondence)' })
             $chatEvidence = if ($entry.PSObject.Properties['chatEvidence']) { $entry.chatEvidence } else { $null }
-            if ($chatEvidence) {
+            if ($chatEvidence -and $chatEvidence.confirmationType -eq 'confirmed-correspondence') {
+                Assert-RequiredProperties -Document $chatEvidence -Names @('sourceUrl','confirmationType','confirmationEvidenceId','confirmedAtUtc','confirmedBy') -Label 'Correspondence evidence'
+                & (Join-Path $PSScriptRoot 'Assert-CorrespondenceConfirmation.ps1') -TaskRoot $TaskRoot -Entry $entry -TaskId $TaskId
+            }
+            elseif ($chatEvidence) {
                 Assert-RequiredProperties -Document $chatEvidence -Names @('artifactId','threadId','artifactSha256','artifactPath','sourceUrl','confirmationType','confirmationEvidenceId','confirmedAtUtc','confirmedBy') -Label 'Knowledge chat evidence'
                 if ([string]$chatEvidence.artifactId -notmatch '^chat-[a-f0-9]{24}$' -or [string]$chatEvidence.threadId -notmatch '^[a-f0-9-]{36}$' -or [string]$chatEvidence.artifactSha256 -notmatch '^[a-f0-9]{64}$') { throw 'Knowledge chat evidence requires immutable artifact, thread, and content identities.' }
                 if ([string]$chatEvidence.artifactPath -notmatch '^chat-evidence/chat-[a-f0-9]{24}\.json$' -or [string]$chatEvidence.artifactPath -notmatch [regex]::Escape([string]$chatEvidence.artifactId)) { throw 'Knowledge chat evidence requires a task-local artifact receipt for the declared chat artifact.' }
