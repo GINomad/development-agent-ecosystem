@@ -5,7 +5,8 @@ param(
     [ValidatePattern('^[A-Za-z0-9._-]{12,128}$')][string] $ExpectedLeaseId,
     [switch] $PrepareOnly,
     [string] $ConfigPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'config\agents.json'),
-    [string] $CodexHome
+    [string] $CodexHome,
+    [string] $ReviewResumeInstruction
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -124,6 +125,7 @@ $admission = Invoke-EcosystemFileLock -LockPath "$coordinatorPath.lock" -Timeout
     }
     $queueCreatedAtUtc = if ($task.PSObject.Properties['createdAtUtc']) { [string]$task.createdAtUtc } else { [DateTime]::UtcNow.ToString('o') }
     $queueEntry = [pscustomobject][ordered]@{ taskId=$TaskId; runId=$RunId; createdAtUtc=$queueCreatedAtUtc; queuedAtUtc=[DateTime]::UtcNow.ToString('o') }
+    if ($ReviewResumeInstruction) { $queueEntry | Add-Member -NotePropertyName reviewResumeInstruction -NotePropertyValue $ReviewResumeInstruction }
     $persistQueued = {
         $coordinator.queuedTasks = @($coordinator.queuedTasks | Where-Object { [string]$_.taskId -ne $TaskId }) + @($queueEntry)
         $coordinator.updatedAtUtc = [DateTime]::UtcNow.ToString('o')
