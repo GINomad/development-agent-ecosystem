@@ -5,6 +5,9 @@ $ErrorActionPreference = 'Stop'
 Import-Module Microsoft.PowerShell.Utility -ErrorAction Stop
 . (Join-Path $PSScriptRoot 'McpKnowledge.ps1')
 . (Join-Path $PSScriptRoot 'Read-McpBoundSnapshot.ps1')
+# JSON-RPC over stdio uses UTF-8 regardless of the Windows console code page.
+if ([Console]::IsInputRedirected) { [Console]::InputEncoding=[Text.UTF8Encoding]::new($false) }
+if ([Console]::IsOutputRedirected) { [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false) }
 function Reply($Value) { [Console]::Out.WriteLine(($Value | ConvertTo-Json -Depth 12 -Compress)); [Console]::Out.Flush() }
 function FileSha([string] $Path) { $sha=[Security.Cryptography.SHA256]::Create();try{$stream=[IO.File]::OpenRead($Path);try{([BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-','').ToLowerInvariant()}finally{$stream.Dispose()}}finally{$sha.Dispose()} }
 if ($Probe) { Write-Output 'ecosystem-read: healthy'; exit 0 }

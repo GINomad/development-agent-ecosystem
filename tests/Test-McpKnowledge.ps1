@@ -73,7 +73,7 @@ foreach($role in $roles){
     foreach($artifact in @('requirements-analysis.json','review-history-index.json','review-decisions.json','workflow-routing.jsonl','review-result.json','review-verification.json')){
         $artifactSummaries+=@{name=$artifact;sha256=(Get-FileHash -LiteralPath (Join-Path $taskRoot $artifact) -Algorithm SHA256).Hash.ToLowerInvariant();summary='Synthetic public artifact'}
     }
-    Write-Json (Join-Path $taskRoot 'context-pack.json') @{taskId=$taskId;recipient=$role;acceptedKnowledge=@('Verified knowledge');heldScope=@('held-1');openQuestions=@();engineeringGuidance=@{selectedSkills=@('skill')};artifactSummaries=$artifactSummaries}
+    Write-Json (Join-Path $taskRoot 'context-pack.json') @{taskId=$taskId;recipient=$role;acceptedKnowledge=@('Verified knowledge');heldScope=@('held-1',('check-'+[char]0x0416+[char]0x03bb+[char]0x2713));openQuestions=@();engineeringGuidance=@{selectedSkills=@('skill')};artifactSummaries=$artifactSummaries}
     $catalogFile=Join-Path $config.runtime.stateRoot 'knowledge-catalog/index.json'
     $published=Join-Path $config.runtime.stateRoot 'obsidian/Agent Knowledge/Published'
     [void][IO.Directory]::CreateDirectory((Join-Path $published 'Catalog'))
@@ -97,6 +97,7 @@ foreach($role in $roles){
     $psi.Arguments='-NoProfile -ExecutionPolicy Bypass -File "'+(Join-Path $root 'scripts\Start-EcosystemReadMcpServer.ps1')+'"'
     $psi.UseShellExecute=$false;$psi.CreateNoWindow=$true
     $psi.RedirectStandardInput=$true;$psi.RedirectStandardOutput=$true;$psi.RedirectStandardError=$true
+    $psi.StandardOutputEncoding=[Text.UTF8Encoding]::new($false,$true)
     $psi.EnvironmentVariables['ECOSYSTEM_MCP_SESSION_PATH']=$session.Path
     $process=[Diagnostics.Process]::Start($psi)
     function Rpc([string]$Name,$Arguments){
@@ -118,6 +119,7 @@ foreach($role in $roles){
         $tools=$process.StandardOutput.ReadLine()|ConvertFrom-Json
         Assert-That ($tools.id -eq 101 -and 'read_skill' -in @($tools.result.tools.name)) 'MCP notification handling or tool discovery failed.'
         $pack=Rpc 'get_context_pack' @{}
+        Assert-That ($pack.data.heldScope -contains ('check-'+[char]0x0416+[char]0x03bb+[char]0x2713)) "MCP Unicode data corrupted for $role."
         Assert-That ($pack.data.heldScope -contains 'held-1') "Held scope missing for $role."
         if($role -eq 'reviewer'){Assert-That (@($pack.data.artifactSummaries|Where-Object name -eq 'review-verification.json').Count -eq 0) 'Context summary leaked verifier evidence to reviewer.'}
         if($role -eq 'reviewer'){
