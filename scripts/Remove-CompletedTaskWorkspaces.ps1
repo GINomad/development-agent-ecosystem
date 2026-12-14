@@ -45,6 +45,96 @@ function Resolve-SafeCleanupPath {
     return $resolvedClonePath
 }
 
+# Windows PowerShell may run with legacy .NET path parsing. Use the Unicode
+# file APIs in that host only, without changing process-wide compatibility flags.
+function Remove-LegacyRetiredTree {
+    param([Parameter(Mandatory)][string]$Literal)
+    if (-not ('Ecosystem.RetiredTree' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+namespace Ecosystem {
+    public static class RetiredTree {
+        [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
+        struct Entry {
+            public uint Attributes;
+            public System.Runtime.InteropServices.ComTypes.FILETIME Created, Accessed, Modified;
+            public uint High, Low, Reserved0, Reserved1;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst=260)] public string Name;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst=14)] public string ShortName;
+        }
+        const uint DirectoryBit=16, Reparse=1024, ReadOnlyBit=1;
+        [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+        static extern IntPtr FindFirstFileW(string path, out Entry file);
+        [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+        static extern bool FindNextFileW(IntPtr handle, out Entry file);
+        [DllImport("kernel32.dll")] static extern bool FindClose(IntPtr handle);
+        [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+        static extern bool RemoveDirectoryW(string path);
+        [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+        static extern bool DeleteFileW(string path);
+        [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+        static extern bool SetFileAttributesW(string path, uint attributes);
+        [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+        static extern uint GetFileAttributesW(string path);
+        static void Check(bool success, string path) {
+            if (!success) throw new Win32Exception(Marshal.GetLastWin32Error(), "Cleanup failed at "+path);
+        }
+        public static void Remove(string root) {
+            if (!System.Text.RegularExpressions.Regex.IsMatch(root, @"^\\\\\?\\[A-Za-z]:\\.+\\\.retired-[0-9a-f]{32}\z"))
+                throw new ArgumentException("Expected a detached workspace.");
+            Visit(root);
+        }
+        static void Visit(string path) {
+            uint attrs=GetFileAttributesW(path);
+            if (attrs==uint.MaxValue || (attrs & (DirectoryBit|Reparse))!=DirectoryBit)
+                throw new InvalidOperationException("Expected a plain directory at "+path);
+            Entry item;
+            IntPtr handle=FindFirstFileW(path+@"\*", out item);
+            Check(handle!=new IntPtr(-1), path);
+            try {
+                do {
+                    if (item.Name=="." || item.Name=="..") continue;
+                    string child=path+@"\"+item.Name;
+                    bool link=(item.Attributes & Reparse)!=0;
+                    if ((item.Attributes & DirectoryBit)!=0) {
+                        if (link) Check(RemoveDirectoryW(child),child);
+                        else Visit(child);
+                    } else {
+                        if (!link && (item.Attributes & ReadOnlyBit)!=0)
+                            Check(SetFileAttributesW(child,128),child);
+                        Check(DeleteFileW(child),child);
+                    }
+                } while (FindNextFileW(handle,out item));
+                int error=Marshal.GetLastWin32Error();
+                if (error!=18) throw new Win32Exception(error);
+            } finally { FindClose(handle); }
+            Check(RemoveDirectoryW(path),path);
+        }
+    }
+}
+'@
+    }
+    [Ecosystem.RetiredTree]::Remove($Literal)
+}
+
+function Remove-RetiredDirectoryTree {
+    param([Parameter(Mandatory)][IO.DirectoryInfo]$Directory)
+    foreach ($item in $Directory.GetFileSystemInfos()) {
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            # Delete the link itself. Never descend into its target.
+            $item.Delete()
+        } elseif ($item -is [IO.DirectoryInfo]) {
+            Remove-RetiredDirectoryTree -Directory $item
+        } else {
+            if ($item.IsReadOnly) { $item.IsReadOnly=$false }
+            $item.Delete()
+        }
+    }
+    $Directory.Delete()
+}
+
 function Remove-WorkspaceDirectoryWithRetry {
     param(
         [Parameter(Mandatory)][string] $Path,
@@ -54,7 +144,15 @@ function Remove-WorkspaceDirectoryWithRetry {
     for ($attempt = 1; $attempt -le $MaximumAttempts; $attempt++) {
         if (-not (Test-Path -LiteralPath $Path)) { return }
         try {
-            Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction Stop
+            $literal=Resolve-SafeCleanupPath -ClonePath $Path
+            if ((Split-Path -Leaf $literal) -cnotmatch '^\.retired-[a-f0-9]{32}$') { throw 'Unexpected retirement directory.' }
+            # The root can be short while a descendant exceeds MAX_PATH under Windows PowerShell.
+            if ($literal -match '^[A-Za-z]:\\') { $literal='\\?\'+$literal }
+            if ($PSVersionTable.PSVersion.Major -lt 7) {
+                Remove-LegacyRetiredTree -Literal $literal
+            } else {
+                Remove-RetiredDirectoryTree -Directory ([IO.DirectoryInfo]::new($literal))
+            }
             return
         }
         catch {
@@ -153,11 +251,29 @@ foreach ($taskPath in $taskPaths) {
     }
     if (@($plan.Entries).Count -gt 0) {
         $snapshotParameters = @{ TaskId=$candidateTaskId; ConfigPath=$ConfigPath; CodexHome=$CodexHome }
+        # A legacy cleanup may have removed .git before hitting a long path.
+        # Without a trusted digest of the original diff we cannot certify the
+        # remaining files. Never overwrite the old snapshot or delete the remnants.
+        $incomplete=@($plan.Entries | Where-Object { -not (Test-Path -LiteralPath (Join-Path $_.ClonePath '.git')) })
+        if ($incomplete.Count) {
+            $reason='incomplete-workspace-preserved'
+            $noticePath=Join-Path (Split-Path -Parent $taskPath) 'workspace-cleanup-retained.json'
+            $notice=[ordered]@{taskId=$candidateTaskId;reason=$reason;targets=@($incomplete.ClonePath);action='Verify the partial workspace independently before disposal.'}
+            $noticeText=($notice|ConvertTo-Json -Depth 4)+[Environment]::NewLine
+            if (-not (Test-Path -LiteralPath $noticePath) -or [IO.File]::ReadAllText($noticePath) -cne $noticeText) {
+                Write-Utf8NoBomAtomic -Path $noticePath -Content $noticeText
+                Write-Warning "Incomplete workspace retained for $candidateTaskId. See $noticePath"
+            }
+            $results.Add([pscustomobject]@{TaskId=$candidateTaskId;Status='retained';Targets=@($incomplete.ClonePath);Removed=@();Reason=$reason})
+            continue
+        }
         $snapshot = & (Join-Path $PSScriptRoot 'Save-TaskDiffSnapshot.ps1') @snapshotParameters
         if (-not $snapshot -or -not (Test-Path -LiteralPath ([string]$snapshot.SnapshotPath) -PathType Leaf)) {
             throw "Refusing to clean task '$candidateTaskId' before its dashboard diff snapshot is durable."
         }
     }
+    $retired = [Collections.Generic.List[string]]::new()
+    try {
     $result = Invoke-EcosystemFileLock -LockPath "$coordinatorPath.lock" -TimeoutSeconds ([int]$config.workflow.workspaceScheduling.lockTimeoutSeconds) -Action {
         $revalidatedPlan = Get-WorkspaceCleanupPlan -CandidateTaskId $candidateTaskId -CandidateTaskPath $taskPath
         if (-not (Test-WorkspaceCleanupPlanMatches -Expected $plan -Actual $revalidatedPlan)) {
@@ -166,17 +282,45 @@ foreach ($taskPath in $taskPaths) {
         $removed = [Collections.Generic.List[string]]::new()
         foreach ($entry in @($revalidatedPlan.Entries)) {
             if ($PSCmdlet.ShouldProcess([string]$entry.ClonePath, "Remove finally closed task workspace '$candidateTaskId'")) {
-                Remove-WorkspaceDirectoryWithRetry -Path ([string]$entry.ClonePath)
+                # Detach under the lock so a later lease can safely reuse the original name.
+                $sourcePath=Resolve-SafeCleanupPath -ClonePath $entry.ClonePath
+                $detachedPath=$null
+                if (Test-Path -LiteralPath $sourcePath -PathType Container) {
+                    $destination=Join-Path (Split-Path -Parent $sourcePath) ('.retired-'+[guid]::NewGuid().ToString('N'))
+                    $detachedPath=Resolve-SafeCleanupPath -ClonePath $destination
+                    [IO.Directory]::Move($sourcePath,$detachedPath)
+                } elseif (Test-Path -LiteralPath $sourcePath) {
+                    throw "Expected a workspace directory: $sourcePath"
+                }
                 $cleanedAtUtc = [DateTime]::UtcNow.ToString('o')
                 $entry.Document | Add-Member -NotePropertyName lifecycle -NotePropertyValue 'cleaned' -Force
                 $entry.Document | Add-Member -NotePropertyName cleanupReason -NotePropertyValue 'task-finally-closed' -Force
                 $entry.Document | Add-Member -NotePropertyName cleanedAtUtc -NotePropertyValue $cleanedAtUtc -Force
                 $entry.Document | Add-Member -NotePropertyName updatedAtUtc -NotePropertyValue $cleanedAtUtc -Force
-                Write-Utf8NoBomAtomic -Path ([string]$entry.ManifestPath) -Content (($entry.Document | ConvertTo-Json -Depth 16) + [Environment]::NewLine)
+                try {
+                    Write-Utf8NoBomAtomic -Path ([string]$entry.ManifestPath) -Content (($entry.Document | ConvertTo-Json -Depth 16) + [Environment]::NewLine)
+                } catch {
+                    if ($detachedPath) { [IO.Directory]::Move($detachedPath,$sourcePath) }
+                    throw
+                }
+                if ($detachedPath) { $retired.Add($detachedPath) }
                 $removed.Add([string]$entry.ClonePath)
             }
         }
         [pscustomobject]@{ TaskId=$candidateTaskId; Status='cleaned'; Targets=@($revalidatedPlan.Targets); Removed=@($removed); Reason='task-finally-closed' }
+    }
+    } finally {
+        # Only paths moved by this invocation can be removed. Never scan siblings,
+        # follow a junction, or revisit the original live workspace path.
+        $retirementErrors=[Collections.Generic.List[string]]::new()
+        foreach ($path in $retired) {
+            try {
+                $safePath=Resolve-SafeCleanupPath -ClonePath $path
+                if ((Split-Path -Leaf $safePath) -cnotmatch '^\.retired-[a-f0-9]{32}$') { throw 'Unexpected retirement path.' }
+                Remove-WorkspaceDirectoryWithRetry -Path $safePath
+            } catch { $retirementErrors.Add("$path - $($_.Exception.Message)") }
+        }
+        if ($retirementErrors.Count) { throw ('Retired clone retained. ' + ($retirementErrors -join ' | ')) }
     }
     $results.Add($result)
     } catch {
