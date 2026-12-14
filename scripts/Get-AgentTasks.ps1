@@ -38,7 +38,17 @@ function Get-TaskActivity($Task, $Scheduler, $Root) {
         $heartbeat=$Scheduler.lease.heartbeatAtUtc
         if ($heartbeat) { try { $activity.leaseStale=([datetime]::UtcNow-([datetime]$heartbeat).ToUniversalTime()).TotalSeconds -gt $grace } catch { $activity.leaseStale=$true } }
     }
-    if ($status -eq 'running' -and $activity.leaseStale) {
+    if ($status -eq 'running' -and $Task.PSObject.Properties['currentStage'] -and $Task.currentStage -match '-completed$' -and
+        $Task.PSObject.Properties['lastAgentMessage'] -and $Task.lastAgentMessage) {
+        $activity.hint=[string]$Task.lastAgentMessage
+    }
+    if ($status -eq 'interrupted' -and $Scheduler.lease -and $heartbeat -and -not $activity.leaseStale -and
+        $Task.PSObject.Properties['currentStage'] -and $Task.currentStage -eq 'targeted_agent_completed' -and
+        $Task.PSObject.Properties['executionRunId'] -and $Task.executionRunId -and $Task.executionRunId -eq $Scheduler.lease.runId -and
+        $Task.PSObject.Properties['workspaceLeaseId'] -and $Task.workspaceLeaseId -and $Task.workspaceLeaseId -eq $Scheduler.lease.leaseId) {
+        $activity.label='handoff'
+        $activity.hint='Role finished. The workflow controller is still active.'
+    } elseif ($status -eq 'running' -and $activity.leaseStale) {
         $activity.label='heartbeat overdue'
         $activity.hint='No recent workspace heartbeat. Check the controller before restarting.'
     } elseif ($status -eq 'running' -and -not $Scheduler.lease -and $Task.PSObject.Properties['workflowHeartbeatAtUtc'] -and $Task.workflowHeartbeatAtUtc -and $Task.PSObject.Properties['workspaceLeaseId'] -and $Task.workspaceLeaseId) {

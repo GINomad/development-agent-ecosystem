@@ -513,7 +513,7 @@ async function selectReviewTab(tab) {
 function taskNeedsAttention(task) {
   const status = String(task.status || '').replaceAll('-', '_');
   if (['completed', 'skipped', 'closed'].includes(status) || task.activity?.label === 'cancelled') return false;
-  if (task.activity?.label === 'fixes approved') return false;
+  if (['fixes approved', 'handoff'].includes(task.activity?.label)) return false;
   if (['heartbeat overdue', 'lease missing'].includes(task.activity?.label)) return true;
   return ['waiting_for_input', 'held', 'review_pending', 'failed', 'interrupted'].includes(status)
     || (Array.isArray(task.openQuestions) && task.openQuestions.length > 0);

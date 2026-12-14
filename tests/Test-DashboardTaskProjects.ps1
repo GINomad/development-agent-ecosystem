@@ -16,15 +16,32 @@ foreach($case in @(@{id='planning';project='planning-space'},@{id='lss';project=
  if($case.project){$task.projectId=$case.project}
  $task|ConvertTo-Json -Depth 10|Set-Content (Join-Path $taskRoot 'task.json') -Encoding utf8
 }
+$lease=@{taskId='planning';runId='run1';leaseId='lease1';lifecycle='active';acquiredAtUtc=[datetime]::UtcNow.ToString('o');heartbeatAtUtc=[datetime]::UtcNow.ToString('o')}
+@{leases=@($lease);queuedTasks=@()}|ConvertTo-Json -Depth 10|Set-Content $config.workflow.workspaceScheduling.coordinatorStatePath -Encoding utf8
+$planningFile=Join-Path $state 'tasks/planning/task.json'
+$planning=Get-Content $planningFile -Raw|ConvertFrom-Json
+$planning.status='interrupted'
+$planning|Add-Member -NotePropertyMembers @{currentStage='targeted_agent_completed';executionRunId='run1';workspaceLeaseId='lease1'}
+$planning|ConvertTo-Json -Depth 10|Set-Content $planningFile -Encoding utf8
+$finishedFile=Join-Path $state 'tasks/lss/task.json'
+$finished=Get-Content $finishedFile -Raw|ConvertFrom-Json
+$finished.status='running'
+$finished|Add-Member -NotePropertyMembers @{currentStage='reviewer-completed';lastMessage='Reviewer started';lastAgentMessage='Review completed'}
+$finished|ConvertTo-Json -Depth 10|Set-Content $finishedFile -Encoding utf8
 $before=@{}
 Get-ChildItem (Join-Path $state 'tasks') -Recurse -File|ForEach-Object{$before[$_.FullName]=(Get-FileHash $_.FullName).Hash}
 foreach($summary in @($true,$false)){
  $result=& $ScriptPath -Summary:$summary -IncludeCompleted -ConfigPath $configPath
  $p=@($result.Tasks|Where-Object taskId -eq planning)[0]
+ if($p.activity.label -ne 'handoff' -or $p.status -ne 'interrupted'){throw 'A live role handoff must preserve the underlying status'}
  if(-not $p.PSObject.Properties['projectId'] -or $p.projectId -ne 'planning-space'){throw "Summary=$summary lost persisted projectId"}
  if(-not $p.PSObject.Properties['projectName'] -or $p.projectName -ne 'PlanningSpace'){throw "Summary=$summary lost configured projectName"}
+ if(($result.Tasks|Where-Object taskId -eq lss).activity.hint -ne 'Review completed'){throw 'Stale start message masked role completion'}
  $legacy=@($result.Tasks|Where-Object taskId -eq legacy)[0]
  if($legacy.PSObject.Properties['projectId'] -and $legacy.projectId){throw 'Genuinely legacy task must not receive an inferred project'}
 }
 foreach($file in $before.Keys){if((Get-FileHash $file).Hash -ne $before[$file]){throw "Read-only projection modified $file"}}
+$lease.leaseId='different'
+@{leases=@($lease);queuedTasks=@()}|ConvertTo-Json -Depth 10|Set-Content $config.workflow.workspaceScheduling.coordinatorStatePath -Encoding utf8
+if(((& $ScriptPath -Summary -ConfigPath $configPath).Tasks|Where-Object taskId -eq planning).activity.label -eq 'handoff'){throw 'A different lease cannot mask an interruption'}
 @{passed=$true;cases=@('summary project metadata','detail project metadata','genuine legacy preserved','source task files unchanged');fixture=$fixture}|ConvertTo-Json

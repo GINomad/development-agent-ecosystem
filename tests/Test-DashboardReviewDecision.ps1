@@ -192,6 +192,36 @@ Write-JsonFile -Path $fixtureConfigPath -Value $config
 $taskRoot = Join-Path $stateRoot "tasks\$taskId"
 $reviewPath = Join-Path $taskRoot 'review-result.json'
 $verificationPath = Join-Path $taskRoot 'review-verification.json'
+# Exercise the production Developer instruction against isolated review files.
+$batchRoot=Join-Path $runRoot 'approved-batch'
+[void](New-Item -ItemType Directory -Path $batchRoot -Force)
+$batchReview=New-ReviewArtifact
+$another=New-ReviewArtifact -FindingId 'REV-102'
+$batchReview.findings+=$another.findings
+$batchReview.findingLifecycle+=$another.findingLifecycle
+$batchPath=Join-Path $batchRoot 'review-result.json'
+Write-JsonFile -Path $batchPath -Value $batchReview
+$batchHash=(Get-FileHash -LiteralPath $batchPath -Algorithm SHA256).Hash.ToLowerInvariant()
+$batchVerifier=New-VerificationArtifact -Review $batchReview -ReviewSha256 $batchHash
+$extraVerifier=New-VerificationArtifact -Review $batchReview -ReviewSha256 $batchHash
+$extraVerifier.findingVerifications[0].findingId='REV-102'
+$extraVerifier.lifecycleVerifications[0].findingId='REV-102'
+$batchVerifier.findingVerifications+=$extraVerifier.findingVerifications
+$batchVerifier.lifecycleVerifications+=$extraVerifier.lifecycleVerifications
+Write-JsonFile -Path (Join-Path $batchRoot 'review-verification.json') -Value $batchVerifier
+$batchDecisions=@{decisions=@(
+    @{findingId='REV-101';decision='approved';reviewedRevision='reviewed-1';reviewArtifactSha256=$batchHash}
+    @{findingId='REV-102';decision='approved';reviewedRevision='reviewed-1';reviewArtifactSha256=('0'*64)}
+)}
+$batchScript=Join-Path $fixtureRoot 'scripts/Resolve-ApprovedReviewInstruction.ps1'
+$batchRequest="Process the explicit approved review finding 'REV-101' bound to review revision 'reviewed-1' and artifact SHA-256 '$batchHash'."
+foreach ($case in @('stale','approved','rejected')) {
+    if ($case -ne 'stale') { $batchDecisions.decisions+=@{findingId='REV-102';decision=$case;reviewedRevision='reviewed-1';reviewArtifactSha256=$batchHash} }
+    Write-JsonFile -Path (Join-Path $batchRoot 'review-decisions.json') -Value $batchDecisions
+    $request=& $batchScript -TaskRoot $batchRoot -TaskId $taskId -Instruction $batchRequest
+    Assert-Equal ($request -match 'REV-101, REV-102') ($case -eq 'approved') "Approval set mismatch for $case decision."
+}
+
 $review = New-ReviewArtifact
 Write-JsonFile -Path $reviewPath -Value $review
 Import-Module (Join-Path $fixtureRoot 'scripts\AgentEcosystem.psm1') -Force
