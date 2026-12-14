@@ -380,6 +380,9 @@ if ($Resume) {
 }
 
 $executedAgentId = if ($TargetAgentId) { $TargetAgentId } else { [string]$config.workflow.orchestration.agentId }
+if ($executedAgentId -eq 'developer' -and $UserInstruction -like 'Process the explicit approved review finding *') {
+    $UserInstruction = & (Join-Path $PSScriptRoot 'Resolve-ApprovedReviewInstruction.ps1') -TaskRoot $task.TaskRoot -TaskId $TaskId -Instruction $UserInstruction
+}
 $activeAgent = @($config.agents | Where-Object { [string]$_.id -eq $executedAgentId }) | Select-Object -First 1
 $workflowRouteExecutionMode = ''
 $workflowRoutingPath = Join-Path $task.TaskRoot ([string]$config.workflow.orchestration.routingArtifact)

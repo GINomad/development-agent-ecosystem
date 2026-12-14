@@ -40,5 +40,18 @@ if($MediaId){
     return [pscustomobject]@{Bytes=$data;ContentType=$mime}
 }
 $runPath=Join-Path $root 'wiki-run.json';$run=if(Test-Path -LiteralPath $runPath){Get-Content $runPath -Raw -Encoding UTF8|ConvertFrom-Json}else{$null}
-if($Id){$summary=@($pages|Where-Object{[string]$_.id -eq $Id}|Select-Object -First 1);if(-not $summary.Count){throw 'Wiki page was not found in the selected project.'};$safe=(([string]$summary[0].id -replace '[^A-Za-z0-9._-]','-').Trim('-')).ToLowerInvariant();$pagePath=Join-Path $current ('pages/'+$safe+'.json');if(-not(Test-Path -LiteralPath $pagePath)){throw 'Wiki page content is missing.'};$page=Get-Content $pagePath -Raw -Encoding UTF8|ConvertFrom-Json;$page.path=$summary[0].path;$page.category=$summary[0].category;return [pscustomobject]@{schemaVersion=$index.schemaVersion;generatedAtUtc=$index.generatedAtUtc;runId=$index.runId;run=$run;schedule=$index.schedule;projects=$configuredProjects;categories=@($pages|ForEach-Object category|Sort-Object -Unique);page=$page;coverage=$index.coverage}}
+# A topic link is available only for the same published generation. A missing
+# optional desktop mirror must never prevent reading the web documentation.
+function Test-PublishedTopic([string]$Name, [string]$RunId) {
+    if (-not $RunId -or $Name -cnotmatch '^[a-z0-9_-]+$') { return $false }
+    try {
+        $mirror=Join-Path (Get-EcosystemStateRoot -Config $config -CodexHome $CodexHome) 'obsidian'
+        $settings=Get-Content -LiteralPath (Join-Path $mirror 'enabled.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+        if (-not $settings.enabled) { return $false }
+        $info=Get-Content -LiteralPath (Join-Path $mirror 'metrics.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+        return ($info.wikiRun -ceq $RunId -and $info.status -ne 'failed' -and
+            (Test-Path -LiteralPath (Join-Path $mirror "Agent Knowledge/Published/Topics/$Name.md") -PathType Leaf))
+    } catch { return $false }
+}
+if($Id){$summary=@($pages|Where-Object{[string]$_.id -eq $Id}|Select-Object -First 1);if(-not $summary.Count){throw 'Wiki page was not found in the selected project.'};$safe=(([string]$summary[0].id -replace '[^A-Za-z0-9._-]','-').Trim('-')).ToLowerInvariant();$pagePath=Join-Path $current ('pages/'+$safe+'.json');if(-not(Test-Path -LiteralPath $pagePath)){throw 'Wiki page content is missing.'};$page=Get-Content $pagePath -Raw -Encoding UTF8|ConvertFrom-Json;$page.path=$summary[0].path;$page.category=$summary[0].category;return [pscustomobject]@{schemaVersion=$index.schemaVersion;generatedAtUtc=$index.generatedAtUtc;runId=$index.runId;run=$run;schedule=$index.schedule;projects=$configuredProjects;categories=@($pages|ForEach-Object category|Sort-Object -Unique);obsidianAvailable=(Test-PublishedTopic $safe $index.runId);page=$page;coverage=$index.coverage}}
 [pscustomobject]@{schemaVersion=$index.schemaVersion;generatedAtUtc=$index.generatedAtUtc;runId=$index.runId;run=$run;schedule=$index.schedule;projects=$configuredProjects;categories=@($pages|ForEach-Object category|Sort-Object -Unique);pages=$pages;coverage=$index.coverage}

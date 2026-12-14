@@ -79,7 +79,11 @@ function renderOverview() {
     }
   }
 }
-function renderPage(page, generatedAtUtc) {
+function topicLink(id, available) {
+  if (available !== true || typeof id !== 'string' || !/^[a-z0-9_-]+$/.test(id)) return null;
+  return 'obsidian://open?vault=Agent%20Knowledge&file=' + encodeURIComponent('Published/Topics/' + id + '.md');
+}
+function renderPage(page, generatedAtUtc, obsidianAvailable) {
   clearMedia();
   const container = $('#page'); container.replaceChildren(); container.hidden = false; $('#welcome').hidden = true;
   const article = el('article', undefined, 'wiki-document'), breadcrumbs = el('nav', undefined, 'wiki-breadcrumbs'); breadcrumbs.setAttribute('aria-label', 'Breadcrumb');
@@ -87,6 +91,12 @@ function renderPage(page, generatedAtUtc) {
   const path = pagePath(page); if (![page.projectId, projectName(page.projectId)].includes(path[0])) path.unshift(projectName(page.projectId)); if (path.at(-1) === page.title) path.pop();
   for (const part of path) breadcrumbs.append(el('span', '/'), el('span', part));
   article.append(breadcrumbs, el('h1', page.title));
+  const topic = topicLink(page.id, obsidianAvailable);
+  if (topic) {
+    const open = el('a', 'Open in Obsidian');
+    open.href = topic;
+    article.append(open);
+  }
   const sources = page.sources || [], artifacts = page.artifacts || [], statuses = [...new Set(sources.map(source => source.status || 'unreviewed'))];
   const artifactLabel = artifacts.length === 1 ? '1 captured chat artifact' : `${artifacts.length} captured chat artifacts`;
   const meta = el('div', undefined, 'wiki-page-meta'); meta.append(el('span', `Generated ${date(generatedAtUtc || wiki.index.generatedAtUtc)}`), el('span', sources.length ? `${sources.length} Knowledge sources` : artifactLabel)); for (const status of statuses) meta.append(el('span', status, `state ${status}`)); article.append(meta);
@@ -116,7 +126,7 @@ async function openPage(id, focus = false) {
   clearMedia();
   const sequence = ++wiki.sequence; wiki.controller?.abort(); wiki.controller = new AbortController(); wiki.selected = id; renderDirectory(); navigateUrl(id);
   $('#welcome').hidden = true; $('#page').hidden = false; $('#page').replaceChildren(el('p', 'Loading documentation…', 'detail-loading')); $('#article').setAttribute('aria-busy', 'true'); $('#outline').hidden = true;
-  try { const query = new URLSearchParams({ id }); if (wiki.project) query.set('projectId', wiki.project); const result = await api(`/api/wiki?${query}`, { signal: wiki.controller.signal }); if (sequence !== wiki.sequence) return; renderPage(result.page, result.generatedAtUtc); if (focus) { $('#article').focus({ preventScroll: true }); $('#article').scrollIntoView({ block: 'start' }); } }
+  try { const query = new URLSearchParams({ id }); if (wiki.project) query.set('projectId', wiki.project); const result = await api(`/api/wiki?${query}`, { signal: wiki.controller.signal }); if (sequence !== wiki.sequence) return; renderPage(result.page, result.generatedAtUtc, result.obsidianAvailable); if (focus) { $('#article').focus({ preventScroll: true }); $('#article').scrollIntoView({ block: 'start' }); } }
   catch (error) { if (error.name === 'AbortError' || sequence !== wiki.sequence) return; const message = el('div', undefined, 'wiki-error'); message.append(el('h2', 'Unable to open this page'), el('p', error.message)); const retry = el('button', 'Try again'); retry.type = 'button'; retry.addEventListener('click', () => { void openPage(id, true); }); message.append(retry); $('#page').replaceChildren(message); }
   finally { if (sequence === wiki.sequence) $('#article').setAttribute('aria-busy', 'false'); }
 }

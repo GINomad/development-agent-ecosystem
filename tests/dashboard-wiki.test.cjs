@@ -180,3 +180,12 @@ test('Equivalent taxonomy labels share a branch while projects and original path
   assert.equal(areas[0].children.filter(node => node.tagName === 'button').length, 3);
   assert.equal(JSON.stringify(context.fixture.pages), before);
 });
+
+test('Only current mirrored Wiki pages link to a fixed Obsidian topic', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../dashboard/wiki.js'), 'utf8');
+  const link = vm.runInNewContext(source.slice(source.indexOf('function topicLink('), source.indexOf('function renderPage(')) + '\ntopicLink');
+  assert.equal(link('topic-42', true), 'obsidian://open?vault=Agent%20Knowledge&file=Published%2FTopics%2Ftopic-42.md');
+  for (const id of ['../Personal', 'a&vault=b', null, '']) assert.equal(link(id, true), null);
+  assert.equal(link('topic-42', false), null);
+  assert.equal(link('topic-42', undefined), null);
+});
