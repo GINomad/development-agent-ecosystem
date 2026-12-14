@@ -202,8 +202,12 @@ try {
         # that shutdown wait; task artifact and continuation gates remain with the caller.
         if (-not $guardTriggered -and $null -ne $completedTurnAtUtc -and
             ([DateTime]::UtcNow - $completedTurnAtUtc).TotalSeconds -ge $CompletedTurnExitGraceSeconds -and -not $process.HasExited) {
-            Stop-Process -Id $process.Id -Force -ErrorAction Stop
-            $completedTurnExitCleanup = $true
+            # HasExited can race with a native failure while the CLI is tearing
+            # down. Recheck the process handle before forcing semantic success.
+            if (-not $process.WaitForExit(1500)) {
+                Stop-Process -Id $process.Id -Force -ErrorAction Stop
+                $completedTurnExitCleanup = $true
+            }
         }
         if (-not $guardTriggered -and $null -eq $completedTurnAtUtc -and ([DateTime]::UtcNow - $startedAtUtc).TotalMinutes -ge $MaxRunMinutes) {
             $guardTriggered = $true
@@ -215,6 +219,10 @@ try {
     $process.WaitForExit()
     $process.Refresh()
     $nativeExitCode = $process.ExitCode
+    # A native exit won the race with termination. Preserve its error code.
+    if ($completedTurnExitCleanup -and $null -ne $nativeExitCode -and $nativeExitCode -notin @(-1,137)) {
+        $completedTurnExitCleanup = $false
+    }
     $monitorCompleted = $true
 }
 finally {

@@ -365,6 +365,7 @@ async function loadInsights({ silent = false } = {}) {
   }
   insightsRequestInFlight = true;
   const projectId = projectPicker.value;
+  linkedReads = null;
   document.querySelector('#insightsScope').textContent = `${configuredProjects.find(item => item.id === projectId)?.name || 'All projects'} · loading...`;
   const button = document.querySelector('#refreshInsights');
   if (!silent) { button.disabled = true; button.textContent = 'Refreshing...'; }
@@ -380,7 +381,7 @@ async function loadInsights({ silent = false } = {}) {
     if (projectId === projectPicker.value) document.querySelector('#insightsScope').textContent = `Insights unavailable: ${error.message}`;
     if (!silent) log(`Error: ${error.message}`);
   } finally {
-    void loadVaultStatus();
+    if (!insightsReloadPending) void loadVaultStatus();
     insightsRequestInFlight = false;
     button.disabled = false;
     button.textContent = 'Refresh insights';

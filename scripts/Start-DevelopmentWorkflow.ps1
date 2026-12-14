@@ -23,7 +23,8 @@ param(
     [switch] $SkipChainContinuation,
     [switch] $PrepareOnly,
     [string] $ConfigPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'config\agents.json'),
-    [string] $CodexHome
+    [string] $CodexHome,
+    [hashtable] $DashboardOwner
 )
 
 Set-StrictMode -Version Latest
@@ -1114,7 +1115,7 @@ finally {
             catch { Write-Warning "Completed-task workspace cleanup failed: $($_.Exception.Message)" }
         }
         if ($leaseReleased -and -not $SkipChainContinuation) {
-            try { & (Join-Path $PSScriptRoot 'Start-NextQueuedTask.ps1') -CompletedTaskId $TaskId -ElevatedApproved:$ElevatedApproved -ConfigPath $sourceConfigPath -CodexHome $CodexHome | Out-Null }
+            try { & (Join-Path $PSScriptRoot 'Start-NextQueuedTask.ps1') -DashboardOwner $DashboardOwner -CompletedTaskId $TaskId -ElevatedApproved:$ElevatedApproved -ConfigPath $sourceConfigPath -CodexHome $CodexHome | Out-Null }
             catch { Write-Warning "Queued-task continuation failed: $($_.Exception.Message)" }
         }
     }

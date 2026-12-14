@@ -28,10 +28,14 @@ New-Item -ItemType Directory -Path "$dir/tasks/older" -Force|Out-Null
 $ins="Process the explicit approved review finding 'REV-010' bound to review revision 'sha123' and artifact SHA-256 '$('b'*64)'."
 $q=& "$m/scripts/Switch-TaskWorkspace.ps1" -TaskId outer -RunId ('b'*32) -ReviewResumeInstruction $ins -ConfigPath "$dir/agents.json"
 if($q.Status -ne 'queued'){throw "Expected queue $($q.Status)"}
+$retry=& "$m/scripts/Switch-TaskWorkspace.ps1" -TaskId outer -RunId ('c'*32) -ConfigPath "$dir/agents.json"
+if ($retry.Status -ne 'queued') {throw 'Queue retry did not wait for older task'}
 @{taskId='older';status='completed'}|ConvertTo-Json|Set-Content "$dir/tasks/older/task.json"
 $next=(Get-Content "$m/scripts/Start-NextQueuedTask.ps1" -Raw).Replace('(Join-Path $PSScriptRoot ''AgentEcosystem.psm1'')',"'$m/scripts/AgentEcosystem.psm1'")
 $next|Set-Content "$dir/Start-NextQueuedTask.ps1"
-'param($TaskId,$Mode,$TaskSelector,$RepositoryIds,$Resume,$ConfigPath,$CodexHome,$TargetAgentId,$UserInstruction,$ContinueChain,$ElevatedApproved) [pscustomobject]@{Role=$TargetAgentId;Bound=$UserInstruction;Continue=$ContinueChain}'|Set-Content "$dir/Start-DevelopmentWorkflow.ps1"
-$o=& "$dir/Start-NextQueuedTask.ps1" -ConfigPath "$dir/agents.json"
+'param($TaskId,$Mode,$TaskSelector,$RepositoryIds,$Resume,$ConfigPath,$CodexHome,$TargetAgentId,$UserInstruction,$ContinueChain,$ElevatedApproved,$DashboardOwner) [pscustomobject]@{Role=$TargetAgentId;Bound=$UserInstruction;Continue=$ContinueChain}'|Set-Content "$dir/Start-DevelopmentWorkflow.ps1"
+$owner=[hashtable]::Synchronized(@{taskId='previous'})
+$o=& "$dir/Start-NextQueuedTask.ps1" -DashboardOwner $owner -ConfigPath "$dir/agents.json"
+if ($owner.taskId -ne 'outer') {throw 'Queue did not transfer runspace ownership'}
 if($o.Role -ne 'developer' -or $o.Bound -cne $ins -or !$o.Continue){throw 'Developer binding lost'}
 'Passed: queued Developer instruction retained and forwarded to synthetic receiver'

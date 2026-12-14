@@ -3,7 +3,8 @@ param(
     [string] $CompletedTaskId,
     [switch] $ElevatedApproved,
     [string] $ConfigPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'config\agents.json'),
-    [string] $CodexHome
+    [string] $CodexHome,
+    [hashtable] $DashboardOwner
 )
 
 Set-StrictMode -Version Latest
@@ -66,6 +67,10 @@ foreach ($next in $candidates) {
         $parameters.ContinueChain=$true
     }
     if ($ElevatedApproved -or [bool]$config.workflow.automaticContinuation.useElevatedExecution) { $parameters.ElevatedApproved = $true }
+    if ($DashboardOwner) {
+        $DashboardOwner.taskId=[string]$next.taskId
+        $parameters.DashboardOwner=$DashboardOwner
+    }
     try { return & (Join-Path $PSScriptRoot 'Start-DevelopmentWorkflow.ps1') @parameters }
     catch {
         if ($_.Exception.Message -match 'already has an active controller|active lease does not match') { continue }

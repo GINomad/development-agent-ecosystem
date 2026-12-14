@@ -41,6 +41,9 @@ foreach($summary in @($true,$false)){
  if($legacy.PSObject.Properties['projectId'] -and $legacy.projectId){throw 'Genuinely legacy task must not receive an inferred project'}
 }
 foreach($file in $before.Keys){if((Get-FileHash $file).Hash -ne $before[$file]){throw "Read-only projection modified $file"}}
+$planning.currentStage='checkpoint_incomplete'
+$planning|ConvertTo-Json -Depth 10|Set-Content $planningFile -Encoding utf8
+if(((& $ScriptPath -Summary -ConfigPath $configPath).Tasks|Where-Object taskId -eq planning).activity.label -ne 'handoff'){throw 'Orchestrator handoff missing'}
 $lease.leaseId='different'
 @{leases=@($lease);queuedTasks=@()}|ConvertTo-Json -Depth 10|Set-Content $config.workflow.workspaceScheduling.coordinatorStatePath -Encoding utf8
 if(((& $ScriptPath -Summary -ConfigPath $configPath).Tasks|Where-Object taskId -eq planning).activity.label -eq 'handoff'){throw 'A different lease cannot mask an interruption'}
