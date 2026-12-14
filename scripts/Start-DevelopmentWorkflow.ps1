@@ -669,7 +669,8 @@ try {
         if ($mcpSession -and @($mcpSession.Session.allowedTools).Count) {
             $claudeMcpConfig=Join-Path $task.TaskRoot ('claude-mcp-'+$roleAttemptId+'.json')
             $claudeMcpTools=@($mcpSession.Session.allowedTools|ForEach-Object{[string]$_})
-            $claudeMcpServer=[ordered]@{type='stdio';command=(Get-Command powershell.exe -ErrorAction Stop).Source;args=@('-NoProfile','-File',(Join-Path $PSScriptRoot 'Start-EcosystemReadMcpServer.ps1'));env=@{ECOSYSTEM_MCP_SESSION_PATH=[string]$mcpSession.Path}}
+            # Bound this local read-only server independently of unrelated external tools.
+            $claudeMcpServer=[ordered]@{type='stdio';timeout=60000;command=(Get-Command powershell.exe -ErrorAction Stop).Source;args=@('-NoProfile','-File',(Join-Path $PSScriptRoot 'Start-EcosystemReadMcpServer.ps1'));env=@{ECOSYSTEM_MCP_SESSION_PATH=[string]$mcpSession.Path}}
             & $writeUtf8NoBomAtomic -Path $claudeMcpConfig -Content ((@{mcpServers=@{'ecosystem-read'=$claudeMcpServer}}|ConvertTo-Json -Depth 8)+[Environment]::NewLine)
             if(-not $claudeExternalMcp.Count){$claudeArguments.Add('--strict-mcp-config')}
             $claudeArguments.Add('--mcp-config');$claudeArguments.Add($claudeMcpConfig)
