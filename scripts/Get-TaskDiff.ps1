@@ -248,11 +248,14 @@ function Get-TrackedSnapshotPatches {
     $start.Arguments="diff --no-ext-diff --no-textconv --no-color --find-renames --src-prefix=a/ --dst-prefix=b/ --unified=$context "+($range -join ' ')+' --'
     $start.UseShellExecute=$false
     $start.CreateNoWindow=$true
+    # Git must not inherit the PowerShell job's live remoting input pipe.
+    $start.RedirectStandardInput=$true
     $start.RedirectStandardOutput=$true
     $start.RedirectStandardError=$true
     $start.StandardOutputEncoding=[Text.UTF8Encoding]::new($false)
     $proc=[Diagnostics.Process]::Start($start)
     try {
+        $proc.StandardInput.Close()
         $diagnostics=$proc.StandardError.ReadToEndAsync()
         $buffer=[Text.StringBuilder]::new()
         $header=$null
