@@ -14,8 +14,14 @@ $stateRoot = Get-EcosystemStateRoot -Config $config -CodexHome $CodexHome
 $queued = [Collections.Generic.List[object]]::new()
 $tasksRoot = Join-Path $stateRoot 'tasks'
 if (Test-Path -LiteralPath $tasksRoot -PathType Container) {
-    foreach ($taskFile in @(Get-ChildItem -LiteralPath $tasksRoot -Filter task.json -File -Recurse)) {
+    # Only immediate task directories own scheduling state. Never walk clones
+    # or interpret a repository's own task.json as a workflow request.
+    foreach ($directory in @(Get-ChildItem -LiteralPath $tasksRoot -Directory)) {
+        if ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+        $taskFile=Join-Path $directory.FullName 'task.json'
+        if (-not (Test-Path -LiteralPath $taskFile -PathType Leaf)) { continue }
         try { $task = Get-Content -LiteralPath $taskFile.FullName -Raw -Encoding UTF8 | ConvertFrom-Json } catch { continue }
+        if (-not $task.PSObject.Properties['taskId'] -or [string]$task.taskId -ne $directory.Name -or -not $task.PSObject.Properties['status']) { continue }
         if ([string]$task.status -ne 'queued' -or [string]$task.taskId -eq $CompletedTaskId) { continue }
         $queued.Add($task)
     }
