@@ -920,11 +920,12 @@ try {
     # Orchestrator-to-Knowledge Keeper handoff after the routing outcome.
     # Previously the broad manual-closure exclusion also suppressed that
     # handoff, leaving the same checkpoint incomplete on every resume.
-    $allowManualClosureHandoff = $TargetAgentId -ne 'knowledge_keeper' -and [string]$executedAgentId -eq 'orchestrator'
-    if (-not $SkipChainContinuation -and -not $preservedPartialKnowledgeGate -and [bool]$config.workflow.automaticContinuation.enabled -and ((-not $manualClosure) -or $allowManualClosureHandoff)) {
+    if (-not $SkipChainContinuation -and -not $preservedPartialKnowledgeGate -and [bool]$config.workflow.automaticContinuation.enabled) {
         $chainTask = Get-Content -LiteralPath (Join-Path $task.TaskRoot 'task.json') -Raw -Encoding UTF8 | ConvertFrom-Json
         $manualClosure = $chainTask.PSObject.Properties['closure'] -and [string]$chainTask.closure.kind -eq 'manual'
-        if (-not $manualClosure -and [string]$chainTask.agentStatuses.$executedAgentId.status -eq 'completed') {
+        $allowManualClosureHandoff = $manualClosure -and [string]$chainTask.closure.status -eq 'knowledge-update-pending' -and
+            $TargetAgentId -ne 'knowledge_keeper' -and [string]$executedAgentId -eq 'orchestrator'
+        if ((-not $manualClosure -or $allowManualClosureHandoff) -and [string]$chainTask.agentStatuses.$executedAgentId.status -eq 'completed') {
             $continuationStartedAtUtc=[DateTime]::UtcNow
             try {
                 $continuationInProgress = $true
