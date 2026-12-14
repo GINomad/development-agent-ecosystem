@@ -91,7 +91,7 @@ test('empty attention filter clears the previous task detail',()=>{
 });
 test('stale list response cannot restore previous-project selection after revision changes',async()=>{
   let resolve;const renders=[];
-  const context=vm.createContext({taskRefreshInFlight:false,taskStateRevision:1,taskFilter:'active',selectedTaskId:null,schedulerState:{},
+  const context=vm.createContext({taskRefreshInFlight:false,taskRefreshPending:false,taskStateRevision:1,taskFilter:'active',selectedTaskId:null,schedulerState:{},
     api:()=>new Promise(r=>{resolve=r;}),document:{querySelector:()=>({textContent:''})},renderTaskList:items=>renders.push(items),loadTaskDetail:async()=>{},log(){}});
   vm.runInContext(extract('loadTaskList',true),context);
   const request=context.loadTaskList();context.taskStateRevision+=1;resolve({tasks});await request;
