@@ -2,6 +2,7 @@
 param(
     [string] $ConfigPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'config\agents.json'),
     [string] $OutputRoot,
+    [switch] $PreparedHealthRoot,
     [string] $CodexHome
 )
 
@@ -16,6 +17,9 @@ if (-not [IO.Path]::IsPathRooted($suiteGitConfig)) { $suiteGitConfig = Join-Path
 $suiteGitConfigHash = Get-EcosystemFileSha256 -Path $suiteGitConfig
 if ([string]::IsNullOrWhiteSpace($OutputRoot)) {
     $OutputRoot = & (Join-Path $PSScriptRoot 'New-HealthValidationOutputRoot.ps1')
+}
+elseif ($PreparedHealthRoot) {
+    if ((Split-Path -Leaf $OutputRoot) -notmatch '^hv-[a-f0-9]{12}$' -or (Test-Path -LiteralPath $OutputRoot)) { throw 'Expected an unused generated health validation root.' }
 }
 else {
     $OutputRoot = & (Join-Path $PSScriptRoot 'New-HealthValidationOutputRoot.ps1') -BaseRoot $OutputRoot
@@ -483,6 +487,8 @@ $expectedReviewDimensionCount = $syntheticReviewDimensions.Count
 if ([int]$reviewResultSchema.properties.reviewCoverage.minItems -ne $expectedReviewDimensionCount -or [int]$reviewResultSchema.properties.reviewCoverage.maxItems -ne $expectedReviewDimensionCount -or [int]$reviewVerificationSchema.properties.coverageVerification.minItems -ne $expectedReviewDimensionCount -or [int]$reviewVerificationSchema.properties.coverageVerification.maxItems -ne $expectedReviewDimensionCount) { throw "Reviewer and Review Verifier coverage cardinality must both equal the configured dimension count ($expectedReviewDimensionCount)." }
 if ($reviewerPrompt -notmatch 'Do not read or write `review-verification.json`' -or $reviewVerifierPrompt -notmatch 'Do not read Reviewer private checkpoints' -or $reviewVerifierPrompt -notmatch 'SHA-256' -or $reviewVerifierPrompt -notmatch [regex]::Escape('Do not use `Get-Help -LiteralPath`') -or $reviewVerifierPrompt -notmatch [regex]::Escape('Get-Help <absolute-script-path> -Full')) { throw 'Reviewer and Review Verifier context boundaries, exact-artifact binding, or help-invocation safety are missing.' }
 Add-Check -Name 'independent-review-verification-contract' -Detail 'Reviewer publishes candidates, coverage, and lifecycle; a separate read-only verifier falsifies them against the exact artifact SHA'
+if ($reviewerPrompt -notmatch 'private agent checkpoint is not a product solution root' -or $reviewerPrompt -notmatch 'actual test project from its resolved task workspace or solution root' -or $reviewerPrompt -notmatch 'exclude generated `bin` and `obj` files from compilation') { throw 'Reviewer host-validation instructions must prevent checkpoint-root WebApplicationFactory probes and generated assembly collisions.' }
+Add-Check -Name 'reviewer-host-validation-root' -Detail 'Reviewer runs product host tests from the resolved solution root and does not manufacture checkpoint-based lifecycle probes.'
 $reviewVerificationContract = & (Join-Path $root 'tests\Test-ReviewVerification.ps1') -ConfigPath $ConfigPath -OutputRoot (Join-Path $OutputRoot 'review-verification-contract')
 if ([string]$reviewVerificationContract.Status -ne 'passed' -or [int]$reviewVerificationContract.Snapshots -ne 5) { throw 'Independent review verification lifecycle contract failed.' }
 Add-Check -Name 'review-verification-lifecycle' -Detail 'Coverage completeness, exact SHA binding, rejected-finding isolation, and new/unchanged/resolved/regressed transitions pass locally'
@@ -2361,7 +2367,14 @@ $generatedEvidence = & (Join-Path $root 'scripts\New-DeveloperPublicationEvidenc
 $publicationEvidencePath = [string]$generatedEvidence.EvidencePath
 $publicationEvidence = Get-Content -LiteralPath $publicationEvidencePath -Raw -Encoding UTF8 | ConvertFrom-Json
 $publicationEvidenceSchemaPath = Join-Path $root 'config\schemas\developer-publication-evidence.schema.json'
-if (-not (Test-Json -Json (Get-Content -LiteralPath $publicationEvidencePath -Raw -Encoding UTF8) -SchemaFile $publicationEvidenceSchemaPath)) { throw 'Generated developer publication evidence does not satisfy its JSON schema.' }
+if (Get-Command Test-Json -ErrorAction SilentlyContinue) {
+    $schemaPassed = Test-Json -Json (Get-Content -LiteralPath $publicationEvidencePath -Raw -Encoding UTF8) -SchemaFile $publicationEvidenceSchemaPath
+} else {
+    $pwsh = (Get-Command pwsh.exe -ErrorAction Stop).Source
+    & $pwsh -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot 'Test-JsonSchemaFile.ps1') -Path $publicationEvidencePath -Schema $publicationEvidenceSchemaPath
+    $schemaPassed = $LASTEXITCODE -eq 0
+}
+if (-not $schemaPassed) { throw 'Generated developer publication evidence does not satisfy its JSON schema.' }
 if ([string]$publicationEvidence.branchDivergence.evidenceId -ne 'git-task-base-divergence' -or [string]$publicationEvidence.branchDivergence.baseRef -ne "manifest-baseSha:$outcomeBaseCommit" -or [string]$publicationEvidence.upstreamDivergence.evidenceId -ne 'git-upstream-divergence') { throw 'Generated developer publication evidence does not preserve task-base and upstream divergence contracts.' }
 $liveBranch = [string]$publicationEvidence.branch
 $liveHead = [string]$publicationEvidence.headCommit
@@ -2939,10 +2952,16 @@ if($codexSelected){
 
 $planningSpaceProject = @($config.projects | Where-Object id -eq 'planning-space') | Select-Object -First 1
 $manifestPath = Join-Path (Resolve-EcosystemPath -Value ([string]$planningSpaceProject.domainKnowledgeRoot) -Config $config -CodexHome $CodexHome) '.knowledge-import.json'
-if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) { throw "Knowledge import manifest is missing: $manifestPath" }
-$knowledgeManifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
-if (@($knowledgeManifest.entries).Count -lt 1) { throw 'Knowledge import manifest contains no entries.' }
-Add-Check -Name 'knowledge-import' -Detail "$(@($knowledgeManifest.entries).Count) versioned files"
+$configuredSeeds = @($config.knowledge.seedSources | Where-Object { $_.projectId -eq $planningSpaceProject.id })
+$optionalSeedMissing = $configuredSeeds.Count -eq 1 -and $configuredSeeds[0].path -eq '${REPO_ROOT}/knowledge/local/seed' -and -not (Test-Path -LiteralPath (Resolve-EcosystemPath -Value $configuredSeeds[0].path -Config $config -CodexHome $CodexHome))
+if ((Test-Path -LiteralPath $manifestPath -PathType Leaf) -or ($configuredSeeds.Count -gt 0 -and -not $optionalSeedMissing)) {
+    if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) { throw "Knowledge import manifest is missing: $manifestPath" }
+    $knowledgeManifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+    if (@($knowledgeManifest.entries).Count -lt 1) { throw 'Knowledge import manifest contains no entries.' }
+    Add-Check -Name 'knowledge-import' -Detail "$(@($knowledgeManifest.entries).Count) versioned files"
+} else {
+    Add-Check -Name 'knowledge-import' -Detail 'Clean checkout without a private seed. Import and conflict checks use the isolated source below.'
+}
 
 $knowledgeImportFixtureRoot = Join-Path $OutputRoot 'knowledge-import-conflict'
 $knowledgeImportSourceRoot = Join-Path $knowledgeImportFixtureRoot 'source'
@@ -2966,7 +2985,12 @@ if ([int]$secondKnowledgeImport.ConflictCount -ne 1 -or [int]$thirdKnowledgeImpo
 }
 Add-Check -Name 'knowledge-import-conflict-preservation' -Detail 'Repeated imports preserve managed changes and retain skipped-managed-change without manifest churn'
 
-$reviewConfig = & (Join-Path $PSScriptRoot 'Sync-ReviewMonitorConfig.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome
+$suiteReviewConfigPath = Join-Path $OutputRoot 'review-suite-config.json'
+$suiteReviewConfig = Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
+$suiteReviewConfig.review.monitorDataRoot = Join-Path $OutputRoot 'review-data'
+$suiteReviewConfig.review.generatedPromptRoot = Join-Path $OutputRoot 'review-prompts'
+Write-Utf8NoBom -Path $suiteReviewConfigPath -Content ($suiteReviewConfig | ConvertTo-Json -Depth 80)
+$reviewConfig = & (Join-Path $PSScriptRoot 'Sync-ReviewMonitorConfig.ps1') -ConfigPath $suiteReviewConfigPath -CodexHome $CodexHome
 if (-not (Test-Path -LiteralPath $reviewConfig.ConfigPath -PathType Leaf)) { throw 'Derived review monitor configuration was not generated.' }
 $derivedReviewConfig = Get-Content -LiteralPath $reviewConfig.ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
 $configuredGitHubRepositories = @($config.repositories | Where-Object { [string]$_.provider -eq 'github' -and [bool]$_.enabled })
@@ -3128,6 +3152,12 @@ Add-Check -Name 'agent-token-usage' -Detail 'Per-task iteration/agent usage, act
 Add-Check -Name 'wiki-incremental-refresh' -Detail 'Version/hash delta, unchanged zero-model byte reuse, affected feature updates, removed evidence, atomic checkpoint, frozen resume and durable baseline integrity'
 & (Join-Path $root 'tests/Test-WikiChatArtifacts.ps1') | Out-Null
 & (Join-Path $root 'tests/Test-WikiMedia.ps1') -ConfigPath $ConfigPath | Out-Null
+if ($PSVersionTable.PSVersion.Major -ge 7) {
+    foreach ($case in @('BackgroundServices','KnowledgeChatEvidence','ChatKnowledgeConfirmationE2E','WorkflowRecoveryDecember')) {
+        & (Join-Path $root "tests/Test-$case.ps1") -OutputRoot $OutputRoot | Out-Null
+        Add-Check -Name $case -Detail 'Isolated regression suite passed'
+    }
+}
 & (Join-Path $root 'tests/Test-WikiSchedule.ps1') -OutputRoot $OutputRoot | Out-Null
 & node --test (Join-Path $root 'tests/dashboard-wiki.test.cjs') | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Wiki reader behavioral tests failed.' }

@@ -21,9 +21,30 @@ $lockMetricsPath = Join-Path $stateRoot 'health\lock-metrics.jsonl'
 $lockCorrelationId = "$TaskId/$RunId/$LeaseId"
 if (-not (Test-Path -LiteralPath $taskPath -PathType Leaf)) { throw "Task '$TaskId' disappeared while its workspace lease was active." }
 
+function Read-TaskStateWithRetry {
+    param(
+        [Parameter(Mandatory)][string] $Path,
+        [ValidateRange(1, 10)][int] $MaximumAttempts = 4
+    )
+
+    # A writer replaces task.json atomically while holding task-state.lock.  On
+    # Windows a reader can still observe the short sharing-violation window
+    # before it takes that lock.  Retrying only sharing violations keeps a
+    # heartbeat from turning a successful role run into a workflow failure.
+    for ($attempt = 1; $attempt -le $MaximumAttempts; $attempt++) {
+        try {
+            return (Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json)
+        }
+        catch [System.IO.IOException] {
+            if ($attempt -eq $MaximumAttempts) { throw }
+            Start-Sleep -Milliseconds (50 * $attempt)
+        }
+    }
+}
+
 # Do not nest the per-task and global coordinator locks. Validate the task before
 # and after the short coordinator compare-and-swap; a competing resume wins safely.
-$taskBeforeLeaseUpdate = Get-Content -LiteralPath $taskPath -Raw -Encoding UTF8 | ConvertFrom-Json
+$taskBeforeLeaseUpdate = Read-TaskStateWithRetry -Path $taskPath
 $actualRunId = if ($taskBeforeLeaseUpdate.PSObject.Properties['executionRunId']) { [string]$taskBeforeLeaseUpdate.executionRunId } else { '<missing>' }
 $actualLeaseId = if ($taskBeforeLeaseUpdate.PSObject.Properties['workspaceLeaseId']) { [string]$taskBeforeLeaseUpdate.workspaceLeaseId } else { '<missing>' }
 if ($actualRunId -ne $RunId -or $actualLeaseId -ne $LeaseId) { throw "Workspace lease '$LeaseId' is no longer owned by task '$TaskId' run '$RunId'. Expected run '$RunId' and lease '$LeaseId'; found run '$actualRunId' and lease '$actualLeaseId'." }
@@ -39,7 +60,7 @@ Invoke-EcosystemFileLock -LockPath "$coordinatorPath.lock" -TimeoutSeconds ([int
 } | Out-Null
 
 Invoke-EcosystemFileLock -LockPath (Join-Path $taskRoot 'task-state.lock') -TimeoutSeconds ([int]$config.workflow.workspaceScheduling.lockTimeoutSeconds) -MetricsPath $lockMetricsPath -CorrelationId $lockCorrelationId -Action {
-    $task = Get-Content -LiteralPath $taskPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $task = Read-TaskStateWithRetry -Path $taskPath
     $actualRunId = if ($task.PSObject.Properties['executionRunId']) { [string]$task.executionRunId } else { '<missing>' }
     $actualLeaseId = if ($task.PSObject.Properties['workspaceLeaseId']) { [string]$task.workspaceLeaseId } else { '<missing>' }
     if ($actualRunId -ne $RunId -or $actualLeaseId -ne $LeaseId) { throw "Task '$TaskId' changed ownership while heartbeat was written; expected run '$RunId' and lease '$LeaseId'; found run '$actualRunId' and lease '$actualLeaseId'." }

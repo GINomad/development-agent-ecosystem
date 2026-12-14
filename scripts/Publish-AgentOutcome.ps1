@@ -111,7 +111,7 @@ foreach ($name in $required) {
     }
     if ([IO.Path]::GetExtension($name).Equals('.json', [StringComparison]::OrdinalIgnoreCase)) {
         $parsedArtifact = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
-        & (Join-Path $PSScriptRoot 'Test-AgentOutcomeArtifact.ps1') -TaskId $TaskId -AgentId $AgentId -ArtifactName $name -Path $path -TaskRoot $taskRoot -ConfigPath $ConfigPath -CodexHome $CodexHome
+        & (Join-Path $PSScriptRoot 'Test-AgentOutcomeArtifact.ps1') -TaskId $TaskId -AgentId $AgentId -ArtifactName $name -Path $path -TaskRoot $taskRoot -ValidatePublication -ConfigPath $ConfigPath -CodexHome $CodexHome
         if ($name -eq 'task-summary.json') {
             if ([string]$parsedArtifact.taskId -ne $TaskId -or [string]$parsedArtifact.status -ne 'completed') { throw 'task-summary.json must identify this task and have status completed.' }
             foreach ($propertyName in @('completedAtUtc','repositories','outcomes','decisions','verification','knowledgeUpdates','artifacts','residualItems')) {
@@ -147,6 +147,14 @@ if ($AgentId -eq 'knowledge_keeper') {
         $publicationEvidence.Add('repository-map-finalization:deferred:partial-publication')
     }
     else {
+        # Bind final knowledge to this summary, even after a later partial update.
+        $snapshotPath = Join-Path $taskRoot "summary-history/$taskSummarySha256/$knowledgeUpdateSha256.json"
+        $currentKnowledge = Join-Path $taskRoot 'knowledge-update.json'
+        if (-not (Test-Path -LiteralPath $snapshotPath)) {
+            [IO.Directory]::CreateDirectory((Split-Path -Parent $snapshotPath)) | Out-Null
+            [IO.File]::Copy($currentKnowledge,$snapshotPath,$false)
+        }
+        if ((Get-EcosystemFileSha256 $snapshotPath) -ne $knowledgeUpdateSha256) { throw 'Final knowledge snapshot changed.' }
         $mapPublication = & (Join-Path $PSScriptRoot 'Finalize-RepositoryKnowledgeMaps.ps1') -TaskId $TaskId -ConfigPath $ConfigPath -CodexHome $CodexHome
         foreach ($repositoryMap in @($mapPublication.RepositoryMaps)) {
             $publicationEvidence.Add("repository-map:$([string]$repositoryMap.RepositoryId):$([string]$repositoryMap.MapSha256)")

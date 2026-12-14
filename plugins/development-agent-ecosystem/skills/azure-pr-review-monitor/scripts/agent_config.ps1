@@ -141,6 +141,14 @@ function Get-AgentCredentialProfile {
     return $profile
 }
 
+function Get-AgentOptionalPropertyValue {
+    param([AllowNull()] $InputObject, [Parameter(Mandatory)][string] $Name, [string] $Default = '')
+    if ($null -eq $InputObject) { return $Default }
+    $property = $InputObject.PSObject.Properties[$Name]
+    if ($null -eq $property -or $null -eq $property.Value) { return $Default }
+    return [string]$property.Value
+}
+
 function Assert-AgentConfig {
     param([Parameter(Mandatory)] $Config)
     if ([int]$Config.version -ne $script:AgentConfigVersion) { throw "Unsupported config version '$($Config.version)'." }

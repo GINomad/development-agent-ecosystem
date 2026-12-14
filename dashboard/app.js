@@ -399,13 +399,38 @@ function setAgentActionStatus(message, state = '') {
 async function loadExternalReviews() {
   const list = document.querySelector('#externalReviewList');
   const summary = document.querySelector('#externalReviewSummary');
-  list.textContent = 'Loading active pull requests...';
-  const result = await api('/api/external-reviews');
+  let result;
+  try {
+    result = await api('/api/external-reviews');
+  } catch {
+    summary.textContent = 'Review Monitor is unavailable. Any displayed results may be stale.';
+    document.querySelector('#assignedReviewLink').textContent = 'My PR reviews · offline';
+    return;
+  }
   const pullRequests = Array.isArray(result.activePullRequests) ? result.activePullRequests : [];
+  const updated = Date.parse(result.generatedAtUtc);
+  const stale = !Number.isFinite(updated) || Date.now() - updated > (Number(result.intervalMinutes) + 30) * 60000;
+  const errors = Array.isArray(result.errors) ? result.errors : [];
+  const runs = Array.isArray(result.runs) ? result.runs : [];
+  const incomplete = stale || errors.length || ['failed', 'partial', 'degraded'].includes(result.status);
+  const warning = incomplete || runs.some(run => run.status === 'failed');
+  const health = document.querySelector('#reviewRunHealth');
+  health.classList.toggle('has-warning', Boolean(warning));
+  health.replaceChildren();
+  const addNotice = text => {
+    const row = document.createElement('div');
+    row.textContent = text;
+    health.append(row);
+  };
+  if (stale) addNotice(updated ? 'Last scan is overdue. Showing the previous snapshot.' : 'Waiting for the first successful scan.');
+  for (const run of runs) addNotice([run.mode, run.status, formatDate(run.at), run.summary].filter(Boolean).join(' · '));
+  for (const error of errors) addNotice([error.repositoryId, error.message].filter(Boolean).join(' · '));
+  const count = pullRequests.length;
+  document.querySelector('#assignedReviewLink').textContent = 'My PR reviews (' + count + ')' + (warning ? ' ⚠' : '');
+  summary.textContent = [count + ' assigned', result.status, updated ? formatDate(result.generatedAtUtc) : ''].filter(Boolean).join(' · ');
   list.replaceChildren();
-  summary.textContent = `${pullRequests.length} active pull request${pullRequests.length === 1 ? '' : 's'} - updated ${formatDate(result.generatedAtUtc)}`;
-  if (!pullRequests.length) {
-    list.textContent = 'No active authored or assigned pull requests were found by Review Monitor.';
+  if (!count) {
+    list.textContent = incomplete ? 'The current list could not be confirmed.' : 'No active pull requests are assigned to you.';
     return;
   }
   pullRequests.forEach(pullRequest => {
@@ -423,13 +448,13 @@ async function loadExternalReviews() {
     meta.textContent = `${pullRequest.repositoryId} - commit ${pullRequest.sourceCommit || 'not reported'}`;
     const actions = document.createElement('div');
     actions.className = 'external-review-actions';
-    if (pullRequest.pullRequestUrl) {
+    if (/^https:\/\/[^/\s]+\/\S+$/i.test(pullRequest.pullRequestUrl || '')) {
       const azureLink = document.createElement('a');
       azureLink.className = 'button secondary compact-button';
       azureLink.href = pullRequest.pullRequestUrl;
       azureLink.target = '_blank';
       azureLink.rel = 'noopener noreferrer';
-      azureLink.textContent = 'Open Azure PR';
+      azureLink.textContent = pullRequest.provider === 'github' ? 'Open GitHub PR' : 'Open Azure PR';
       actions.append(azureLink);
     }
     if (pullRequest.reportUrl) {
@@ -3102,6 +3127,9 @@ document.querySelector('#approveElevatedRecovery').addEventListener('click', asy
       openReviewDiff();
       setDiffFullscreen(true);
     }
+    if (new URLSearchParams(location.search).get('view') === 'reviews') await selectReviewTab('external');
+    else void loadExternalReviews();
+    window.setInterval(() => { if (!document.hidden) void loadExternalReviews(); }, 60000);
     await loadInsights();
     const refreshMilliseconds = Math.max(2, Number(config.taskRefreshSeconds) || 5) * 1000;
     agentLogRefreshSeconds = Math.max(2, Number(config.agentLogRefreshSeconds) || 30);

@@ -19,7 +19,7 @@ function Export-WikiChatArtifacts {
     if(-not$policy-or-not[bool](Get-ChatProperty $policy 'enabled' $false)){return @()}
     $root=Join-Path $InputRoot 'chat-artifacts';[IO.Directory]::CreateDirectory((Join-Path $root 'media'))|Out-Null
     Assert-ChatPlainPath $root
-    $bindings=@(Get-ChatProperty $policy 'projects' @());$items=[Collections.Generic.List[object]]::new();$excluded=[Collections.Generic.List[object]]::new();$seen=@{}
+    $bindings=@(Get-ChatProperty $policy 'projects' @());$items=[Collections.Generic.List[object]]::new();$excluded=[Collections.Generic.List[object]]::new();$seen=@{};$matchedSessionCount=0
     $maxFileBytes=524288;$maxMediaBytes=8388608;$maxThreadBytes=2097152
     $sessions=@();foreach($folder in @('sessions','archived_sessions')){$sessionRoot=Join-Path $CodexHome $folder;if(Test-Path -LiteralPath $sessionRoot){$sessions+=@(Get-ChildItem -LiteralPath $sessionRoot -Filter '*.jsonl*' -File -Recurse|Where-Object{$_.Name-match'\.jsonl(\.zst)?$'})}}
     $archives=@($sessions|Where-Object{$_.Name.EndsWith('.zst')});if($archives.Count){
@@ -45,7 +45,7 @@ function Export-WikiChatArtifacts {
             $threadSource=[string](Get-ChatProperty $meta 'thread_source' 'user');$origin=Get-ChatProperty $meta 'source'
             if($threadSource-ne'user'-or($origin-and$origin.PSObject.Properties['subagent'])-or($origin-is[string]-and$origin-match'guardian|subagent')){continue}
             $matched=@($bindings|Where-Object{($thread-in@(Get-ChatProperty $_ 'threadIds' @()))-or @(@(Get-ChatProperty $_ 'workspaceRoots' @())|Where-Object{Test-ChatContained $cwd ([string]$_)}).Count})
-            if(-not$matched.Count){continue}
+            if(-not$matched.Count){continue};$matchedSessionCount++
             $finals=[Collections.Generic.List[object]]::new();$paths=[Collections.Generic.List[string]]::new();$threadBytes=0
             while($null-ne($line=$reader.ReadLine())){if($line.Length-gt4MB){$excluded.Add(@{threadId=$thread;reason='message-line-size-limit'});continue};try{$event=$line|ConvertFrom-Json}catch{continue}
                 if([string](Get-ChatProperty $event 'type')-ne'response_item'){continue};$payload=$event.payload
@@ -96,6 +96,8 @@ function Export-WikiChatArtifacts {
         }finally{$reader.Dispose()}
     }
     [IO.File]::WriteAllText((Join-Path $root 'exclusions.json'),(ConvertTo-Json -InputObject @($excluded) -Depth 10),[Text.UTF8Encoding]::new($false))
+    $diagnostics=[ordered]@{capturedAtUtc=[DateTime]::UtcNow.ToString('o');configuredProjectBindings=$bindings.Count;discoveredSessionFiles=$sessions.Count;matchedSessionFiles=$matchedSessionCount;publishedArtifacts=$items.Count;excludedArtifacts=$excluded.Count;exclusionsPath='exclusions.json'}
+    [IO.File]::WriteAllText((Join-Path $root 'diagnostics.json'),($diagnostics|ConvertTo-Json -Depth 10),[Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText((Join-Path $root 'artifact-index.json'),(ConvertTo-Json -InputObject @($items|Select-Object artifactId,projectId,threadId,title,sha256) -Depth 10),[Text.UTF8Encoding]::new($false))
     @($items)
 }

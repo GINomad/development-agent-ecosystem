@@ -1,6 +1,6 @@
 function Get-AzureCliPath {
     param([Parameter(Mandatory)] $Profile)
-    $path = Find-AgentExecutable -Names @('az.cmd', 'az.exe', 'az') -ConfiguredPath ([string]$Profile.cliPath)
+    $path = Find-AgentExecutable -Names @('az.cmd', 'az.exe', 'az') -ConfiguredPath (Get-AgentOptionalPropertyValue -InputObject $Profile -Name 'cliPath')
     if (-not $path) { throw "Azure CLI was not found for credential profile '$($Profile.id)'." }
     return $path
 }

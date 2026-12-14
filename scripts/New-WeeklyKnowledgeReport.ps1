@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
     [DateTime] $AsOf = (Get-Date),
+    [switch] $DueOnly,
     [string] $ConfigPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'config\agents.json'),
     [string] $CodexHome
 )
@@ -15,6 +16,24 @@ if (-not [bool]$policy.enabled) { return [pscustomobject]@{ Status='disabled' } 
 $taskHistoryRoot = Resolve-EcosystemPath -Value ([string]$config.knowledge.taskHistoryRoot) -Config $config -CodexHome $CodexHome
 $outputRoot = Resolve-EcosystemPath -Value ([string]$policy.outputRoot) -Config $config -CodexHome $CodexHome
 New-Item -ItemType Directory -Path $outputRoot -Force | Out-Null
+if ($DueOnly) {
+    $day = [int][Enum]::Parse([DayOfWeek],[string]$policy.dayOfWeek,$true)
+    $delta = (7 + [int]$AsOf.DayOfWeek - $day) % 7
+    $due = $AsOf.Date.AddDays(-$delta).Add([TimeSpan]::Parse([string]$policy.localTime))
+    if ($due -gt $AsOf) { $due = $due.AddDays(-7) }
+    $id = 'knowledge-weekly-' + $due.ToString('yyyyMMdd')
+    return Invoke-EcosystemFileLock -LockPath (Join-Path $outputRoot 'weekly.lock') -TimeoutSeconds 30 -Action {
+        $json = Join-Path $outputRoot "$id.json"
+        $html = Join-Path $outputRoot "$id.html"
+        if ((Test-Path -LiteralPath $json) -and (Test-Path -LiteralPath $html) -and (Get-Item -LiteralPath $html).Length -gt 0) {
+            try {
+                $saved = Get-Content -LiteralPath $json -Raw -Encoding UTF8 | ConvertFrom-Json
+                if ([datetime]$saved.period.endUtc -ge $due.ToUniversalTime()) { return [pscustomobject]@{Status='current';ReportId=$id} }
+            } catch { Write-Warning 'Rebuilding unreadable weekly report.' }
+        }
+        & (Join-Path $PSScriptRoot 'New-WeeklyKnowledgeReport.ps1') -AsOf $due -ConfigPath $ConfigPath -CodexHome $CodexHome
+    }
+}
 $periodEndUtc = $AsOf.ToUniversalTime()
 $periodStartUtc = $periodEndUtc.AddDays(-[int]$policy.lookbackDays)
 $learning = [Collections.Generic.List[object]]::new()

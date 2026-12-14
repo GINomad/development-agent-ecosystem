@@ -81,6 +81,21 @@ function ConvertTo-WorkspaceResult {
     param([Parameter(Mandatory)] $Manifest)
     [pscustomobject][ordered]@{ RepositoryId=[string]$Manifest.repositoryId; Path=[string]$Manifest.clonePath; Branch=[string]$Manifest.branch; BaseSha=[string]$Manifest.baseSha; Lifecycle=[string]$Manifest.lifecycle; CanonicalOrigin=[string]$Manifest.canonicalOrigin; RunId=[string]$Manifest.runId; LeaseId=[string]$Manifest.leaseId; ManifestPath=[string]$Manifest.manifestPath }
 }
+function Resolve-UnownedWorkspaceRecoveryPath {
+    param([Parameter(Mandatory)][string] $RequestedPath)
+
+    # Never delete or reuse an unexpected directory at the deterministic task
+    # path.  A stale clone from another owner is evidence.  Provision the new
+    # lease in a run-bound sibling and retain the original for diagnosis.
+    $candidate = [IO.Path]::GetFullPath($RequestedPath + '-recovery-' + $RunId)
+    $ordinal = 0
+    while (Test-Path -LiteralPath $candidate) {
+        $ordinal++
+        if ($ordinal -gt 20) { throw "Unable to allocate a recovery workspace beside '$RequestedPath'." }
+        $candidate = [IO.Path]::GetFullPath($RequestedPath + '-recovery-' + $RunId + '-' + $ordinal)
+    }
+    return $candidate
+}
 function Update-ProvisioningLeaseHeartbeat {
     # Provisioning is deliberately performed before the workflow process can
     # install its normal heartbeat callback.  Keep the admitted lease fresh at
@@ -126,9 +141,12 @@ do {
 try {
     $workspaceRoot = Resolve-EcosystemPath -Value ([string]$config.workflow.workspaceScheduling.workspaceRoot) -Config $config -CodexHome $CodexHome
     $results = [Collections.Generic.List[object]]::new()
-    $preservedBrokenClonePath = $null
     Update-ProvisioningLeaseHeartbeat
     foreach ($repositoryId in @($RepositoryIds | ForEach-Object { [string]$_ } | Select-Object -Unique)) {
+    # This evidence belongs to this repository only.  Do not let a released
+    # manifest for one repository alter the clone or fetch strategy for the
+    # next repository in a multi-repository task.
+    $preservedBrokenClonePath = $null
     $repository = @($config.repositories | Where-Object { [string]$_.id -eq $repositoryId -and [bool]$_.enabled }) | Select-Object -First 1
     if (-not $repository) { throw "Enabled repository '$repositoryId' was not found." }
     $manifestPath = Join-Path $taskRoot "workspaces\$repositoryId.json"
@@ -170,7 +188,12 @@ try {
         try { Get-Content -LiteralPath $candidatePath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $null }
     } | Where-Object { $_ -and [string]$_.taskId -ne $TaskId -and [string]$_.branch -eq $branch -and [string]$_.canonicalOrigin -eq [string]$repository.url -and [string]$_.lifecycle -notin @('released','cleaned') })
     if ($conflicts.Count) { throw "Remote branch '$branch' is already owned by task '$($conflicts[0].taskId)'." }
-    if (Test-Path -LiteralPath $clonePath) { throw "Workspace path already exists and is not owned by this task: $clonePath" }
+    $unownedWorkspacePath = $null
+    if (Test-Path -LiteralPath $clonePath) {
+        $unownedWorkspacePath = $clonePath
+        $clonePath = Resolve-UnownedWorkspaceRecoveryPath -RequestedPath $clonePath
+        Write-Warning "Workspace path already exists and is not owned by this task: $unownedWorkspacePath. Provisioning a new isolated recovery workspace: $clonePath"
+    }
     $cloneCreatedByThisRun = $false
     try {
         $baseBranch = if ($repository.PSObject.Properties['baseBranch'] -and -not [string]::IsNullOrWhiteSpace([string]$repository.baseBranch)) { [string]$repository.baseBranch } else { [string]$config.runtime.defaultBaseBranch }
@@ -216,7 +239,7 @@ try {
         $checkoutStart = $baseSha
         if ($preservedBrokenClonePath -and (Test-TaskWorkspaceGitRef -WorkingDirectory $clonePath -Reference "refs/remotes/origin/$branch")) { $checkoutStart = "origin/$branch" }
         Invoke-TaskWorkspaceGit -WorkingDirectory $clonePath -Arguments @('checkout','-B',$branch,$checkoutStart) | Out-Null
-        $manifest = [pscustomobject][ordered]@{ schemaVersion='2.0.0'; taskId=$TaskId; repositoryId=$repositoryId; clonePath=$clonePath; canonicalOrigin=$canonicalOrigin; cloneSource=$cloneSource; baseBranch=$baseBranch; baseSha=$baseSha; branch=$branch; lifecycle='provisioned'; runId=$RunId; leaseId=$LeaseId; createdAtUtc=[DateTime]::UtcNow.ToString('o'); updatedAtUtc=[DateTime]::UtcNow.ToString('o'); recoveredFromPath=if ($preservedBrokenClonePath) { $preservedBrokenClonePath } else { $null }; manifestPath=$manifestPath }
+        $manifest = [pscustomobject][ordered]@{ schemaVersion='2.0.0'; taskId=$TaskId; repositoryId=$repositoryId; clonePath=$clonePath; canonicalOrigin=$canonicalOrigin; cloneSource=$cloneSource; baseBranch=$baseBranch; baseSha=$baseSha; branch=$branch; lifecycle='provisioned'; runId=$RunId; leaseId=$LeaseId; createdAtUtc=[DateTime]::UtcNow.ToString('o'); updatedAtUtc=[DateTime]::UtcNow.ToString('o'); recoveredFromPath=if ($preservedBrokenClonePath) { $preservedBrokenClonePath } elseif ($unownedWorkspacePath) { $unownedWorkspacePath } else { $null }; manifestPath=$manifestPath }
         Write-WorkspaceManifestLocked -Path $manifestPath -Manifest $manifest
         $results.Add((ConvertTo-WorkspaceResult -Manifest $manifest))
     }

@@ -16,9 +16,10 @@ $dashboard = Join-Path $monitorRoot 'scripts\open_review_dashboard.ps1'
 $prLifecycle = Join-Path $PSScriptRoot 'Sync-ActiveTaskPullRequests.ps1'
 $continuationRecoveryHost = Join-Path $PSScriptRoot 'Start-AgentContinuationRecoveryHost.ps1'
 $weeklyKnowledgeReport = Join-Path $PSScriptRoot 'New-WeeklyKnowledgeReport.ps1'
-$wikiCurator = Join-Path $PSScriptRoot 'Invoke-WikiCurator.ps1'
+$wikiCurator = Join-Path $PSScriptRoot 'Invoke-ScheduledWiki.ps1'
 $dailyIncidentScan = Join-Path $PSScriptRoot 'Invoke-DailyHealthIncidentScan.ps1'
-$powerShellPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+$powerShellPath = (Get-Command pwsh.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+if (Test-Path -LiteralPath "$env:ProgramFiles\PowerShell\7\pwsh.exe") { $powerShellPath = "$env:ProgramFiles\PowerShell\7\pwsh.exe" }
 $wikiPowerShellPath = $powerShellPath
 if($Action -ne 'Rollback' -and $config.knowledge.wiki.PSObject.Properties['powershellExecutable'] -and -not [string]::IsNullOrWhiteSpace([string]$config.knowledge.wiki.powershellExecutable)) {
     $wikiPowerShellPath = Resolve-EcosystemPath -Value ([string]$config.knowledge.wiki.powershellExecutable) -Config $config -CodexHome $CodexHome
@@ -75,21 +76,21 @@ $nonInteractivePrincipal = New-ScheduledTaskPrincipal -UserId ([Security.Princip
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 4)
 $wikiSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 12) -MultipleInstances IgnoreNew
 $wikiOutputRoot = Resolve-EcosystemPath -Value ([string]$config.knowledge.wiki.outputRoot) -Config $config -CodexHome $CodexHome
-$wikiSettings.Enabled = [bool]$config.knowledge.wiki.enabled -and (Test-Path -LiteralPath (Join-Path $wikiOutputRoot 'current.json'))
+$wikiSettings.Enabled = [bool]$config.knowledge.wiki.enabled
 $backgroundPowerShellArguments = '-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass'
 $pollArguments = "$backgroundPowerShellArguments -File $quote$wrapper$quote -Mode Poll -ThrowOnFailure -ConfigPath $quote$ConfigPath$quote"
 $dailyArguments = "$backgroundPowerShellArguments -File $quote$wrapper$quote -Mode Daily -ThrowOnFailure -ConfigPath $quote$ConfigPath$quote"
 $dashboardArguments = "$backgroundPowerShellArguments -File $quote$dashboard$quote -Server -NoBrowser -DataRoot $quote$($sync.DataRoot)$quote"
 $prLifecycleArguments = "$backgroundPowerShellArguments -File $quote$prLifecycle$quote -ConfigPath $quote$ConfigPath$quote"
 $continuationArguments = "$backgroundPowerShellArguments -File $quote$continuationRecoveryHost$quote -ElevatedApproved -ConfigPath $quote$ConfigPath$quote"
-$weeklyKnowledgeArguments = "$backgroundPowerShellArguments -File $quote$weeklyKnowledgeReport$quote -ConfigPath $quote$ConfigPath$quote"
+$weeklyKnowledgeArguments = "$backgroundPowerShellArguments -File $quote$weeklyKnowledgeReport$quote -DueOnly -ConfigPath $quote$ConfigPath$quote"
 $wikiCuratorArguments = "$backgroundPowerShellArguments -File $quote$wikiCurator$quote -DueOnly -ConfigPath $quote$ConfigPath$quote"
 $pollAction = New-ScheduledTaskAction -Execute $powerShellPath -Argument $pollArguments
 $dailyAction = New-ScheduledTaskAction -Execute $powerShellPath -Argument $dailyArguments
 $dashboardAction = New-ScheduledTaskAction -Execute $powerShellPath -Argument $dashboardArguments
 $prLifecycleAction = New-ScheduledTaskAction -Execute $powerShellPath -Argument $prLifecycleArguments
 $continuationAction = New-ScheduledTaskAction -Execute $powerShellPath -Argument $continuationArguments
-$dailyHealthArguments = $backgroundPowerShellArguments + ' -File ' + $quote + $dailyIncidentScan + $quote + ' -Repair -ConfigPath ' + $quote + $ConfigPath + $quote
+$dailyHealthArguments = $backgroundPowerShellArguments + ' -File ' + $quote + $dailyIncidentScan + $quote + ' -Repair -ThrowOnFailure -ConfigPath ' + $quote + $ConfigPath + $quote
 $dailyHealthAction = New-ScheduledTaskAction -Execute $powerShellPath -Argument $dailyHealthArguments
 $weeklyKnowledgeAction = New-ScheduledTaskAction -Execute $powerShellPath -Argument $weeklyKnowledgeArguments
 $wikiCuratorAction = New-ScheduledTaskAction -Execute $wikiPowerShellPath -Argument $wikiCuratorArguments
@@ -103,12 +104,16 @@ $weeklyKnowledgeAt = [DateTime]::ParseExact([string]$config.knowledge.weeklyRepo
 $dailyHealthTrigger = New-ScheduledTaskTrigger -Daily -At ([string]$config.health.dailyIncidentScan.localTime)
 $weeklyKnowledgeTrigger = New-ScheduledTaskTrigger -Weekly -WeeksInterval 1 -DaysOfWeek $weeklyKnowledgeDay -At $weeklyKnowledgeAt
 $wikiCuratorTrigger = New-ScheduledTaskTrigger -Once -At ((Get-Date).Date.AddHours((Get-Date).Hour + 1)) -RepetitionInterval (New-TimeSpan -Hours 1)
+# Floating local boundaries follow the Windows time zone across DST changes.
+foreach ($calendarTrigger in @($weeklyKnowledgeTrigger,$dailyHealthTrigger,$dailyTrigger)) {
+    $calendarTrigger.StartBoundary = ([string]$calendarTrigger.StartBoundary) -replace '(Z|[+-]\d\d:\d\d)$',''
+}
 $dashboardSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
 $continuationSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
 
 $backupRoot = Join-Path (Get-EcosystemStateRoot -Config $config -CodexHome $CodexHome) 'scheduled-task-backup'
 New-Item -ItemType Directory -Path $backupRoot -Force | Out-Null
-foreach ($name in $legacyNames) {
+foreach ($name in @($legacyNames + $newNames)) {
     $task = Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
     if ($task) {
         $safeName = $name -replace '[^A-Za-z0-9.-]', '-'
@@ -125,7 +130,7 @@ try {
     Register-ScheduledTask -TaskName $newNames[4] -Action $continuationAction -Trigger $continuationTrigger -Settings $continuationSettings -Principal $maintenancePrincipal -Description 'Runs one hidden resident elevated recovery host; the recurring trigger is ignored while healthy and relaunches it after termination.' -Force | Out-Null
     Register-ScheduledTask -TaskName $newNames[5] -Action $weeklyKnowledgeAction -Trigger $weeklyKnowledgeTrigger -Settings $settings -Principal $nonInteractivePrincipal -Description 'Generates a Friday HTML report from verified Knowledge Keeper learning, decisions, and durable evidence without invoking AI.' -Force | Out-Null
     Register-ScheduledTask -TaskName $newNames[6] -Action $wikiCuratorAction -Trigger $wikiCuratorTrigger -Settings $wikiSettings -Principal $principal -Description 'Checks hourly and runs the configured Codex Wiki Curator once on Friday at 18:00 Europe/Kyiv, including DST changes.' -Force | Out-Null
-    Register-ScheduledTask -TaskName $newNames[7] -Action $dailyHealthAction -Trigger $dailyHealthTrigger -Settings $settings -Principal $maintenancePrincipal -Description 'Scans daily bounded failures and invokes Health Check only for incidents.' -Force | Out-Null
+    Register-ScheduledTask -TaskName $newNames[7] -Action $dailyHealthAction -Trigger $dailyHealthTrigger -Settings $settings -Principal $principal -Description 'Scans daily bounded failures and invokes Health Check only for incidents.' -Force | Out-Null
     foreach ($name in $newNames) {
         if (-not (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue)) { throw "New scheduled task '$name' was not registered." }
     }

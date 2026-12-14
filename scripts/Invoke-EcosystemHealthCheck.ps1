@@ -11,7 +11,8 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'AgentEcosystem.psm1') -Force
-if ([string]::IsNullOrWhiteSpace($ValidationOutputRoot)) {
+$generatedHealthRoot = [string]::IsNullOrWhiteSpace($ValidationOutputRoot)
+if ($generatedHealthRoot) {
     $ValidationOutputRoot = & (Join-Path $PSScriptRoot 'New-HealthValidationOutputRoot.ps1')
 }
 else {
@@ -75,7 +76,7 @@ try {
     }
 
     try {
-        $validation = @(& (Join-Path $PSScriptRoot 'Test-AgentEcosystem.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome -OutputRoot $ValidationOutputRoot)
+        $validation = @(& (Join-Path $PSScriptRoot 'Test-AgentEcosystem.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome -OutputRoot $ValidationOutputRoot -PreparedHealthRoot:$generatedHealthRoot)
         if ($validation.Count -ne 1 -or -not [bool]$validation[0].Passed) { throw 'Complete ecosystem validation did not return exactly one Passed=true result.' }
         Add-HealthCheck -Id 'ecosystem-validation' -Status passed -Summary "Complete ecosystem validation passed with $(@($validation.Checks).Count) checks."
     }
@@ -147,7 +148,8 @@ try {
                         $taskLaunchBundle = Get-Content -LiteralPath $bundlePath -Raw -Encoding UTF8 | ConvertFrom-Json
                         foreach ($file in @($taskLaunchBundle.agentFiles)) {
                             $filePath = [string]$file.path
-                            if (-not $filePath -or -not (Test-Path -LiteralPath $filePath -PathType Leaf)) { $taskLaunchBundleDrift.Add([pscustomobject]@{ path=$filePath; reason='missing' }); continue }
+                            if (-not $filePath -or -not [IO.Path]::GetFullPath($filePath).StartsWith($allowedBundlePrefix,[StringComparison]::OrdinalIgnoreCase) -or
+                                -not [IO.File]::Exists((ConvertTo-EcosystemIoPath -Path $filePath))) { $taskLaunchBundleDrift.Add([pscustomobject]@{ path=$filePath; reason='missing' }); continue }
                             if ((Get-EcosystemFileSha256 -Path $filePath) -ne [string]$file.sha256) { $taskLaunchBundleDrift.Add([pscustomobject]@{ path=$filePath; reason='hash-mismatch' }) }
                         }
                     }

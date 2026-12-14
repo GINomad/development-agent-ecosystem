@@ -477,60 +477,42 @@ try {
                 if ($request.HttpMethod -eq 'GET' -and $path -eq '/api/external-reviews') {
                     $monitorDataRoot = Resolve-EcosystemPath -Value ([string]$config.review.monitorDataRoot) -Config $config -CodexHome $CodexHome
                     $reviewRoot = [IO.Path]::GetFullPath((Join-Path $monitorDataRoot 'reports'))
-                    $promptRoot = Resolve-EcosystemPath -Value ([string]$config.review.generatedPromptRoot) -Config $config -CodexHome $CodexHome
-                    $contextPath = Join-Path $promptRoot 'active-pr-comments.json'
-                    $statePath = Join-Path $monitorDataRoot 'state.json'
-                    $pendingPath = Join-Path $monitorDataRoot 'pending-review-changes.json'
-                    $contextDocument = if (Test-Path -LiteralPath $contextPath -PathType Leaf) { try { Get-Content -LiteralPath $contextPath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $null } } else { $null }
-                    $monitorState = if (Test-Path -LiteralPath $statePath -PathType Leaf) { try { Get-Content -LiteralPath $statePath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $null } } else { $null }
-                    $pendingState = if (Test-Path -LiteralPath $pendingPath -PathType Leaf) { try { Get-Content -LiteralPath $pendingPath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $null } } else { $null }
-                    $savedPullRequests = Get-ObjectPropertyValue -Source $monitorState -Name 'pullRequests'
-                    $pendingItems = @((Get-ObjectPropertyValue -Source $pendingState -Name 'items'))
+                    $snapshot = Join-Path $monitorDataRoot 'active-assigned-reviews.json'
+                    $monitor = if (Test-Path -LiteralPath $snapshot -PathType Leaf) {
+                        Get-Content -LiteralPath $snapshot -Raw -Encoding UTF8 | ConvertFrom-Json
+                    }
                     $activePullRequests = [Collections.Generic.List[object]]::new()
-                    foreach ($pullRequest in @((Get-ObjectPropertyValue -Source $contextDocument -Name 'pullRequests'))) {
-                        if (-not $pullRequest) { continue }
-                        $key = [string](Get-ObjectPropertyValue -Source $pullRequest -Name 'key')
-                        $repositoryId = [string](Get-ObjectPropertyValue -Source $pullRequest -Name 'repositoryId')
-                        $pullRequestId = [string](Get-ObjectPropertyValue -Source $pullRequest -Name 'pullRequestId')
-                        $sourceCommit = [string](Get-ObjectPropertyValue -Source $pullRequest -Name 'sourceCommit')
-                        $content = [string](Get-ObjectPropertyValue -Source $pullRequest -Name 'content')
-                        $titleMatch = [regex]::Match($content, '(?m)^- Title:\s*(?<value>.+)$')
-                        $urlMatch = [regex]::Match($content, '(?m)^- URL:\s*(?<value>[^\r\n]+)')
-                        $repository = @($config.repositories | Where-Object { [string]$_.id -eq $repositoryId }) | Select-Object -First 1
-                        $savedProperty = if ($savedPullRequests) { $savedPullRequests.PSObject.Properties[$key] } else { $null }
-                        $saved = if ($savedProperty) { $savedProperty.Value } else { $null }
-                        $pending = @($pendingItems | Where-Object { [string](Get-ObjectPropertyValue -Source $_ -Name 'key') -eq $key }) | Select-Object -First 1
-                        $htmlInfo = $null
-                        $savedHtmlPath = [string](Get-ObjectPropertyValue -Source $saved -Name 'htmlPath')
-                        if (-not [string]::IsNullOrWhiteSpace($savedHtmlPath)) {
-                            $resolvedHtmlPath = [IO.Path]::GetFullPath($savedHtmlPath)
-                            if ([IO.Path]::GetDirectoryName($resolvedHtmlPath) -eq $reviewRoot -and (Test-Path -LiteralPath $resolvedHtmlPath -PathType Leaf)) { $htmlInfo = Get-Item -LiteralPath $resolvedHtmlPath }
+                    foreach ($pr in @(Get-ObjectPropertyValue $monitor 'reviews')) {
+                        if (-not $pr) { continue }
+                        $repoId = [string]$pr.repositoryId
+                        $repo = $config.repositories | Where-Object { $_.enabled -and $_.id -eq $repoId } | Select-Object -First 1
+                        if (-not $repo) { continue }
+                        $reportUrl = $null
+                        $html = [string](Get-ObjectPropertyValue $pr 'htmlPath')
+                        if ($html -and [IO.Path]::IsPathRooted($html) -and [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($html)) -eq $reviewRoot -and
+                            $html.EndsWith('.html') -and (Test-Path -LiteralPath $html -PathType Leaf)) {
+                            $reportUrl = '/external-review-report/' + [Uri]::EscapeDataString([IO.Path]::GetFileName($html))
                         }
-                        if (-not $htmlInfo -and (Test-Path -LiteralPath $reviewRoot -PathType Container)) {
-                            $reportPattern = '^' + [regex]::Escape($repositoryId) + '-pr-' + [regex]::Escape($pullRequestId) + '-.*\.html$'
-                            $htmlInfo = Get-ChildItem -LiteralPath $reviewRoot -Filter '*.html' -File | Where-Object { $_.Name -match $reportPattern } | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
-                        }
-                        $savedSourceCommit = [string](Get-ObjectPropertyValue -Source $saved -Name 'sourceCommit')
-                        $pendingStatus = [string](Get-ObjectPropertyValue -Source $pending -Name 'status')
-                        $reviewStatus = if ($htmlInfo -and $savedSourceCommit -eq $sourceCommit) { 'reviewed' } elseif (-not [string]::IsNullOrWhiteSpace($pendingStatus)) { $pendingStatus } else { 'awaiting-review' }
-                        $activePullRequests.Add([pscustomobject][ordered]@{
-                            key = $key
-                            repositoryId = $repositoryId
-                            repositoryName = if ($repository) { [string]$repository.repository } else { $repositoryId }
-                            provider = [string](Get-ObjectPropertyValue -Source $pullRequest -Name 'provider')
-                            pullRequestId = $pullRequestId
-                            title = if ($titleMatch.Success) { $titleMatch.Groups['value'].Value.Trim() } else { 'Untitled pull request' }
-                            pullRequestUrl = if ($urlMatch.Success) { $urlMatch.Groups['value'].Value.Trim() } else { '' }
-                            sourceCommit = $sourceCommit
-                            reviewStatus = $reviewStatus
-                            reportName = if ($htmlInfo) { $htmlInfo.Name } else { $null }
-                            reportUrl = if ($htmlInfo) { '/external-review-report/' + [Uri]::EscapeDataString($htmlInfo.Name) } else { $null }
-                            reportUpdatedAtUtc = if ($htmlInfo) { $htmlInfo.LastWriteTimeUtc.ToString('o') } else { $null }
+                        $activePullRequests.Add([pscustomobject]@{
+                            repositoryId=$repoId; repositoryName=[string]$repo.repository; provider=[string]$pr.provider
+                            pullRequestId=[string]$pr.pullRequestId; title=[string]$pr.title; author=[string](Get-ObjectPropertyValue $pr 'author')
+                            pullRequestUrl=[string]$pr.url; sourceCommit=[string](Get-ObjectPropertyValue $pr 'sourceCommit')
+                            reviewStatus=[string]$pr.reviewState; reportUrl=$reportUrl
                         })
                     }
-                    $generatedAtUtc = [string](Get-ObjectPropertyValue -Source $contextDocument -Name 'generatedAtUtc')
-                    if ([string]::IsNullOrWhiteSpace($generatedAtUtc)) { $generatedAtUtc = [DateTime]::UtcNow.ToString('o') }
-                    Send-Json -Response $response -Value @{ activePullRequests=@($activePullRequests); generatedAtUtc=$generatedAtUtc; lifecycleIndexPath=(Join-Path $stateRoot 'pr-lifecycle-index.json') }
+                    $lastRuns = foreach ($mode in @('daily','poll')) {
+                        $resultFile = Join-Path $stateRoot "health/scheduled-review-$mode.json"
+                        if (Test-Path -LiteralPath $resultFile) {
+                            $run = Get-Content -LiteralPath $resultFile -Raw -Encoding UTF8 | ConvertFrom-Json
+                            [pscustomobject]@{mode=$mode;status=$run.status;at=$run.checkedAtUtc;summary=Get-ObjectPropertyValue (Get-ObjectPropertyValue $run 'error') 'summary'}
+                        }
+                    }
+                    Send-Json -Response $response -Value @{
+                        activePullRequests=$activePullRequests.ToArray(); generatedAtUtc=Get-ObjectPropertyValue $monitor 'generatedAtUtc'
+                        status=if($monitor){$monitor.status}else{'not-yet-scanned'}
+                        errors=@(Get-ObjectPropertyValue $monitor 'errors' | Where-Object { $_ })
+                        runs=@($lastRuns); intervalMinutes=[int]$config.operation.automate.pollIntervalMinutes
+                    }
                     continue
                 }
                 if ($request.HttpMethod -eq 'GET' -and $path -match '^/api/external-reviews/([^/]+)$') {

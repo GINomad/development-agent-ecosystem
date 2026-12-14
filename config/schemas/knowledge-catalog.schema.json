@@ -167,6 +167,9 @@
           "provenance": {
             "type": "array",
             "minItems": 1
+          },
+          "chatEvidence": {
+            "type": ["object", "null"]
           }
         }
       }

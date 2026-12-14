@@ -139,6 +139,7 @@ foreach ($taskPath in $taskPaths) {
         continue
     }
     $candidateTaskId = Split-Path -Leaf (Split-Path -Parent $taskPath)
+    try {
     $plan = Invoke-EcosystemFileLock -LockPath "$coordinatorPath.lock" -TimeoutSeconds ([int]$config.workflow.workspaceScheduling.lockTimeoutSeconds) -Action {
         Get-WorkspaceCleanupPlan -CandidateTaskId $candidateTaskId -CandidateTaskPath $taskPath
     }
@@ -178,5 +179,14 @@ foreach ($taskPath in $taskPaths) {
         [pscustomobject]@{ TaskId=$candidateTaskId; Status='cleaned'; Targets=@($revalidatedPlan.Targets); Removed=@($removed); Reason='task-finally-closed' }
     }
     $results.Add($result)
+    } catch {
+        if ($TaskId) { throw }
+        $results.Add([pscustomobject]@{TaskId=$candidateTaskId;Status='failed';Targets=@();Removed=@();Reason=$_.Exception.Message})
+    }
+}
+$cleanupErrors = @($results | Where-Object Status -eq 'failed')
+if ($cleanupErrors.Count) {
+    $details = @($cleanupErrors | ForEach-Object { "$($_.TaskId) - $($_.Reason)" })
+    throw ('Workspace cleanup incomplete. ' + ($details -join ' | '))
 }
 return @($results)

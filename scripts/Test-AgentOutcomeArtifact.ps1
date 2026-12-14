@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory)][string] $ArtifactName,
     [Parameter(Mandatory)][string] $Path,
     [Parameter(Mandatory)][string] $TaskRoot,
+    [switch] $ValidatePublication,
     [string] $ConfigPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'config\agents.json'),
     [string] $CodexHome
 )
@@ -195,6 +196,27 @@ if ($ArtifactName -eq 'knowledge-update.json') {
                 foreach ($field in @('repositoryId','path','revision')) { if ([string]::IsNullOrWhiteSpace([string]$binding.$field)) { throw 'Knowledge source bindings must be non-empty.' } }
             }
             Assert-RequiredProperties -Document $entry.revalidation -Names @('lastVerifiedAtUtc','triggers') -Label 'Knowledge revalidation'
+            $chatMarkers = @(@([string]$entry.source) + @($entry.discussionIds) + @($entry.evidence) | Where-Object { [string]$_ -match '(?i)(^chat-|chat|conversation|correspondence)' })
+            $chatEvidence = if ($entry.PSObject.Properties['chatEvidence']) { $entry.chatEvidence } else { $null }
+            if ($chatEvidence) {
+                Assert-RequiredProperties -Document $chatEvidence -Names @('artifactId','threadId','artifactSha256','artifactPath','sourceUrl','confirmationType','confirmationEvidenceId','confirmedAtUtc','confirmedBy') -Label 'Knowledge chat evidence'
+                if ([string]$chatEvidence.artifactId -notmatch '^chat-[a-f0-9]{24}$' -or [string]$chatEvidence.threadId -notmatch '^[a-f0-9-]{36}$' -or [string]$chatEvidence.artifactSha256 -notmatch '^[a-f0-9]{64}$') { throw 'Knowledge chat evidence requires immutable artifact, thread, and content identities.' }
+                if ([string]$chatEvidence.artifactPath -notmatch '^chat-evidence/chat-[a-f0-9]{24}\.json$' -or [string]$chatEvidence.artifactPath -notmatch [regex]::Escape([string]$chatEvidence.artifactId)) { throw 'Knowledge chat evidence requires a task-local artifact receipt for the declared chat artifact.' }
+                if ([string]$chatEvidence.sourceUrl -ne ('codex://threads/'+[string]$chatEvidence.threadId) -or [string]$chatEvidence.confirmationType -notin @('confirmed-by-user','confirmed-by-owner','corroborated-by-source') -or [string]::IsNullOrWhiteSpace([string]$chatEvidence.confirmationEvidenceId) -or [string]::IsNullOrWhiteSpace([string]$chatEvidence.confirmedBy)) { throw 'Knowledge chat evidence requires the canonical Codex thread link and accountable confirmation.' }
+                $confirmedAt = [DateTimeOffset]::MinValue
+                if (-not [DateTimeOffset]::TryParse([string]$chatEvidence.confirmedAtUtc,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::AssumeUniversal,[ref]$confirmedAt)) { throw 'Knowledge chat evidence requires a valid confirmation timestamp.' }
+                $taskPath=Join-Path $TaskRoot 'task.json';if(-not(Test-Path -LiteralPath $taskPath -PathType Leaf)){throw 'Knowledge chat evidence requires the task project binding.'}
+                $task=Get-Content -LiteralPath $taskPath -Raw -Encoding UTF8|ConvertFrom-Json
+                $receiptPath=[IO.Path]::GetFullPath((Join-Path $TaskRoot ([string]$chatEvidence.artifactPath)));$taskAbsolute=[IO.Path]::GetFullPath($TaskRoot).TrimEnd('\','/')
+                if(-not$receiptPath.StartsWith($taskAbsolute+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)-or-not(Test-Path -LiteralPath $receiptPath -PathType Leaf)){throw 'Knowledge chat evidence receipt is missing or escapes the task.'}
+                $receipt=Get-Content -LiteralPath $receiptPath -Raw -Encoding UTF8|ConvertFrom-Json
+                $hash=[Security.Cryptography.SHA256]::Create();try{$textHash=([BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes([string]$receipt.text)))).Replace('-','').ToLowerInvariant()}finally{$hash.Dispose()}
+                if([string]$receipt.artifactId-ne[string]$chatEvidence.artifactId-or[string]$receipt.threadId-ne[string]$chatEvidence.threadId-or[string]$receipt.sha256-ne[string]$chatEvidence.artifactSha256-or$textHash-ne[string]$chatEvidence.artifactSha256-or[string]$receipt.projectId-ne[string]$task.projectId-or[string]$receipt.projectBinding.kind-ne'configured-project-chat-scope'){throw 'Knowledge chat evidence receipt does not match the project, immutable artifact identity, or content hash.'}
+                $ledgerPath=Join-Path $TaskRoot 'task-ledger.jsonl';$confirmation=@();if(Test-Path -LiteralPath $ledgerPath){$confirmation=@(Get-Content -LiteralPath $ledgerPath -Encoding UTF8|Where-Object{$_.Trim()}|ForEach-Object{$_|ConvertFrom-Json}|Where-Object{[string]$_.eventId-eq[string]$chatEvidence.confirmationEvidenceId-and[string]$_.type-in@('user-comment','question-resolved','review-decision')})}
+                if($confirmation.Count-ne1-or[string]$confirmation[0].actor-ne[string]$chatEvidence.confirmedBy){throw 'Knowledge chat evidence confirmation is not bound to the declared accountable event author.'}
+                $confirmationEvidence=@($confirmation[0].evidence);if(($confirmationEvidence-notcontains('chat-artifact:'+[string]$chatEvidence.artifactId))-or($confirmationEvidence-notcontains('chat-thread:'+[string]$chatEvidence.threadId))){throw 'Knowledge chat evidence confirmation does not identify the immutable artifact and thread.'}
+            }
+            if ([string]$entry.status -eq 'verified' -and $chatMarkers.Count -and -not $chatEvidence) { throw 'Verified knowledge derived from a chat or correspondence requires immutable chat evidence and an accountable confirmation.' }
         }
     }
     $eligible = @(Get-EligibleKnowledgeEntries -Knowledge $knowledge -Label 'knowledge-update.json')
@@ -220,6 +242,24 @@ if ($ArtifactName -eq 'task-summary.json') {
     $machineIds = @($summary.knowledgeUpdates | ForEach-Object { [string]$_ })
     if (@($machineIds | Where-Object { [string]::IsNullOrWhiteSpace($_) }).Count) { throw 'task-summary.json knowledgeUpdates contains an empty ID.' }
     $knowledgePath = Join-Path $TaskRoot 'knowledge-update.json'
+    if (-not $ValidatePublication) {
+        $summaryDigest=Get-EcosystemFileSha256 -Path $Path
+        $ledger=Join-Path $TaskRoot 'task-ledger.jsonl'
+        $history=Join-Path $TaskRoot "summary-history/$summaryDigest"
+        if ((Test-Path -LiteralPath $ledger) -and (Test-Path -LiteralPath $history)) {
+            foreach ($line in [IO.File]::ReadLines($ledger)) {
+                if (-not $line.Contains("task-summary-sha256:$summaryDigest")) { continue }
+                $event=$line|ConvertFrom-Json
+                if ($event.actor -ne 'knowledge_keeper' -or $event.type -ne 'agent-result' -or @($event.evidence) -notcontains "task-summary-sha256:$summaryDigest") { continue }
+                $binding=@($event.evidence | Where-Object { $_ -match '^knowledge-update-sha256:[a-f0-9]{64}$' })
+                if ($binding.Count -ne 1) { continue }
+                $digest=$binding[0].Split(':')[1]
+                $knowledgePath=Join-Path $history "$digest.json"
+                if ((Get-EcosystemFileSha256 -Path $knowledgePath) -ne $digest) { throw 'Published knowledge snapshot hash mismatch.' }
+                break
+            }
+        }
+    }
     if (-not (Test-Path -LiteralPath $knowledgePath -PathType Leaf)) { throw 'task-summary.json requires knowledge-update.json for documentation verification.' }
     $knowledge = Get-Content -LiteralPath $knowledgePath -Raw -Encoding UTF8 | ConvertFrom-Json
     $eligible = @(Get-EligibleKnowledgeEntries -Knowledge $knowledge -Label 'task-summary.json')

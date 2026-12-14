@@ -725,3 +725,6 @@ details.task-workspace-summary[open] > summary { margin-bottom: 12px; }
   #reviewDiffDialog .review-diff-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   #reviewDiffDialog .review-diff-files { max-height: 24vh; }
 }
+
+.review-run-health { display:grid; gap:4px; margin:8px 0 16px; font-size:.85rem; overflow-wrap:anywhere; }
+.review-run-health.has-warning { border-left:3px solid #d88a26; padding:8px 12px; background:rgba(216,138,38,.09); }
