@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-fA-F]{7,64}$')][string] $SourceCommit,
     [string[]] $KnowledgePath = @(),
     [switch] $AutoSelectVerified,
+    [string[]] $ChangedFiles = @(),
     [string] $RelationNote,
     [string] $OutputPath,
     [string] $ConfigPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'config\agents.json'),
@@ -14,6 +15,10 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'AgentEcosystem.psm1') -Force
+if (-not $PSBoundParameters.ContainsKey('ConfigPath')) {
+    $localConfig=Join-Path (Split-Path -Parent $PSScriptRoot) 'config/agents.local.json'
+    if (Test-Path -LiteralPath $localConfig -PathType Leaf) { $ConfigPath=$localConfig }
+}
 $config = Get-EcosystemConfig -ConfigPath $ConfigPath -CodexHome $CodexHome
 $repository = @($config.repositories | Where-Object { [string]$_.id -eq $RepositoryId }) | Select-Object -First 1
 if (-not $repository -or [string]$repository.provider -eq 'local-git') { throw "A configured remote repository is required: $RepositoryId" }
@@ -52,9 +57,25 @@ if ($AutoSelectVerified) {
     $catalogPath = Join-Path $catalogRoot 'index.json'
     if (-not (Test-Path -LiteralPath $catalogPath -PathType Leaf)) { throw "Knowledge catalog is missing: $catalogPath" }
     $catalog = Get-Content -LiteralPath $catalogPath -Raw -Encoding UTF8 | ConvertFrom-Json
-    $projectEntries = @($catalog.entries | Where-Object {
+    # A project can contain unrelated services. Use paths only as lookup keys,
+    # never as local files. Keep shared rules and explicit multi-repository bindings.
+    $paths=@{}
+    foreach ($file in $ChangedFiles) { if ($file) { $paths[$file.Replace('\','/')]=1 } }
+    $rank=@{}
+    $eligible = @($catalog.entries | Where-Object {
         [string]$_.status -eq 'verified' -and [string]$_.projectId -in @([string]$project.id, 'global') -and [string]$_.freshness -notin @('source-missing','superseded')
-    } | Sort-Object updatedAtUtc -Descending)
+    })
+    $projectEntries = @(foreach ($entry in $eligible) {
+        $bindings=@(if ($entry.PSObject.Properties['sourceBindings']) {
+            $entry.sourceBindings | Where-Object { $_ -and $_.PSObject.Properties['repositoryId'] -and $_.repositoryId }
+        })
+        $local=@($bindings | Where-Object { $_.repositoryId -eq $RepositoryId })
+        if ($bindings.Count -and -not $local.Count -and $entry.projectId -ne 'global') { continue }
+        $matched=@($local | Where-Object { $_.PSObject.Properties['path'] -and $_.path -and $paths.ContainsKey(([string]$_.path).Replace('\','/')) })
+        $rank[$entry.recordPath]=if ($matched.Count) { 2 } elseif ($local.Count) { 1 } else { 0 }
+        $entry
+    })
+    $projectEntries=@($projectEntries | Sort-Object @{Expression={ $rank[$_.recordPath] };Descending=$true},@{Expression='updatedAtUtc';Descending=$true},recordPath)
     if (-not $projectEntries.Count) {
         return [pscustomobject]@{ Path=$null; SourceCount=0; SourceBytes=0; Status='no-applicable-knowledge' }
     }
