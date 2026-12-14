@@ -109,6 +109,28 @@ $workflowSource = Get-Content -LiteralPath (Join-Path $root 'scripts\Start-Devel
 if ($workflowSource -notmatch 'allowManualClosureHandoff' -or $workflowSource -notmatch 'ManualTargetedResumeAuthorizationPath') {
     throw 'Workflow does not retain the explicit manual-closure handoff or one-time Reviewer resume gate.'
 }
+# Execute the actual host's outer and inner continuation gates under strict mode.
+# Replace only the dispatch with a marker so this test cannot start a real workflow.
+$gateStart=$workflowSource.IndexOf('    if (-not $SkipChainContinuation -and -not $preservedPartialKnowledgeGate')
+$gateEnd=$workflowSource.IndexOf('$continuationStartedAtUtc=', $gateStart)
+if ($gateStart -lt 0 -or $gateEnd -lt $gateStart) { throw 'Continuation gate not found.' }
+$gate=[scriptblock]::Create($workflowSource.Substring($gateStart,$gateEnd-$gateStart)+'return $true } }; return $false')
+$gateRoot=Join-Path $runRoot 'host-gates'
+New-Item -ItemType Directory -Force $gateRoot|Out-Null
+& {
+    Set-StrictMode -Version Latest
+    $task=@{TaskRoot=$gateRoot}
+    $config=@{workflow=@{automaticContinuation=@{enabled=$true}}}
+    $SkipChainContinuation=$false
+    $preservedPartialKnowledgeGate=$false
+    foreach($case in @(@('requirements_analyst','','completed',$true),@('orchestrator','knowledge-update-pending','completed',$true),@('knowledge_keeper','knowledge-update-pending','completed',$false),@('orchestrator','completed','completed',$false),@('developer','knowledge-update-pending','completed',$false),@('requirements_analyst','','failed',$false))){
+        $executedAgentId=$TargetAgentId=$case[0]
+        $fixture=@{agentStatuses=@{$executedAgentId=@{status=$case[2]}}}
+        if($case[1]){$fixture.closure=@{kind='manual';status=$case[1]}}
+        [IO.File]::WriteAllText((Join-Path $gateRoot 'task.json'),($fixture|ConvertTo-Json -Depth 6))
+        if((& $gate) -ne $case[3]){throw "Incorrect host continuation decision for $case"}
+    }
+}
 $provisionSource = Get-Content -LiteralPath (Join-Path $root 'scripts\Provision-TaskWorkspace.ps1') -Raw -Encoding UTF8
 if ($provisionSource -notmatch 'Resolve-UnownedWorkspaceRecoveryPath' -or $provisionSource -notmatch 'Provisioning a new isolated recovery workspace') {
     throw 'Workspace provisioning does not preserve an unowned path before allocating a recovery clone.'
