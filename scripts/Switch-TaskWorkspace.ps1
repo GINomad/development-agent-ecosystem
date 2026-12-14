@@ -125,6 +125,12 @@ $admission = Invoke-EcosystemFileLock -LockPath "$coordinatorPath.lock" -Timeout
     }
     $queueCreatedAtUtc = if ($task.PSObject.Properties['createdAtUtc']) { [string]$task.createdAtUtc } else { [DateTime]::UtcNow.ToString('o') }
     $queueEntry = [pscustomobject][ordered]@{ taskId=$TaskId; runId=$RunId; createdAtUtc=$queueCreatedAtUtc; queuedAtUtc=[DateTime]::UtcNow.ToString('o') }
+    # A recovery tick may enqueue the same task while capacity is full.
+    # Preserve the verified binding on that retry. The runner revalidates it.
+    if (-not $ReviewResumeInstruction -and $task.status -eq 'queued') {
+        $prior=@($coordinator.queuedTasks | Where-Object { $_.taskId -eq $TaskId -and $_.PSObject.Properties['reviewResumeInstruction'] } | Select-Object -First 1)
+        if ($prior.Count) { $ReviewResumeInstruction=[string]$prior[0].reviewResumeInstruction }
+    }
     if ($ReviewResumeInstruction) { $queueEntry | Add-Member -NotePropertyName reviewResumeInstruction -NotePropertyValue $ReviewResumeInstruction }
     $persistQueued = {
         $coordinator.queuedTasks = @($coordinator.queuedTasks | Where-Object { [string]$_.taskId -ne $TaskId }) + @($queueEntry)

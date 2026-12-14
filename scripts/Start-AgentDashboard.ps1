@@ -161,6 +161,12 @@ function Start-ScriptRunspace {
     # Core cmdlets used by workflow scripts must be initialized explicitly in the long-lived host runspace.
     $null = $runner.AddCommand('Import-Module').AddParameter('Name', 'Microsoft.PowerShell.Utility').AddParameter('ErrorAction', 'Stop').AddStatement()
     $null = $runner.AddCommand($ScriptPath)
+    # A single runspace can serve successive queued tasks. Track the current
+    # owner so stop and review actions cannot target a previous workflow.
+    $owner=[hashtable]::Synchronized(@{taskId=$TaskId})
+    if ([IO.Path]::GetFileName($ScriptPath) -eq 'Start-DevelopmentWorkflow.ps1') {
+        $null=$runner.AddParameter('DashboardOwner',$owner)
+    }
     foreach ($key in $Parameters.Keys) {
         $value = $Parameters[$key]
         if ($null -eq $value -or ([string]$value).Length -eq 0) { continue }
@@ -171,7 +177,8 @@ function Start-ScriptRunspace {
     }
     try { $async = $runner.BeginInvoke() }
     catch { $runner.Dispose(); throw }
-    $run = [pscustomobject][ordered]@{ runId=$runId; taskId=$TaskId; startedAtUtc=[DateTime]::UtcNow.ToString('o'); PowerShell=$runner; Async=$async }
+    $run = [pscustomobject][ordered]@{ runId=$runId; owner=$owner; initialTaskId=$TaskId; startedAtUtc=[DateTime]::UtcNow.ToString('o'); PowerShell=$runner; Async=$async }
+    $run | Add-Member -MemberType ScriptProperty -Name taskId -Value { $this.owner.taskId }
     $scriptRuns.Add($run)
     return $run
 }
@@ -188,7 +195,7 @@ function Clear-CompletedScriptRunspaces {
             $status = 'failed'
             $diagnostic = (($run.PowerShell.Streams.Error | ForEach-Object { $_.ToString() }) -join [Environment]::NewLine)
         }
-        $record = [ordered]@{ type='dashboard-runspace-completed'; runId=$run.runId; taskId=$run.taskId; startedAtUtc=$run.startedAtUtc; completedAtUtc=[DateTime]::UtcNow.ToString('o'); status=$status; diagnostic=$diagnostic } | ConvertTo-Json -Compress
+        $record = [ordered]@{ type='dashboard-runspace-completed'; runId=$run.runId; taskId=$run.taskId; initialTaskId=$run.initialTaskId; startedAtUtc=$run.startedAtUtc; completedAtUtc=[DateTime]::UtcNow.ToString('o'); status=$status; diagnostic=$diagnostic } | ConvertTo-Json -Compress
         [IO.File]::AppendAllText($runspaceLogPath, $record + [Environment]::NewLine, (New-Object Text.UTF8Encoding($false)))
         if ($status -eq 'failed' -and -not [string]::IsNullOrWhiteSpace([string]$run.taskId)) {
             $boundedDiagnostic = if ($diagnostic.Length -gt 2000) { $diagnostic.Substring(0, 2000) + ' [truncated]' } else { $diagnostic }

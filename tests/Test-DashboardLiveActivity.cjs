@@ -45,6 +45,7 @@ async function sessionRecovery() {
 async function concurrentAnalyticsAndActivity() {
   const pending = [];
   const analyticsRenders = [];
+  const vaultRenders = [];
   const logRenders = [];
   const elements = new Map();
   const element = id => {
@@ -53,6 +54,7 @@ async function concurrentAnalyticsAndActivity() {
   };
   const context = vm.createContext({
     projectPicker: { value: 'planning-space' }, configuredProjects: [{ id: 'lss', name: 'LSS' }],
+    linkedReads: null, loadVaultStatus: () => vaultRenders.push(context.linkedReads),
     insightsRequestInFlight: false, insightsReloadPending: false,
     selectedTaskId: 'task', selectedAgentId: 'developer',
     agentLogRequestInFlight: false, agentLogController: null, agentLogRequestKey: '',
@@ -75,9 +77,10 @@ async function concurrentAnalyticsAndActivity() {
   assert.equal(pending.length, 3, 'A project switch must trigger a fresh request');
   assert.deepEqual(analyticsRenders, [], 'Old project data must not render under a new selection');
   assert.match(pending[2].url, /projectId=lss/);
-  pending[2].resolve({ analytics: { projectId: 'lss' }, generatedAtUtc: 'now' });
+  pending[2].resolve({ analytics: { projectId: 'lss', knowledgeUsage: { obsidianLinkedReads: 4 } }, generatedAtUtc: 'now' });
   await flush();
   assert.deepEqual(analyticsRenders, ['lss']);
+  assert.deepEqual(vaultRenders, [4], 'Only the current project should refresh linked reads');
   assert.match(element('#insightsScope').textContent, /LSS/);
 }
 
