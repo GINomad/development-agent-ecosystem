@@ -14,7 +14,16 @@ $policy=$config.health.dailyIncidentScan
 if(-not [bool]$policy.enabled){return [pscustomobject]@{status='disabled';incidentCount=0;reportPath=$null;repairs=@()}}
 
 $stateRoot=Get-EcosystemStateRoot -Config $config -CodexHome $CodexHome
-$after=[DateTime]::UtcNow.AddHours(-[int]$policy.lookbackHours)
+$scanStarted=[DateTime]::UtcNow
+$after=$scanStarted.AddHours(-[int]$policy.lookbackHours)
+$previousHeartbeat=Join-Path $stateRoot 'health\daily-incident-heartbeat.json'
+if(Test-Path -LiteralPath $previousHeartbeat -PathType Leaf){
+    try {
+        $prior=Get-Content -LiteralPath $previousHeartbeat -Raw -Encoding UTF8 | ConvertFrom-Json
+        $last=([datetime]$prior.checkedAtUtc).ToUniversalTime()
+        if($last -lt $after){$after=if($last -gt $scanStarted.AddDays(-7)){$last}else{$scanStarted.AddDays(-7)}}
+    } catch { Write-Warning 'Unreadable prior heartbeat. Using configured lookback.' }
+}
 $incidents=[Collections.Generic.List[object]]::new()
 $patterns='(?i)\b(failed|exception|error|quota|rate[- ]?limit|limit reached|capacity|too many requests|mcp.*fail)\b'
 function Protect-IncidentText([string]$Text){
@@ -135,15 +144,26 @@ $healthRoot=Join-Path $stateRoot 'health'
 foreach($healthResultName in @('continuation-recovery-result.json','scheduled-review-poll.json','scheduled-review-daily.json','scheduled-review-manual.json')){
     $healthResultPath=Join-Path $healthRoot $healthResultName
     if(-not (Test-Path -LiteralPath $healthResultPath -PathType Leaf) -or (Get-Item -LiteralPath $healthResultPath).LastWriteTimeUtc -lt $after){continue}
-    try {
-        $healthResult=Get-Content -LiteralPath $healthResultPath -Raw -Encoding UTF8|ConvertFrom-Json
-        if([string]$healthResult.status -notin @('healthy','ok','completed','no-incidents')){
-            $detail=@([string]$healthResult.status,[string]$healthResult.summary,[string]$healthResult.error.summary,(@($healthResult.errors|ForEach-Object{[string]$_.message})-join ' '))-join ' '
-            $incidents.Add([pscustomobject]@{taskId=$null;log=$healthResultName;updatedAtUtc=(Get-Item -LiteralPath $healthResultPath).LastWriteTimeUtc.ToString('o');evidence=@(New-IncidentEvidence 'scheduled-health' $healthResultName $detail)})
-        }
-    } catch {
-        $incidents.Add([pscustomobject]@{taskId=$null;log=$healthResultName;updatedAtUtc=(Get-Item -LiteralPath $healthResultPath).LastWriteTimeUtc.ToString('o');evidence=@(New-IncidentEvidence 'scheduled-health' 'invalid-json' 'Scheduled health result could not be parsed.')})
+    $healthFile=Get-Item -LiteralPath $healthResultPath
+    $eventType=$healthResultName
+    try { $healthResult=Get-Content -LiteralPath $healthResultPath -Raw -Encoding UTF8 | ConvertFrom-Json }
+    catch {
+        $healthResult=$null
+        $eventType='invalid-json'
+        $detail="Invalid JSON in $healthResultName"
     }
+    if($eventType -ne 'invalid-json'){
+        $status=[string](Get-EnvelopeProperty $healthResult 'status')
+        if($status -in @('healthy','ok','completed','no-incidents','succeeded')){continue}
+        if(-not $status){$status='missing-status'}
+        $detail=@(
+            $status
+            Get-EnvelopeProperty $healthResult 'summary'
+            Get-EnvelopeProperty (Get-EnvelopeProperty $healthResult 'error') 'summary'
+            foreach($issue in @(Get-EnvelopeProperty $healthResult 'errors')){Get-EnvelopeProperty $issue 'message'}
+        ) -join ' '
+    }
+    $incidents.Add([pscustomobject]@{taskId=$null;log=$healthResultName;updatedAtUtc=$healthFile.LastWriteTimeUtc.ToString('o');evidence=@(New-IncidentEvidence 'scheduled-health' $eventType $detail)})
 }
 foreach($taskDir in @(Get-ChildItem -LiteralPath $tasksRoot -Directory -ErrorAction SilentlyContinue)){
     foreach($log in @(Get-ChildItem -LiteralPath $taskDir.FullName -File -ErrorAction SilentlyContinue|Where-Object{
@@ -218,7 +238,7 @@ $reportRoot=Join-Path $stateRoot 'health'
 New-Item -ItemType Directory -Path $reportRoot -Force|Out-Null
 $reportPath=Join-Path $reportRoot ('daily-incident-scan-'+[DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss')+'.json')
 $report=[ordered]@{
-    schemaVersion='1.0.0';startedAtUtc=[DateTime]::UtcNow.ToString('o');lookbackHours=[int]$policy.lookbackHours
+    schemaVersion='1.0.0';startedAtUtc=$scanStarted.ToString('o');lookbackHours=[Math]::Round(($scanStarted-$after).TotalHours,2)
     status='incidents-found';scanStatus='completed';healthStatus=if(@($repairs|Where-Object{[string]$_.kind -eq 'deterministic-health' -and [string]$_.status -eq 'unhealthy'}).Count){'unhealthy'}elseif(@($repairs|Where-Object{[string]$_.kind -eq 'deterministic-health'}).Count){'observed'}else{'not-evaluated'}
     repairStatus=if(@($repairs|Where-Object{[string]$_.status -eq 'failed'}).Count){'failed'}elseif(@($repairs|Where-Object{[string]$_.status -in @('repaired','already-repaired')}).Count){'repaired'}elseif($Repair){'not-applicable'}else{'not-requested'}
     incidents=@($incidents);repairs=@($repairs)

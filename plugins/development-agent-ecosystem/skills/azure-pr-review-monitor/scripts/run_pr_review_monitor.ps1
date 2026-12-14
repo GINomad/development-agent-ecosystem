@@ -10,6 +10,7 @@ param(
     [ValidateRange(0, 250)][int] $ManualMaxFilesPerReview = 0,
     [ValidateRange(0, 1000000)][int] $ManualMaxDiffCharacters = 0,
     [string] $PendingChangesPath,
+    [object[]] $DiscoveryErrors = @(),
     [string] $RepositoryId,
     [string] $DataRoot = (Join-Path $env:LOCALAPPDATA 'Codex\azure-pr-review-monitor')
 )
@@ -31,6 +32,7 @@ $DispositionsPath = Join-Path $DataRoot 'finding-dispositions.json'
 $DashboardPath = Join-Path $PSScriptRoot 'open_review_dashboard.ps1'
 $ReviewSkillsRoot = Join-Path $DataRoot 'review-skills'
 $ReviewPromptsRoot = Join-Path $DataRoot 'review-prompts'
+$ActiveAssignedReviewsPath = Join-Path $DataRoot 'active-assigned-reviews.json'
 
 function Get-ReviewInstructionBundle {
     param([object[]] $SkillRoots, [object[]] $PromptRoots)
@@ -185,7 +187,7 @@ function Test-AuthorFilter {
 }
 
 function Remove-ClosedPullRequestResults {
-    param([hashtable] $PullRequestState, [object[]] $ActivePullRequests, $Config, [switch] $PreviewOnly)
+    param([hashtable] $PullRequestState, [object[]] $ActivePullRequests, [string[]] $SurveyedRepositoryIds, $Config, [switch] $PreviewOnly)
     $activeKeys = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($pr in @($ActivePullRequests)) { if ($pr) { [void]$activeKeys.Add("$($pr.provider)/$($pr.repositoryConfigId)/$($pr.pullRequestId)") } }
     $cleaned = [Collections.Generic.List[object]]::new()
@@ -194,6 +196,7 @@ function Remove-ClosedPullRequestResults {
         $saved = $PullRequestState[$stateKey]; if (-not $saved -or -not $saved.pullRequestId) { continue }
         $repository = Get-RepositoryConfigForState -Config $Config -Saved $saved
         if (-not $repository) { Write-Warning "Cannot map saved PR '$stateKey' to a configured repository; cleanup skipped."; continue }
+        if ([string]$repository.id -notin @($SurveyedRepositoryIds)) { Write-Warning "Repository '$($repository.id)' was not completely surveyed; cleanup skipped."; continue }
         try { $status = Get-ProviderPullRequestStatus -Repository $repository -Profile (Get-AgentCredentialProfile -Config $Config -Repository $repository) -PullRequestId ([int]$saved.pullRequestId) }
         catch { Write-Warning "Unable to check PR $($saved.pullRequestId) for cleanup: $($_.Exception.Message)"; continue }
         if ($status -notin @('completed', 'abandoned', 'closed', 'merged')) { continue }
@@ -219,6 +222,12 @@ function Remove-ClosedPullRequestResults {
 function Show-Notification {
     param([string] $Title, [string] $Message)
     try {
+        if ($PSVersionTable.PSEdition -eq 'Core') {
+            # WinRT toast projection is available in Windows PowerShell, not in .NET Core.
+            & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -WindowStyle Hidden -File (Join-Path $PSScriptRoot 'show_review_notification.ps1') -Title $Title -Message $Message
+            if ($LASTEXITCODE -ne 0) { Write-Warning 'Windows toast unavailable. See Agent Desk.' }
+            return
+        }
         $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
         $xml.LoadXml("<toast><visual><binding template='ToastGeneric'><text>$([Security.SecurityElement]::Escape($Title))</text><text>$([Security.SecurityElement]::Escape($Message))</text></binding></visual></toast>")
         [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Microsoft.WindowsPowerShell').Show((New-Object Windows.UI.Notifications.ToastNotification $xml))
@@ -226,8 +235,56 @@ function Show-Notification {
     catch { Write-Warning "Unable to show Windows notification: $($_.Exception.Message)" }
 }
 
+function Get-SafeReviewError {
+    param([AllowNull()][string] $Message)
+    $value = [string]$Message
+    $value = $value -replace '(?i)(authorization\s*[:=]\s*["'']?bearer\s+)[^\s,"'']+', '$1[redacted]'
+    $value = $value -replace '(?i)(token|password|secret|api[_-]?key)\s*[:=]\s*["'']?[^\s,"'']+', '$1=[redacted]'
+    $value = $value -replace '[\r\n]+', ' '
+    if ($value.Length -gt 480) { $value = $value.Substring(0, 480) }
+    return $value
+}
+
+function Write-ActiveAssignedReviews {
+    param([object[]] $Eligible, [hashtable] $PullRequestState, [object[]] $Failures)
+    $reviews = foreach ($entry in @($Eligible | Sort-Object { $_.PullRequest.provider }, { $_.Repository.id }, { $_.PullRequest.pullRequestId })) {
+        $repository = $entry.Repository; $pr = $entry.PullRequest
+        $key = "$($pr.provider)/$($pr.repositoryConfigId)/$($pr.pullRequestId)"
+        $saved = $PullRequestState[$key]
+        $hasCurrentReport = $saved -and [string]::Equals([string]$saved.version, [string]$pr.version, [StringComparison]::OrdinalIgnoreCase) -and [string]::Equals([string]$saved.sourceCommit, [string]$pr.sourceCommit, [StringComparison]::OrdinalIgnoreCase)
+        [ordered]@{
+            key = $key
+            repositoryId = [string]$repository.id
+            provider = [string]$pr.provider
+            pullRequestId = [int]$pr.pullRequestId
+            title = [string]$pr.title
+            url = [string]$pr.url
+            author = [string]$pr.authorLogin
+            sourceRef = [string]$pr.sourceBranch
+            targetRef = [string]$pr.targetBranch
+            sourceCommit = [string]$pr.sourceCommit
+            updatedAtUtc = if ($saved -and $saved.reviewedAtUtc) { [string]$saved.reviewedAtUtc } else { '' }
+            assignedReviewer = [string]$repository.reviewer
+            reviewState = if ($hasCurrentReport) { 'reviewed' } else { 'pending' }
+            lastReviewAtUtc = if ($hasCurrentReport) { [string]$saved.reviewedAtUtc } else { '' }
+            findingsPath = if ($hasCurrentReport) { [string]$saved.findingsPath } else { '' }
+            htmlPath = if ($hasCurrentReport) { [string]$saved.htmlPath } else { '' }
+        }
+    }
+    $errors = foreach ($failure in @($Failures)) {
+        [ordered]@{ repositoryId=[string]$failure.Repository.id; message=(Get-SafeReviewError -Message ([string]$failure.Error)) }
+    }
+    $document = [ordered]@{ schemaVersion='1.0.0'; generatedAtUtc=[DateTime]::UtcNow.ToString('o'); status=if(@($errors).Count){'degraded'}else{'ok'}; reviews=@($reviews); errors=@($errors) }
+    $temporary = "$ActiveAssignedReviewsPath.tmp"
+    [IO.File]::WriteAllText($temporary, (($document | ConvertTo-Json -Depth 8) + [Environment]::NewLine), (New-Object Text.UTF8Encoding($false)))
+    Move-Item -LiteralPath $temporary -Destination $ActiveAssignedReviewsPath -Force
+}
+
 $config = Read-AgentConfig -Path $ConfigPath -Migrate
 Assert-AgentConfig -Config $config
+$ecosystemRoot = $PSScriptRoot
+while ($ecosystemRoot -and -not (Test-Path -LiteralPath (Join-Path $ecosystemRoot 'config\agents.json') -PathType Leaf)) { $parent = Split-Path -Parent $ecosystemRoot; if ($parent -eq $ecosystemRoot) { $ecosystemRoot = $null } else { $ecosystemRoot = $parent } }
+if (-not $ecosystemRoot) { throw 'PR review monitor requires the canonical ecosystem configuration root.' }
 if ($config.review.mcp.mode -eq 'allowlist') { throw 'Review monitor MCP allowlist mode is not supported without a bound session transport; review is denied.' }
 if (($ManualMaxFilesPerReview -gt 0 -or $ManualMaxDiffCharacters -gt 0) -and $Mode -ne 'Manual') { throw 'Manual review limit overrides are permitted only in Manual mode.' }
 if ($PullRequestId -gt 0 -and $Mode -ne 'Manual') { throw 'PullRequestId selection is permitted only in Manual mode.' }
@@ -247,9 +304,6 @@ if ($PullRequestContextPath -and (Test-Path -LiteralPath $PullRequestContextPath
 }
 $verifiedContextByKey = @{}
 if ($VerifiedContextPath) {
-    $ecosystemRoot = $PSScriptRoot
-    while ($ecosystemRoot -and -not (Test-Path -LiteralPath (Join-Path $ecosystemRoot 'config\agents.json') -PathType Leaf)) { $parent = Split-Path -Parent $ecosystemRoot; if ($parent -eq $ecosystemRoot) { $ecosystemRoot = $null } else { $ecosystemRoot = $parent } }
-    if (-not $ecosystemRoot) { throw 'Verified review context requires the canonical ecosystem configuration root.' }
     $verifiedContext = & (Join-Path $PSScriptRoot 'assert_verified_review_context.ps1') -Path $VerifiedContextPath -EcosystemRoot $ecosystemRoot
     $verifiedContextByKey[[string]$verifiedContext.key] = $verifiedContext
 }
@@ -266,6 +320,11 @@ try {
     catch [IO.IOException] { Write-Output 'Another PR monitor instance is already running.'; exit 0 }
     $state = Read-State -Config $config
     $allActive = [Collections.Generic.List[object]]::new(); $eligible = [Collections.Generic.List[object]]::new(); $failed = [Collections.Generic.List[object]]::new()
+    $surveyedRepositoryIds = [Collections.Generic.List[string]]::new()
+    foreach ($discoveryError in @($DiscoveryErrors)) {
+        $repository = @($repositories | Where-Object { [string]$_.id -eq [string]$discoveryError.repositoryId } | Select-Object -First 1)
+        if ($repository.Count) { $failed.Add([pscustomobject]@{ Repository=$repository[0]; PullRequest=$null; Error=[string]$discoveryError.message }) }
+    }
     foreach ($repository in $repositories) {
         try {
             $profile = Get-AgentCredentialProfile -Config $config -Repository $repository
@@ -273,6 +332,7 @@ try {
                 $allActive.Add($pr)
                 if (Test-AuthorFilter -Repository $repository -PullRequest $pr -ExcludeSelf ([bool]$config.review.excludeSelfAuthored)) { $eligible.Add([pscustomobject]@{ Repository=$repository; Profile=$profile; PullRequest=$pr }) }
             }
+            $surveyedRepositoryIds.Add([string]$repository.id)
         }
         catch { $failed.Add([pscustomobject]@{ Repository=$repository; PullRequest=$null; Error=$_.Exception.Message }) }
     }
@@ -281,7 +341,8 @@ try {
         if ($selectedEligible.Count -ne 1) { throw "Active eligible pull request '$PullRequestId' was not found for the selected repository scope." }
         $eligible = [Collections.Generic.List[object]]::new(); $eligible.Add($selectedEligible[0])
     }
-    $closed = @(Remove-ClosedPullRequestResults -PullRequestState $state -ActivePullRequests @($allActive) -Config $config -PreviewOnly:$DryRun)
+    Write-ActiveAssignedReviews -Eligible @($eligible) -PullRequestState $state -Failures @($failed)
+    $closed = @(Remove-ClosedPullRequestResults -PullRequestState $state -ActivePullRequests @($allActive) -SurveyedRepositoryIds @($surveyedRepositoryIds) -Config $config -PreviewOnly:$DryRun)
     $reviewed = [Collections.Generic.List[object]]::new(); $unchanged = 0
     foreach ($entry in $eligible) {
         $repository = $entry.Repository; $profile = $entry.Profile; $pr = $entry.PullRequest
@@ -306,6 +367,17 @@ try {
             $discussionContext = if ($discussionByKey.ContainsKey($stateKey)) { [string]$discussionByKey[$stateKey] } else { 'No active discussion context was supplied for this pull request.' }
             $verifiedContext = if ($verifiedContextByKey.ContainsKey($stateKey)) { $verifiedContextByKey[$stateKey] } else { $null }
             if ($VerifiedContextPath -and -not $verifiedContext) { throw "Verified review context has no entry for PR $($pr.pullRequestId)." }
+            if (-not $verifiedContext) {
+                $contextRoot = Join-Path $DataRoot 'review-context-packs'
+                $contextPath = Join-Path $contextRoot ("$($repository.id)-pr-$($pr.pullRequestId)-$($pr.sourceCommit.Substring(0,7)).json")
+                New-Item -ItemType Directory -Force -Path $contextRoot | Out-Null
+                $selection = & (Join-Path $ecosystemRoot 'scripts\New-PrReviewContextPack.ps1') -RepositoryId ([string]$repository.id) -PullRequestId ([int]$pr.pullRequestId) -SourceCommit ([string]$pr.sourceCommit) -AutoSelectVerified -OutputPath $contextPath
+                if ($selection.SourceCount -eq 0 -and $selection.Status -eq 'no-applicable-knowledge') {
+                    Write-Warning "No applicable verified knowledge for $stateKey. Reviewing the patch without knowledge."
+                } else {
+                    $verifiedContext = & (Join-Path $PSScriptRoot 'assert_verified_review_context.ps1') -Path $contextPath -EcosystemRoot $ecosystemRoot -ExpectedKey $stateKey
+                }
+            }
             if ($verifiedContext -and -not [string]::Equals([string]$verifiedContext.sourceCommit, [string]$pr.sourceCommit, [StringComparison]::OrdinalIgnoreCase)) { throw "Verified review context source commit does not match PR $($pr.pullRequestId)." }
             $verifiedContextText = if ($verifiedContext) { [string]$verifiedContext.content } else { 'No verified ecosystem context was supplied for this pull request.' }
             $prompt = @"
@@ -383,6 +455,7 @@ $patch
         $pendingOutput = [ordered]@{ updatedAtUtc=[DateTime]::UtcNow.ToString('o'); items=@($pendingByKey.Values | Sort-Object key) }
         [IO.File]::WriteAllText($PendingChangesPath, ($pendingOutput | ConvertTo-Json -Depth 8) + [Environment]::NewLine, (New-Object Text.UTF8Encoding($false)))
     }
+    Write-ActiveAssignedReviews -Eligible @($eligible) -PullRequestState $state -Failures @($failed)
     $summary = [Collections.Generic.List[string]]::new(); $summary.Add('# PR review summary'); $summary.Add('')
     $summary.Add("- Run: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')"); $summary.Add("- Mode: $Mode"); $summary.Add("- Enabled repositories: $($repositories.Count)"); $summary.Add("- Eligible active PRs: $($eligible.Count)"); $summary.Add("- Reviewed or pending in dry run: $($reviewed.Count)"); $summary.Add("- Unchanged: $unchanged"); $summary.Add("- Failed: $($failed.Count)"); $summary.Add("- Pending AI review or human intervention: $($pendingByKey.Count)"); $summary.Add("- Closed PRs cleaned: $(@($closed | Where-Object { -not $_.PreviewOnly }).Count)"); $summary.Add("- Review instruction files loaded: $($reviewInstructions.Sources.Count)")
     foreach ($pending in @($pendingByKey.Values | Sort-Object key)) { $summary.Add(''); $summary.Add("## Pending: $($pending.key)"); $summary.Add(''); $summary.Add("- Status: $($pending.status)"); $summary.Add("- Detected: $($pending.detectedAtUtc)"); $summary.Add("- Attempts: $($pending.attempts)"); if ($pending.lastError) { $summary.Add("- Last error: $($pending.lastError)") } }
@@ -391,6 +464,7 @@ $patch
     foreach ($item in $failed) { $identity=if($item.PullRequest){"$($item.PullRequest.provider) PR $($item.PullRequest.pullRequestId)"}else{"repository $($item.Repository.id)"}; $summary.Add(''); $summary.Add("## Failed: $identity"); $summary.Add(''); $summary.Add($item.Error) }
     $summary | Set-Content -LiteralPath $LatestSummaryPath -Encoding UTF8; Write-Output ($summary -join [Environment]::NewLine)
     if (-not $DryRun -and ($reviewed.Count -or $failed.Count)) { Show-Notification -Title 'Codex PR review' -Message "$($reviewed.Count) reviewed, $($failed.Count) failed. $LatestSummaryPath" }
-    if ($failed.Count) { exit 1 }
+    if ($failed.Count) { throw "PR monitor recorded $($failed.Count) failure(s). See active-assigned-reviews.json." }
+    $global:LASTEXITCODE = 0
 }
 finally { if ($lockStream) { $lockStream.Dispose() } }

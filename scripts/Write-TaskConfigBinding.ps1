@@ -23,7 +23,7 @@ $workspaceRoots = [ordered]@{}
 foreach ($repositoryId in $repositoryIds) {
     $repository = @($config.repositories | Where-Object { [string]$_.id -eq $repositoryId -and $_.enabled }) | Select-Object -First 1
     if (-not $repository) { throw "Task '$TaskId' repository '$repositoryId' is not enabled by the selected configuration." }
-    $workspaceRoots[$repositoryId] = [IO.Path]::GetFullPath(([Environment]::ExpandEnvironmentVariables([string]$repository.localWorkspace) -replace '/', [IO.Path]::DirectorySeparatorChar))
+    $workspaceRoots[$repositoryId] = Resolve-EcosystemPath -Value ([string]$repository.localWorkspace) -Config $config -CodexHome $CodexHome
 }
 $binding = [ordered]@{
     schemaVersion = 1

@@ -20,20 +20,33 @@ New-Item -ItemType Directory -Path $stateRoot -Force | Out-Null
 New-Item -ItemType Directory -Path $healthRoot -Force | Out-Null
 $cycleErrors = [Collections.Generic.List[object]]::new()
 
+$repeatedErrors = @{}
 function Write-RecoveryHostError {
     param(
         [Parameter(Mandatory)][string] $Component,
         [Parameter(Mandatory)][Management.Automation.ErrorRecord] $ErrorRecord
     )
 
+    $now = [DateTime]::UtcNow
+    $message = $ErrorRecord.Exception.Message
+    $previous = $repeatedErrors[$Component]
+    if (-not $previous -or $previous.message -ne $message) {
+        $previous = @{ message=$message; count=0; first=$now; logged=[DateTime]::MinValue }
+        $repeatedErrors[$Component] = $previous
+    }
+    $previous.count++
+    $cycleErrors.Add([pscustomobject]@{component=$Component; message=$message; repeatCount=$previous.count; firstSeenUtc=$previous.first.ToString('o')})
+    if (($now - $previous.logged).TotalMinutes -lt 60) { return }
+    $previous.logged=$now
     $record = [ordered]@{
+        repeatCount = $previous.count
         timestampUtc = [DateTime]::UtcNow.ToString('o')
         type = 'continuation-recovery-host-error'
         component = $Component
         message = $ErrorRecord.Exception.Message
     } | ConvertTo-Json -Compress
     [IO.File]::AppendAllText($hostLogPath, $record + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
-    $cycleErrors.Add([pscustomobject]@{ component=$Component; message=$ErrorRecord.Exception.Message })
+
 }
 
 function Write-RecoveryHostResult {
@@ -88,6 +101,9 @@ try {
         }
         catch {
             Write-RecoveryHostError -Component 'config-reload' -ErrorRecord $_
+        }
+        foreach ($component in @($repeatedErrors.Keys)) {
+            if (-not @($cycleErrors | Where-Object component -eq $component).Count) { $repeatedErrors.Remove($component) }
         }
         Write-RecoveryHostResult -ContinuationRepairStatus $continuationRepairStatus -WorkspaceCleanupStatus $workspaceCleanupStatus
 

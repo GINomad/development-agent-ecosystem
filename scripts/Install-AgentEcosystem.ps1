@@ -1,9 +1,11 @@
+#Requires -Version 7.0
 [CmdletBinding()]
 param(
     [string] $ConfigPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'config\agents.json'),
     [string] $CodexHome,
     [switch] $MigrateScheduledTasks,
     [switch] $SkipPlugin,
+    [switch] $SkipObsidian,
     [switch] $ConfirmMcpRegistration,
     [switch] $InteractiveProviderSetup,
     [switch] $ChatOnly,
@@ -51,8 +53,11 @@ if($InteractiveProviderSetup){
     }
 }
 
-$knowledge = & (Join-Path $PSScriptRoot 'Import-InitialKnowledge.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome
+$knowledge = @(foreach ($project in @($config.projects | Where-Object enabled)) {
+    & (Join-Path $PSScriptRoot 'Import-InitialKnowledge.ps1') -ProjectId $project.id -ConfigPath $ConfigPath -CodexHome $CodexHome
+})
 $codexSelected=@($config.agents|Where-Object{[string]$_.provider -eq 'codex'}).Count -gt 0
+$catalog = & (Join-Path $PSScriptRoot 'Update-KnowledgeCatalog.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome
 $agents = if($codexSelected){& (Join-Path $PSScriptRoot 'Sync-AgentDefinitions.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome -Install}else{[pscustomobject]@{Installed=$false;OutputDirectory=$null;AgentFiles=@();Reason='No agent is assigned to Codex.'}}
 $review = & (Join-Path $PSScriptRoot 'Sync-ReviewMonitorConfig.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome
 $mcpHealth = & (Join-Path $PSScriptRoot 'Test-McpServerHealth.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome
@@ -99,6 +104,10 @@ if (-not $SkipPlugin -and $codexSelected) {
     }
 }
 
+$obsidian = $null
+if (-not $SkipObsidian) {
+    $obsidian = & (Join-Path $PSScriptRoot 'Install-Obsidian.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome
+}
 $scheduleResult = $null
 if ($MigrateScheduledTasks) {
     $scheduleResult = & (Join-Path $PSScriptRoot 'Install-EcosystemScheduledTasks.ps1') -Action Install -ConfigPath $ConfigPath -CodexHome $CodexHome
@@ -109,11 +118,13 @@ if ($MigrateScheduledTasks) {
     RepositoryRoot = $root
     AgentInstallRoot = $agents.OutputDirectory
     Knowledge = $knowledge
+    Catalog = $catalog
     Review = $review
     McpHealth = $mcpHealth
     RegisteredMcp = $registeredMcp
     Tests = $tests
     Plugin = $pluginResult
     Schedule = $scheduleResult
-    DashboardCommand = "powershell -ExecutionPolicy Bypass -File `"$(Join-Path $PSScriptRoot 'Start-AgentDashboard.ps1')`""
+    Obsidian = $obsidian
+    DashboardCommand = "pwsh -ExecutionPolicy Bypass -File `"$(Join-Path $PSScriptRoot 'Start-AgentDashboard.ps1')`""
 }

@@ -1,6 +1,6 @@
 function Get-GitHubCliPath {
     param([Parameter(Mandatory)] $Profile)
-    $path = Find-AgentExecutable -Names @('gh.exe', 'gh') -ConfiguredPath ([string]$Profile.cliPath)
+    $path = Find-AgentExecutable -Names @('gh.exe', 'gh') -ConfiguredPath (Get-AgentOptionalPropertyValue -InputObject $Profile -Name 'cliPath')
     if (-not $path) { throw "GitHub CLI was not found for credential profile '$($Profile.id)'. Install it with: winget install --id GitHub.cli" }
     return $path
 }

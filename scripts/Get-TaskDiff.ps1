@@ -4,6 +4,7 @@ param(
     [string] $RepositoryId,
     [string] $FilePath,
     [switch] $IndexOnly,
+    [switch] $SnapshotPatches,
     [ValidateSet('reviewed-commit','all-task-changes')][string] $Scope = 'all-task-changes',
     [string] $ConfigPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'config\agents.json'),
     [string] $CodexHome
@@ -61,12 +62,17 @@ function Invoke-GitText {
     $previousErrorActionPreference = $ErrorActionPreference
     try {
         $ErrorActionPreference = 'Continue'
-        $output = @(& git -C $Workspace @Arguments 2>&1 | ForEach-Object { [string]$_ })
+        # stderr warnings are not part of NUL-delimited name-status or numstat.
+        $diagnostics = [Collections.Generic.List[string]]::new()
+        $output = @(& git -C $Workspace @Arguments 2>&1 | ForEach-Object {
+            if ($_ -is [Management.Automation.ErrorRecord]) { $diagnostics.Add($_.ToString()) }
+            else { [string]$_ }
+        })
         $exitCode = [int]$LASTEXITCODE
     }
     finally { $ErrorActionPreference = $previousErrorActionPreference }
     if ($exitCode -notin $AllowedExitCodes) {
-        $diagnostic = ($output | Select-Object -Last 8) -join [Environment]::NewLine
+        $diagnostic = ((@($output) + $diagnostics.ToArray()) | Select-Object -Last 8) -join [Environment]::NewLine
         throw ("Git command failed with exit code {0} in '{1}': git {2}{3}{4}" -f $exitCode,$Workspace,($Arguments -join ' '),[Environment]::NewLine,$diagnostic)
     }
     return @($output)
@@ -175,6 +181,11 @@ function Get-RepositoryDiffState {
         $oldPath = $null
         if ($status -match '^[RC]') { $oldPath = $path; $i++; $path = $records[$i] }
         $fields = $stats[$path]
+        if ($null -eq $fields -or $fields.Count -ne 3 -or
+            ($fields[0] -ne '-' -and $fields[0] -notmatch '^[0-9]+$') -or
+            ($fields[1] -ne '-' -and $fields[1] -notmatch '^[0-9]+$')) {
+            throw "Incomplete Git statistics for '$path'. Workspace preservation stopped."
+        }
         $binary = $null -ne $fields -and $fields[0] -eq '-'
         $additions = if ($fields -and -not $binary) { [int]$fields[0] } else { 0 }
         $deletions = if ($fields -and -not $binary) { [int]$fields[1] } else { 0 }
@@ -282,6 +293,14 @@ if ([string]::IsNullOrWhiteSpace($FilePath)) {
     $remainingBytes = 2MB
     $remainingFiles = 64
     foreach ($state in $repositories) {
+        if ($SnapshotPatches) {
+            # Resolve the full Git index once per scope, not once per file.
+            $state.patches = @(foreach ($entry in $state.files) {
+                $part = Get-FilePatch -RepositoryState $state -File $entry
+                [pscustomobject]@{path=$entry.path;file=$part.File;patch=$part.Patch;length=$part.Length;truncated=$part.Truncated}
+            })
+            continue
+        }
         if ($IndexOnly) { break }
         # Read ordinary tracked patches together on small reviews. Other paths use the same file reader as before.
         $batch = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
@@ -330,6 +349,7 @@ if ([string]::IsNullOrWhiteSpace($FilePath)) {
                 scope = $_.scope
                 revisionSource = $_.revisionSource
                 files = @($_.files)
+                patches = if ($SnapshotPatches) { ,@($_.patches) } else { $null }
             }
         })
     }

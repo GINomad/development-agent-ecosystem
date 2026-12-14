@@ -76,12 +76,25 @@ elseif ($ParentReviewQuestionId) {
 $eventParameters = @{ TaskId=$TaskId; Actor=$Author; Type='user-comment'; Summary=$commentText; Artifact=$taskPath; ConfigPath=$ConfigPath; CodexHome=$CodexHome }
 if ($TargetAgentId) { $eventParameters.TargetAgentId = $TargetAgentId }
 $commentEvidence = [Collections.Generic.List[string]]::new()
+$chatConfirmation=$null
+if($CommentKind-eq'instruction'){
+    $match=[regex]::Match($commentText,'(?im)^\s*(?:Confirm knowledge:|Подтверждаю знание[: ]*)\s*(?<url>codex://threads/(?<thread>[a-f0-9-]{36}))\s+(?<artifact>chat-[a-f0-9]{24})\s*$')
+    if($match.Success){$chatConfirmation=[pscustomobject]@{sourceUrl=$match.Groups['url'].Value;threadId=$match.Groups['thread'].Value;artifactId=$match.Groups['artifact'].Value};$commentEvidence.Add('chat-artifact:'+$chatConfirmation.artifactId);$commentEvidence.Add('chat-thread:'+$chatConfirmation.threadId)}
+}
 if ($QuestionId) { $commentEvidence.Add($QuestionId) }
 if ($ReviewFindingId) { $commentEvidence.Add("review-finding:$ReviewFindingId") }
 if ($ParentReviewQuestionId) { $commentEvidence.Add("parent-review-question:$ParentReviewQuestionId") }
 if ($RequestId) { $commentEvidence.Add("comment-request:$RequestId") }
 if ($commentEvidence.Count) { $eventParameters.Evidence = @($commentEvidence) }
 $event = & (Join-Path $PSScriptRoot 'Add-TaskEvent.ps1') @eventParameters
+if($chatConfirmation){
+    $wikiRoot=Resolve-EcosystemPath -Value ([string]$config.knowledge.wiki.outputRoot) -Config $config -CodexHome $CodexHome
+    $pointerPath=Join-Path $wikiRoot 'current.json';if(-not(Test-Path -LiteralPath $pointerPath -PathType Leaf)){throw 'Published Wiki generation is required to confirm chat knowledge.'}
+    $pointer=Get-Content -LiteralPath $pointerPath -Raw -Encoding UTF8|ConvertFrom-Json;$pageRoot=Join-Path $wikiRoot ([string]$pointer.generation+'/pages')
+    $page=@(Get-ChildItem -LiteralPath $pageRoot -Filter '*.json' -File|Where-Object{try{$doc=Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8|ConvertFrom-Json;@($doc.artifacts|Where-Object{[string]$_.artifactId-eq$chatConfirmation.artifactId}).Count}catch{$false}}|Select-Object -First 1)
+    if($page.Count-ne1){throw 'The requested chat artifact is not present in the published Wiki pages.'}
+    & (Join-Path $PSScriptRoot 'Import-ChatKnowledgeEvidence.ps1') -TaskId $TaskId -ArtifactPath $page[0].FullName -ArtifactId $chatConfirmation.artifactId -SourceUrl $chatConfirmation.sourceUrl -ConfirmationType confirmed-by-user -ConfirmationEvidenceId ([string]$event.eventId) -ConfirmedBy $Author -ConfigPath $ConfigPath -CodexHome $CodexHome|Out-Null
+}
 $reviewQuestionEvent = $null
 if ($CommentKind -eq 'review-question') {
     $reviewQuestionEvidence = [Collections.Generic.List[string]]::new()

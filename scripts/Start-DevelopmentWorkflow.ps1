@@ -16,6 +16,9 @@ param(
     [ValidatePattern('^[a-z][a-z0-9_]*$')][string] $TargetAgentId,
     [switch] $ElevatedApproved,
     [switch] $HealthRecoveryRetry,
+    # One-time receipt emitted by Start-OwnerAuthorizedTargetedResume.  This
+    # permits only the explicitly approved Reviewer exception below.
+    [string] $ManualTargetedResumeAuthorizationPath,
     [switch] $ContinueChain,
     [switch] $SkipChainContinuation,
     [switch] $PrepareOnly,
@@ -128,6 +131,7 @@ function Test-CurrentPartialKnowledgePublication {
 
 
 $config = Get-EcosystemConfig -ConfigPath $ConfigPath -CodexHome $CodexHome
+$manualTargetedResumeException = [bool]$ManualTargetedResumeAuthorizationPath
 $continuationInProgress = $false
 if ([bool]$config.runtime.elevatedFallback.useByDefault) { $ElevatedApproved = $true }
 if ($TargetAgentId -and -not @($config.agents | Where-Object { [string]$_.id -eq $TargetAgentId }).Count) { throw "Unknown target agent '$TargetAgentId'." }
@@ -205,6 +209,49 @@ $ProjectId = [string]$matchingProjects[0].id
 $task = & (Join-Path $PSScriptRoot 'New-AgentTask.ps1') -TaskId $TaskId -TaskSelector $TaskSelector -Mode $Mode -TaskName $TaskName -TaskType $TaskType -ProjectId $ProjectId -RepositoryIds $RepositoryIds -Resume:$Resume -ConfigPath $ConfigPath -CodexHome $CodexHome
 if (-not $Resume -and -not [string]::IsNullOrWhiteSpace($UserInstruction)) {
     & (Join-Path $PSScriptRoot 'Add-TaskComment.ps1') -TaskId $TaskId -Text $UserInstruction -Author user -TargetAgentId ([string]$config.workflow.orchestration.agentId) -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
+}
+$taskDocumentPath = Join-Path $task.TaskRoot 'task.json'
+$taskDocument = Get-Content -LiteralPath $taskDocumentPath -Raw -Encoding UTF8 | ConvertFrom-Json
+$targetIsFailed = $false
+if ($TargetAgentId -and $taskDocument.PSObject.Properties['agentStatuses'] -and $taskDocument.agentStatuses.PSObject.Properties[$TargetAgentId]) {
+    $targetIsFailed = [string]$taskDocument.agentStatuses.$TargetAgentId.status -eq 'failed'
+}
+if ($ManualTargetedResumeAuthorizationPath) {
+    if (-not ($Resume -and $TargetAgentId -eq 'reviewer' -and -not $HealthRecoveryRetry -and -not $PrepareOnly)) {
+        throw 'Manual targeted-resume authorization is valid only for a non-Health, non-prepare Reviewer resume.'
+    }
+    $authorizationPath = [IO.Path]::GetFullPath($ManualTargetedResumeAuthorizationPath)
+    $authorizedRoot = [IO.Path]::GetFullPath($task.TaskRoot) + [IO.Path]::DirectorySeparatorChar
+    if (-not $authorizationPath.StartsWith($authorizedRoot, [StringComparison]::OrdinalIgnoreCase) -or -not (Test-Path -LiteralPath $authorizationPath -PathType Leaf)) {
+        throw 'Manual targeted-resume authorization must be an existing receipt inside the task root.'
+    }
+    $authorization = Get-Content -LiteralPath $authorizationPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ([string]$authorization.status -ne 'consumed' -or [string]$authorization.taskId -ne $TaskId -or [string]$authorization.targetAgentId -ne $TargetAgentId -or [string]::IsNullOrWhiteSpace([string]$authorization.failureSignature) -or [string]::IsNullOrWhiteSpace([string]$authorization.ownerAnswerEventId) -or [string]::IsNullOrWhiteSpace([string]$authorization.questionId) -or [string]::IsNullOrWhiteSpace([string]$authorization.reviewerInputEventId) -or [string]::IsNullOrWhiteSpace([string]$authorization.failurePath)) {
+        throw 'Manual targeted-resume authorization receipt is invalid, stale, or not consumed.'
+    }
+    $failurePath = [IO.Path]::GetFullPath([string]$authorization.failurePath)
+    if (-not $failurePath.StartsWith($authorizedRoot, [StringComparison]::OrdinalIgnoreCase) -or -not (Test-Path -LiteralPath $failurePath -PathType Leaf)) { throw 'Manual targeted-resume receipt failure evidence is unavailable.' }
+    $failure = Get-Content -LiteralPath $failurePath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ([string]$failure.agentId -ne $TargetAgentId -or [string]$failure.failureSignature -ne [string]$authorization.failureSignature -or -not $targetIsFailed) { throw 'Manual targeted-resume receipt does not match the current failed Reviewer.' }
+    $ledgerPath = Join-Path $task.TaskRoot 'task-ledger.jsonl'
+    $events = @(Get-Content -LiteralPath $ledgerPath -Encoding UTF8 | Where-Object { $_ } | ForEach-Object { $_ | ConvertFrom-Json })
+    $validOwnerAnswer = @($events | Where-Object { [string]$_.eventId -eq [string]$authorization.ownerAnswerEventId -and [string]$_.type -eq 'user-comment' -and [string]$_.actor -eq 'user' -and @($_.evidence) -contains [string]$authorization.questionId }).Count -eq 1
+    $validResolution = @($events | Where-Object { [string]$_.type -eq 'question-resolved' -and [string]$_.actor -eq 'user' -and @($_.evidence) -contains [string]$authorization.questionId -and @($_.evidence) -contains [string]$authorization.ownerAnswerEventId }).Count -ge 1
+    $validInput = @($events | Where-Object { [string]$_.eventId -eq [string]$authorization.reviewerInputEventId -and [string]$_.type -eq 'workflow-input-routed' -and [string]$_.targetAgentId -eq $TargetAgentId -and @($_.evidence) -contains [string]$authorization.ownerAnswerEventId }).Count -eq 1
+    if (-not ($validOwnerAnswer -and $validResolution -and $validInput)) { throw 'Manual targeted-resume receipt no longer has exact user, question, and Reviewer-route evidence.' }
+    # Keep the resolved workspace in its own variable.  -Workspace is the
+    # caller's string override and is normalized later for the workflow host.
+    $manualResumeWorkspaceRecord = & (Join-Path $PSScriptRoot 'Resolve-TaskWorkspace.ps1') -TaskId $TaskId -RepositoryId $RepositoryId -AllowReleased -ConfigPath $ConfigPath -CodexHome $CodexHome
+    $actualRevision = (@(& git -C ([string]$manualResumeWorkspaceRecord.Path) rev-parse HEAD 2>&1) | Select-Object -Last 1).Trim().ToLowerInvariant()
+    $actualTree = (@(& git -C ([string]$manualResumeWorkspaceRecord.Path) rev-parse 'HEAD^{tree}' 2>&1) | Select-Object -Last 1).Trim().ToLowerInvariant()
+    $workingChanges = @(& git -C ([string]$manualResumeWorkspaceRecord.Path) status --porcelain 2>&1)
+    if ($LASTEXITCODE -ne 0 -or $actualRevision -ne [string]$authorization.sourceRevision -or $actualTree -ne [string]$authorization.sourceTree -or $workingChanges.Count -ne 0) { throw 'Manual targeted-resume receipt source no longer matches the clean bound revision and tree.' }
+    $claimPath = Join-Path $task.TaskRoot ("manual-targeted-resume-invocation-$([string]$authorization.failureSignature).json")
+    try { [IO.File]::Open($claimPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None).Dispose() }
+    catch { throw 'Manual targeted-resume receipt was already claimed or cannot be claimed atomically.' }
+}
+elseif ($targetIsFailed -and $Resume -and -not $HealthRecoveryRetry -and -not $PrepareOnly) {
+    throw "Target agent '$TargetAgentId' is failed. Use Start-HealthTargetedResume after a repaired Health result, or the explicit owner-authorized Reviewer exception launcher."
 }
 $allowUnroutedTarget = [bool]$HealthRecoveryRetry -or [bool]$PrepareOnly
 $null = & (Join-Path $PSScriptRoot 'Test-WorkflowDispatchContract.ps1') -TaskId $TaskId -TargetAgentId $TargetAgentId -AllowUnroutedTarget:$allowUnroutedTarget -ConfigPath $ConfigPath -CodexHome $CodexHome
@@ -869,7 +916,12 @@ try {
         try { & (Join-Path $PSScriptRoot 'Resolve-RecoveredControlPlaneStatuses.ps1') -TaskId $TaskId -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null }
         catch { Write-Warning "Control-plane status reconciliation failed: $($_.Exception.Message)" }
     }
-    if (-not $SkipChainContinuation -and -not $preservedPartialKnowledgeGate -and [bool]$config.workflow.automaticContinuation.enabled) {
+    # A manual closure must not restart delivery roles.  It still needs one
+    # Orchestrator-to-Knowledge Keeper handoff after the routing outcome.
+    # Previously the broad manual-closure exclusion also suppressed that
+    # handoff, leaving the same checkpoint incomplete on every resume.
+    $allowManualClosureHandoff = $TargetAgentId -ne 'knowledge_keeper' -and [string]$executedAgentId -eq 'orchestrator'
+    if (-not $SkipChainContinuation -and -not $preservedPartialKnowledgeGate -and [bool]$config.workflow.automaticContinuation.enabled -and ((-not $manualClosure) -or $allowManualClosureHandoff)) {
         $chainTask = Get-Content -LiteralPath (Join-Path $task.TaskRoot 'task.json') -Raw -Encoding UTF8 | ConvertFrom-Json
         $manualClosure = $chainTask.PSObject.Properties['closure'] -and [string]$chainTask.closure.kind -eq 'manual'
         if (-not $manualClosure -and [string]$chainTask.agentStatuses.$executedAgentId.status -eq 'completed') {
@@ -941,14 +993,14 @@ catch {
         & $writeUtf8NoBomAtomic -Path $providerLimitPath -Content (($providerLimit|ConvertTo-Json -Depth 8)+[Environment]::NewLine)
         & (Join-Path $PSScriptRoot 'Write-AgentActivity.ps1') -TaskId $TaskId -AgentId $failureAgentId -Level warning -Stage provider_limit -Summary ([string]$providerLimit.message) -Operation provider-switch -Target ($alternativeProviders -join ',') -Evidence @($providerLimitPath) -ConfigPath $ConfigPath -CodexHome $CodexHome|Out-Null
         $failureMessage=[string]$providerLimit.message
-        if($automaticProviderFallback){
+        if($automaticProviderFallback -and -not $manualTargetedResumeException){
             & (Join-Path $PSScriptRoot 'Switch-TaskAgentProvider.ps1') -TaskId $TaskId -AgentId $failureAgentId -Provider $limitFallbackProvider -AutomaticLimitFallback -ConfigPath $ConfigPath -CodexHome $CodexHome|Out-Null
             & (Join-Path $PSScriptRoot 'Write-AgentActivity.ps1') -TaskId $TaskId -AgentId $failureAgentId -Level progress -Stage provider_limit_fallback -Summary "Restarting '$failureAgentId' with provider '$limitFallbackProvider' after the original provider reached its limit." -Operation provider-restart -Target $limitFallbackProvider -Evidence @($providerLimitPath) -ConfigPath $ConfigPath -CodexHome $CodexHome|Out-Null
             return & $PSCommandPath -Mode $Mode -TaskId $TaskId -TaskSelector $TaskSelector -RepositoryIds $RepositoryIds -Resume -TargetAgentId $failureAgentId -ExecutionRunId ([string]$workspaceLease.RunId) -WorkspaceLeaseId ([string]$workspaceLease.LeaseId) -ElevatedApproved:$ElevatedApproved -HealthRecoveryRetry:$HealthRecoveryRetry -SkipChainContinuation:$SkipChainContinuation -ConfigPath $ConfigPath -CodexHome $CodexHome
         }
     }
     $mcpFailureClassification = & (Join-Path $PSScriptRoot 'Test-McpFailureClassification.ps1') -Diagnostic $failureMessage
-    if (-not $HealthRecoveryRetry -and [bool]$mcpFailureClassification.Retryable) {
+    if (-not $manualTargetedResumeException -and -not $HealthRecoveryRetry -and [bool]$mcpFailureClassification.Retryable) {
         $mcpSignature = (Get-FileHash -Algorithm SHA256 -InputStream ([IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes($failureMessage)))).Hash.ToLowerInvariant()
         $recoveryServers=@(if(@($mcpJsonlFailedServers).Count){@($mcpJsonlFailedServers)}else{@($mcpExecution.Servers|ForEach-Object{[string]$_.name}|Where-Object{$_}|Select-Object -Unique)})
         if(-not $recoveryServers.Count){$recoveryServers=@('ecosystem-read')}
@@ -983,6 +1035,9 @@ catch {
     }
     & $statusScript -TaskId $TaskId -AgentId $failureAgentId -AgentStatus failed -Stage failed -Message $failureMessage -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
     & $statusScript -TaskId $TaskId -Status failed -Stage failed -Message $failureMessage -ClearProcessId -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
+    if ($manualTargetedResumeException) {
+        return [pscustomobject]@{ Status='failed'; TaskId=$TaskId; AgentId=$failureAgentId; FailurePath=[string]$failureHandoff.FailurePath; ManualTargetedResumeExceptionConsumed=$true; AutomaticRecoverySuppressed=$true }
+    }
     $hostCompatibilityReady = $false
     $automaticTargetedResume = $null
     if (-not $HealthRecoveryRetry -and [bool]$config.health.enabled -and [bool]$config.health.checkOnWorkflowFailure) {

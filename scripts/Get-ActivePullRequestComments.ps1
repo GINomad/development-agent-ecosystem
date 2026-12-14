@@ -59,7 +59,9 @@ $lines.Add('')
 $prCount = 0
 $commentCount = 0
 $prContexts = [Collections.Generic.List[object]]::new()
+$errors = [Collections.Generic.List[object]]::new()
 foreach ($repository in $repositories) {
+    try {
     $profile = Get-AgentCredentialProfile -Config $monitorConfig -Repository $repository
     foreach ($pr in @(Get-ProviderPullRequests -Repository $repository -Profile $profile)) {
         $prCount++
@@ -152,6 +154,11 @@ foreach ($repository in $repositories) {
             content = $prContent
         })
     }
+    }
+    catch {
+        $errors.Add([pscustomobject][ordered]@{ repositoryId=[string]$repository.id; message=([string]$_.Exception.Message -replace '[\r\n]+', ' ') })
+        continue
+    }
 }
 
 $content = ($lines -join [Environment]::NewLine) + [Environment]::NewLine
@@ -209,5 +216,5 @@ $pendingDocument = [ordered]@{ updatedAtUtc=[DateTime]::UtcNow.ToString('o'); it
 Write-Utf8NoBom -Path $contextPath -Content (($contextDocument | ConvertTo-Json -Depth 12) + [Environment]::NewLine)
 Write-Utf8NoBom -Path $commentStatePath -Content (($commentState | ConvertTo-Json -Depth 8) + [Environment]::NewLine)
 Write-Utf8NoBom -Path $pendingPath -Content (($pendingDocument | ConvertTo-Json -Depth 8) + [Environment]::NewLine)
-[pscustomobject]@{ Path=$path; ContextPath=$contextPath; PendingPath=$pendingPath; Digest=$digest; Changed=($changedKeys.Count -gt 0); ChangedPullRequestKeys=@($changedKeys); PullRequestCount=$prCount; CommentCount=$commentCount }
+[pscustomobject]@{ Path=$path; ContextPath=$contextPath; PendingPath=$pendingPath; Digest=$digest; Changed=($changedKeys.Count -gt 0); ChangedPullRequestKeys=@($changedKeys); PullRequestCount=$prCount; CommentCount=$commentCount; Errors=@($errors) }
 

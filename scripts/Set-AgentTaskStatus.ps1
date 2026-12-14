@@ -69,6 +69,15 @@ $updateTaskState = {
     if (-not $document.PSObject.Properties['agentStatuses']) {
         $document | Add-Member -NotePropertyName agentStatuses -NotePropertyValue ([pscustomobject]@{})
     }
+    if ($Status -eq 'completed' -and $ClearProcessId -and $Stage -in @('manually_closed','pr_completed','knowledge_published')) {
+        foreach ($role in $document.agentStatuses.PSObject.Properties) {
+            if ($role.Value.status -ne 'running' -or $role.Name -eq $AgentId) { continue }
+            $role.Value | Add-Member -NotePropertyName previousStatus -NotePropertyValue 'running' -Force
+            $role.Value.status='skipped'
+            $role.Value | Add-Member -NotePropertyName updatedAtUtc -NotePropertyValue $now -Force
+            $role.Value | Add-Member -NotePropertyName message -NotePropertyValue 'Task closed after final publication. No completion claimed for the outstanding role.' -Force
+        }
+    }
     if ($AgentId) {
         $agentValue = [pscustomobject][ordered]@{ status=$AgentStatus; updatedAtUtc=$now; message=if ($Message) { $Message } else { '' } }
         $document.agentStatuses | Add-Member -NotePropertyName $AgentId -NotePropertyValue $agentValue -Force

@@ -55,7 +55,7 @@ if ([string]$binding.projectId -ne $scope.ProjectId -or ((@($binding.repositoryI
 Assert-ConfigMatchesTask -CandidateConfig $sourceConfig -TaskScope $scope
 foreach ($repositoryId in $scope.RepositoryIds) {
     $repository = @($sourceConfig.repositories | Where-Object { [string]$_.id -eq $repositoryId }) | Select-Object -First 1
-    $actualRoot = [IO.Path]::GetFullPath(([Environment]::ExpandEnvironmentVariables([string]$repository.localWorkspace) -replace '/', [IO.Path]::DirectorySeparatorChar))
+    $actualRoot = Resolve-EcosystemPath -Value ([string]$repository.localWorkspace) -Config $sourceConfig -CodexHome $CodexHome
     if ($actualRoot -ne [IO.Path]::GetFullPath([string]$binding.workspaceRoots.$repositoryId)) { throw "Task '$TaskId' configuration binding workspace root changed for repository '$repositoryId'." }
 }
 [pscustomobject]@{ ConfigPath=$sourcePath; Config=$sourceConfig; Binding=$binding; IsLegacy=$false; HostConfigRefreshed=$isHostConfigBinding }

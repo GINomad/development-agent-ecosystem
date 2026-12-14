@@ -25,6 +25,8 @@ if($result.Count-ne3){throw "Expected published answer, document and screenshot,
 if(($result|ConvertTo-Json -Depth 20)-match'SECRET|HIDDEN'){throw 'Private instructions or reasoning leaked.'}
 if(@($result|Where-Object{$_.sha256-notmatch'^[a-f0-9]{64}$'-or$_.artifactId-notmatch'^chat-[a-f0-9]{24}$'}).Count){throw 'Immutable identity missing.'}
 if(@($result|Where-Object{$_.sourceIds.Count-ne0}).Count){throw 'Exporter fabricated Knowledge Keeper provenance.'}
+$diagnostics=Get-Content -LiteralPath (Join-Path $root 'input/chat-artifacts/diagnostics.json') -Raw|ConvertFrom-Json
+if($diagnostics.configuredProjectBindings-ne1-or$diagnostics.matchedSessionFiles-ne1-or$diagnostics.publishedArtifacts-ne3){throw 'Chat artifact diagnostics did not report configured scope and published coverage.'}
 $again=@(Export-WikiChatArtifacts -Config $config -InputRoot (Join-Path $root 'again') -CatalogEntries $entries -CodexHome (Join-Path $root 'codex'))
 if(($again.artifactId-join',')-ne($result.artifactId-join',')){throw 'Artifact identity is not stable.'}
 $media=@($result|ForEach-Object media)

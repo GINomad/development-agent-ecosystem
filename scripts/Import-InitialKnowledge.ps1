@@ -27,6 +27,12 @@ if (-not $sourceConfig -and -not $SourceId) {
 if (-not $sourceConfig) { throw "Knowledge seed '$SourceId' is not configured." }
 $sourceRoot = Resolve-EcosystemPath -Value ([string]$sourceConfig.path) -Config $config -CodexHome $CodexHome
 $managedRoot = Resolve-EcosystemPath -Value ([string]$project.domainKnowledgeRoot) -Config $config -CodexHome $CodexHome
+# The template points at an optional, git-ignored seed on a fresh checkout.
+# Explicit imports and configured external directories still fail on missing input.
+if (-not $SourceId -and [string]$sourceConfig.path -eq '${REPO_ROOT}/knowledge/local/seed' -and -not (Test-Path -LiteralPath $sourceRoot)) {
+    New-Item -ItemType Directory -Path $managedRoot -Force | Out-Null
+    return [pscustomobject]@{ SourceRoot=$null; ManagedRoot=$managedRoot; ManifestPath=$null; FileCount=0; ConflictCount=0; Conflicts=@(); ManifestUpdated=$false }
+}
 if (-not (Test-Path -LiteralPath $sourceRoot -PathType Container)) { throw "Knowledge seed root was not found: $sourceRoot" }
 if ([string]::Equals($sourceRoot.TrimEnd('\'), $managedRoot.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)) {
     throw 'Seed and managed knowledge roots must be different.'

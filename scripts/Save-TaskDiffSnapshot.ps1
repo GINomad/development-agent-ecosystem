@@ -18,7 +18,7 @@ $commitRoot = Join-Path $snapshotRoot 'reviewed-commits'
 function Invoke-SnapshotGitText {
     param([Parameter(Mandatory)][string] $Workspace, [Parameter(Mandatory)][string[]] $Arguments)
     $prior = $ErrorActionPreference
-    try { $ErrorActionPreference = 'Continue'; $output = @(& git -C $Workspace @Arguments 2>&1 | ForEach-Object { [string]$_ }); $exitCode = [int]$LASTEXITCODE }
+    try { $ErrorActionPreference = 'Continue'; $output = @(& git -C $Workspace @Arguments 2>&1 | Where-Object { $_ -isnot [Management.Automation.ErrorRecord] } | ForEach-Object { [string]$_ }); $exitCode = [int]$LASTEXITCODE }
     finally { $ErrorActionPreference = $prior }
     if ($exitCode -ne 0) { throw "Git preservation command failed: git $($Arguments -join ' ')" }
     return $output
@@ -26,18 +26,15 @@ function Invoke-SnapshotGitText {
 
 $repositories = [Collections.Generic.List[object]]::new()
 foreach ($scope in @('reviewed-commit','all-task-changes')) {
-    $index = & (Join-Path $PSScriptRoot 'Get-TaskDiff.ps1') -IndexOnly -TaskId $TaskId -Scope $scope -ConfigPath $ConfigPath -CodexHome $CodexHome
+    $index = & (Join-Path $PSScriptRoot 'Get-TaskDiff.ps1') -SnapshotPatches -TaskId $TaskId -Scope $scope -ConfigPath $ConfigPath -CodexHome $CodexHome
     foreach ($repository in @($index.Repositories)) {
         $entry = @($repositories | Where-Object { [string]$_.id -eq [string]$repository.id }) | Select-Object -First 1
         if (-not $entry) {
             $entry = [pscustomobject][ordered]@{ id=[string]$repository.id; repository=[string]$repository.repository; branch=[string]$repository.branch; head=[string]$repository.head; scopes=[ordered]@{} }
             $repositories.Add($entry)
         }
-        $patches = [Collections.Generic.List[object]]::new()
-        foreach ($file in @($repository.files)) {
-            $patch = & (Join-Path $PSScriptRoot 'Get-TaskDiff.ps1') -TaskId $TaskId -RepositoryId ([string]$repository.id) -FilePath ([string]$file.path) -Scope $scope -ConfigPath $ConfigPath -CodexHome $CodexHome
-            $patches.Add([pscustomobject][ordered]@{ path=[string]$file.path; file=$patch.File; patch=[string]$patch.Patch; length=[int]$patch.Length; truncated=[bool]$patch.Truncated })
-        }
+        $patches = @($repository.patches)
+        if ($patches.Count -ne @($repository.files).Count) { throw 'Incomplete task diff snapshot.' }
         $scopeEntry = [pscustomobject][ordered]@{ baseRef=[string]$repository.baseRef; diffBase=[string]$repository.diffBase; diffTarget=[string]$repository.diffTarget; revisionSource=[string]$repository.revisionSource; files=@($repository.files); patches=@($patches) }
         $entry.scopes[$scope] = $scopeEntry
         if ($scope -eq 'reviewed-commit' -and -not [string]::IsNullOrWhiteSpace([string]$repository.diffTarget)) {

@@ -11,7 +11,7 @@
   <header class="topbar">
     <a class="brand" href="/" aria-label="Agent Desk home"><span class="brand-mark" aria-hidden="true">a<span>·</span></span> Agent Desk</a>
     <span class="topbar-label">DEVELOPMENT AGENT ECOSYSTEM</span>
-    <nav aria-label="Main navigation"><a href="/" aria-current="page">Workspace</a><a href="/knowledge">Knowledge ↗</a><a href="/wiki">Wiki ↗</a><a href="/analytics">Analytics ↗</a></nav>
+    <nav aria-label="Main navigation"><a href="/" aria-current="page">Workspace</a><a href="/knowledge">Knowledge ↗</a><a href="/wiki">Wiki ↗</a><a href="/?view=reviews#workflows" id="assignedReviewLink">My PR reviews</a><a href="/analytics">Analytics ↗</a></nav>
   </header>
   <main class="shell">
     <header class="hero">
@@ -44,7 +44,7 @@
         <div class="monitor-controls">
           <div class="segmented" role="tablist" aria-label="Review workspace">
             <button type="button" class="active" data-review-tab="local">Local Developer review</button>
-            <button type="button" data-review-tab="external">External PR reviews</button>
+            <button type="button" data-review-tab="external">Assigned PR reviews</button>
           </div>
           <div class="segmented" role="group" aria-label="Task filter">
             <button type="button" data-task-filter="attention">Needs attention</button>
@@ -335,11 +335,12 @@
       <section class="external-review-workspace hidden" id="externalReviewWorkspace">
         <div class="external-review-header">
           <div>
-            <h4>Active Azure pull requests</h4>
+            <h4>Assigned reviews · Azure DevOps and GitHub</h4>
             <p id="externalReviewSummary">Review Monitor status is loaded on demand.</p>
           </div>
           <button class="button secondary compact-button" id="refreshExternalReviews" type="button">Refresh PRs</button>
         </div>
+        <div class="review-run-health" id="reviewRunHealth" role="status"></div>
         <div class="external-review-list" id="externalReviewList">No active pull requests.</div>
       </section>
     </section>

@@ -69,7 +69,7 @@ $periodDate=Get-WikiPeriodDate ([DateTimeOffset]::UtcNow) $zone ([string]$policy
 $root=Resolve-EcosystemPath -Value ([string]$policy.outputRoot) -Config $config -CodexHome $CodexHome
 [IO.Directory]::CreateDirectory($root)|Out-Null
 $statePath=Join-Path $root 'wiki-run.json';$receiptPath=Join-Path $root 'last-scheduled-run.json'
-$runId=[guid]::NewGuid().ToString('N');$startedAt=[DateTime]::UtcNow.ToString('o')
+$runId=[guid]::NewGuid().ToString('N');$startedAt=[DateTime]::UtcNow.ToString('o');$snapshotAtUtc=''
 $batchNumber=0;$batchCount=0;$reused=0
 try{$lock=[IO.File]::Open((Join-Path $root '.curator.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::Write,[IO.FileShare]::None)}catch{return [pscustomobject]@{status='already-running'}}
 try{
@@ -150,6 +150,7 @@ try{
         }
     }
     if(-not$entries.Count){throw 'Knowledge catalog has no enabled entries; Wiki was not replaced.'}
+    $snapshotAtUtc=[DateTime]::UtcNow.ToString('o')
     foreach($entry in $entries){
         $recordFile=Join-Path $snapshotRoot ([string]$entry.recordPath)
         if($cacheRoot-and-not$legacyResume){[IO.Directory]::CreateDirectory((Split-Path -Parent $recordFile))|Out-Null;Copy-Item -LiteralPath (Join-Path $cacheRoot ('input/'+[string]$entry.recordPath)) -Destination $recordFile}else{Write-WikiJson $recordFile $records[[string]$entry.id]}
@@ -193,7 +194,8 @@ try{
         if($saved.PSObject.Properties['planningCacheContract']-and-not[string]::IsNullOrWhiteSpace([string]$saved.planningCacheContract)){$planningCacheContract=[string]$saved.planningCacheContract}
         else{$planningCacheContract=[string]$saved.plannerPromptSha256+[string]$saved.requirementsSkillSha256+[string]$saved.promptSha256+[string]$saved.model+[string]$saved.reasoningEffort}
     }
-    Write-WikiJson (Join-Path $snapshotRoot 'manifest.json') ([ordered]@{schemaVersion='3.0';runMode=$runMode;baselineSha256=$baselineSha;runId=$runId;catalogGeneratedAtUtc=$catalogAt;projects=$projects;entries=@($entries);chatArtifactsSha256=$chatSnapshotSha;chatArtifacts=@($chatArtifacts|ForEach-Object{[ordered]@{artifactId=$_.artifactId;projectId=$_.projectId;threadId=$_.threadId;sha256=$_.sha256;sourceIds=$_.sourceIds;projectBinding=$_.projectBinding;media=$_.media}});model=$model;reasoningEffort=$effort;promptSha256=$promptSha;plannerPromptSha256=$plannerSha;requirementsSkillSha256=$requirementsSkillSha;planningCacheContract=$planningCacheContract;writerCacheContract=$writerCacheContract;windowsSandboxImplementation=$sandbox;sandboxPowerShellExecutable=$sandboxShellExecutable;sandboxMode=$wikiSandboxMode;executionProfile=$(if($useElevatedFallback){'host-compatible'}else{'sandboxed'});compatibilityPromptSha256=$compatibilitySha})
+    $catalogAgeSecondsAtSnapshot=$null;try{$catalogAgeSecondsAtSnapshot=[Math]::Max(0,[Math]::Round(([DateTimeOffset]::Parse($snapshotAtUtc).ToUniversalTime()-[DateTimeOffset]::Parse($catalogAt).ToUniversalTime()).TotalSeconds))}catch{}
+    Write-WikiJson (Join-Path $snapshotRoot 'manifest.json') ([ordered]@{schemaVersion='3.0';runMode=$runMode;baselineSha256=$baselineSha;runId=$runId;catalogGeneratedAtUtc=$catalogAt;snapshotAtUtc=$snapshotAtUtc;catalogAgeSecondsAtSnapshot=$catalogAgeSecondsAtSnapshot;projects=$projects;entries=@($entries);chatArtifactsSha256=$chatSnapshotSha;chatArtifacts=@($chatArtifacts|ForEach-Object{[ordered]@{artifactId=$_.artifactId;projectId=$_.projectId;threadId=$_.threadId;sha256=$_.sha256;sourceIds=$_.sourceIds;projectBinding=$_.projectBinding;media=$_.media}});model=$model;reasoningEffort=$effort;promptSha256=$promptSha;plannerPromptSha256=$plannerSha;requirementsSkillSha256=$requirementsSkillSha;planningCacheContract=$planningCacheContract;writerCacheContract=$writerCacheContract;windowsSandboxImplementation=$sandbox;sandboxPowerShellExecutable=$sandboxShellExecutable;sandboxMode=$wikiSandboxMode;executionProfile=$(if($useElevatedFallback){'host-compatible'}else{'sandboxed'});compatibilityPromptSha256=$compatibilitySha})
     $modelInvoker={param($phase,$working,$prompt)
         $wikiArguments=[Collections.Generic.List[string]]::new()
         foreach($argument in @('exec','--json','--skip-git-repo-check','--sandbox',$wikiSandboxMode,'--model',$model,'--config',('model_reasoning_effort="'+$effort+'"'))){$wikiArguments.Add($argument)}
@@ -229,7 +231,8 @@ try{
     $batchCount=@($pipeline.features).Count;$batchNumber=$batchCount
     if(-not$pages.Count){throw 'Wiki generation contains no readable pages.'}
     $coverage=[ordered]@{catalogEntries=$entries.Count;considered=$entries.Count;documented=$entries.Count-$unclassified.Count;unclassifiedEntries=@($unclassified);chatArtifacts=$chatArtifacts.Count;documentedArtifacts=$chatArtifacts.Count-@($pipeline.artifactUnclassified).Count;unclassifiedArtifacts=@($pipeline.artifactUnclassified)}
-    $index=[ordered]@{schemaVersion='2.0';refresh=$pipeline.incrementalStats;generatedAtUtc=[DateTime]::UtcNow.ToString('o');runId=$runId;catalogGeneratedAtUtc=$catalogAt;projects=$projects;pages=@($pages|ForEach-Object{[ordered]@{id=$_.id;projectId=$_.projectId;path=$_.path;title=$_.title;summary=$_.summary;category=$_.category;sourceCount=@($_.sources).Count}});coverage=$coverage;schedule=[ordered]@{dayOfWeek=$policy.dayOfWeek;localTime=$policy.localTime;timeZone=$policy.timeZone}}
+    $completedAtUtc=[DateTime]::UtcNow.ToString('o');$liveCatalogGeneratedAtUtc='';try{$liveCatalogGeneratedAtUtc=[string](Get-KnowledgeCatalog $config $CodexHome).generatedAtUtc}catch{}
+    $index=[ordered]@{schemaVersion='2.0';refresh=$pipeline.incrementalStats;generatedAtUtc=$completedAtUtc;runId=$runId;catalogGeneratedAtUtc=$catalogAt;snapshot=[ordered]@{capturedAtUtc=$snapshotAtUtc;catalogAgeSecondsAtSnapshot=$catalogAgeSecondsAtSnapshot;catalogChangedDuringGeneration=([bool]$liveCatalogGeneratedAtUtc-and$liveCatalogGeneratedAtUtc-ne$catalogAt);liveCatalogGeneratedAtUtc=$liveCatalogGeneratedAtUtc;generationDurationSeconds=[Math]::Max(0,[Math]::Round(([DateTimeOffset]::Parse($completedAtUtc)-[DateTimeOffset]::Parse($startedAt)).TotalSeconds))};projects=$projects;pages=@($pages|ForEach-Object{[ordered]@{id=$_.id;projectId=$_.projectId;path=$_.path;title=$_.title;summary=$_.summary;category=$_.category;sourceCount=@($_.sources).Count}});coverage=$coverage;schedule=[ordered]@{dayOfWeek=$policy.dayOfWeek;localTime=$policy.localTime;timeZone=$policy.timeZone}}
     $next=Join-Path $root ('.next-'+$runId);$generation=Join-Path $root ('generations/'+$runId)
     Write-WikiJson (Join-Path $next 'index.json') $index
     Write-WikiJson (Join-Path $next 'feature-plan.json') ([ordered]@{features=@($pipeline.features);assignments=@($pipeline.assignments);artifactAssignments=@($pipeline.artifactAssignments)})
@@ -253,8 +256,8 @@ try{
     Write-WikiJson (Join-Path $root 'current.json') ([ordered]@{runId=$runId;generation='generations/'+$runId;publishedAtUtc=[DateTime]::UtcNow.ToString('o')})
     $completedPeriod=Get-WikiPeriodDate ([DateTimeOffset]::UtcNow) $zone ([string]$policy.dayOfWeek) ([string]$policy.localTime)
     Write-WikiJson $receiptPath ([ordered]@{periodDate=$completedPeriod.ToString('yyyy-MM-dd');runId=$runId;completedAtUtc=[DateTime]::UtcNow.ToString('o')})
-    Write-WikiJson $statePath ([ordered]@{status='succeeded';runId=$runId;startedAtUtc=$startedAt;completedAtUtc=[DateTime]::UtcNow.ToString('o');periodDate=$completedPeriod.ToString('yyyy-MM-dd');resumedFromRunId=$ResumeFromRunId;reusedGroups=$reused;refresh=$pipeline.incrementalStats;pages=$pages.Count;catalogEntries=$entries.Count;coverage=$coverage})
-    [pscustomobject]@{status='succeeded';runId=$runId;pages=$pages.Count;catalogEntries=$entries.Count;reusedGroups=$reused;refresh=$pipeline.incrementalStats;coverage=$coverage;outputRoot=$generation}
+    Write-WikiJson $statePath ([ordered]@{status='succeeded';runId=$runId;startedAtUtc=$startedAt;completedAtUtc=[DateTime]::UtcNow.ToString('o');periodDate=$completedPeriod.ToString('yyyy-MM-dd');resumedFromRunId=$ResumeFromRunId;reusedGroups=$reused;refresh=$pipeline.incrementalStats;pages=$pages.Count;catalogEntries=$entries.Count;coverage=$coverage;snapshot=$index.snapshot})
+    [pscustomobject]@{status='succeeded';runId=$runId;pages=$pages.Count;catalogEntries=$entries.Count;reusedGroups=$reused;refresh=$pipeline.incrementalStats;coverage=$coverage;snapshot=$index.snapshot;outputRoot=$generation}
 }catch{
     Write-WikiJson $statePath ([ordered]@{status='failed';runId=$runId;startedAtUtc=$startedAt;failedAtUtc=[DateTime]::UtcNow.ToString('o');periodDate=$periodDate.ToString('yyyy-MM-dd');resumedFromRunId=$ResumeFromRunId;currentBatch=$batchNumber;batchCount=$batchCount;reusedGroups=$reused;error=$_.Exception.Message})
     throw

@@ -5,8 +5,8 @@ $ErrorActionPreference='Stop'
 if(-not $ConfigPath){$ConfigPath=Join-Path (Split-Path -Parent $PSScriptRoot) 'config/agents.json'}
 Import-Module (Join-Path $PSScriptRoot 'AgentEcosystem.psm1') -Force
 $config=Get-EcosystemConfig -ConfigPath $ConfigPath -CodexHome $CodexHome
-$taskName='Development Ecosystem - Wiki Curator';$script=Join-Path $PSScriptRoot 'Invoke-WikiCurator.ps1';$policy=$config.knowledge.wiki
-$powershellPath="$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+$taskName='Development Ecosystem - Wiki Curator';$script=Join-Path $PSScriptRoot 'Invoke-ScheduledWiki.ps1';$policy=$config.knowledge.wiki
+$powershellPath=(Get-Command pwsh.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 if($Action-ne'Rollback'-and$policy.PSObject.Properties['powershellExecutable']-and-not[string]::IsNullOrWhiteSpace([string]$policy.powershellExecutable)){$powershellPath=Resolve-EcosystemPath -Value ([string]$policy.powershellExecutable) -Config $config -CodexHome $CodexHome}
 if($Action-ne'Rollback'-and-not(Test-Path -LiteralPath $powershellPath -PathType Leaf)){throw "Wiki PowerShell executable was not found: $powershellPath"}
 $spec=[pscustomobject]@{Action=$Action;TaskName=$taskName;Enabled=([bool]$policy.enabled -and -not $Disabled);LogonType='Interactive';DayOfWeek=[string]$policy.dayOfWeek;LocalTime=[string]$policy.localTime;TimeZone=[string]$policy.timeZone;Cadence='hourly due-check';Script=$script;PowerShellExecutable=$powershellPath}

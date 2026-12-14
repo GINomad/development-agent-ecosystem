@@ -245,7 +245,7 @@ function Assert-EcosystemConfig {
         if ($repository.PSObject.Properties['baseBranch'] -and [string]::IsNullOrWhiteSpace([string]$repository.baseBranch)) { throw "Repository '$($repository.id)' baseBranch must not be blank when configured." }
         if ($repository.PSObject.Properties['workspaceCloneSource'] -and [string]::IsNullOrWhiteSpace([string]$repository.workspaceCloneSource)) { throw "Repository '$($repository.id)' workspaceCloneSource must not be blank when configured." }
         if ([string]::IsNullOrWhiteSpace([string]$repository.localWorkspace)) { throw "Repository '$($repository.id)' requires a product localWorkspace." }
-        $productWorkspace = [IO.Path]::GetFullPath(([Environment]::ExpandEnvironmentVariables([string]$repository.localWorkspace) -replace '/', [IO.Path]::DirectorySeparatorChar))
+        $productWorkspace = Resolve-EcosystemPath -Value ([string]$repository.localWorkspace) -Config $config -CodexHome $CodexHome
         if (Test-EcosystemRootInsideProductWorkspace -Left $ecosystemRoot -Right $productWorkspace) {
             throw "Ecosystem repository root must not overlap product localWorkspace '$($repository.id)': $productWorkspace"
         }
@@ -724,4 +724,4 @@ function Get-TaskWorkspaceLayout {
         RepositoryKey = $repositoryKey
     }
 }
-Export-ModuleMember -Function Resolve-EcosystemConfigPath, Get-EcosystemRoot, Get-DefaultCodexHome, Resolve-CodexCliPath, Resolve-RipgrepPath, Expand-EcosystemValue, Get-EcosystemConfig, Get-EcosystemStateRoot, Get-EcosystemWorkflowAgents, Resolve-EcosystemPath, Test-EcosystemRootInsideProductWorkspace, Resolve-AgentWorkingDirectory, Assert-EcosystemConfig, ConvertTo-TomlString, New-AgentToml, Write-Utf8NoBom, Get-EcosystemFileSha256, Write-Utf8NoBomAtomic, Get-EcosystemRelativePath, Invoke-EcosystemFileLock, Add-EcosystemUtf8Line, New-WorkspaceLeaseHeartbeatAction, Resolve-TaskWorkspaceLeaseContext, New-TaskBranchName, Test-TaskBranchName, Assert-TaskDeliveryBranch, Get-TaskWorkspaceLayout
+Export-ModuleMember -Function ConvertTo-EcosystemIoPath, Resolve-EcosystemConfigPath, Get-EcosystemRoot, Get-DefaultCodexHome, Resolve-CodexCliPath, Resolve-RipgrepPath, Expand-EcosystemValue, Get-EcosystemConfig, Get-EcosystemStateRoot, Get-EcosystemWorkflowAgents, Resolve-EcosystemPath, Test-EcosystemRootInsideProductWorkspace, Resolve-AgentWorkingDirectory, Assert-EcosystemConfig, ConvertTo-TomlString, New-AgentToml, Write-Utf8NoBom, Get-EcosystemFileSha256, Write-Utf8NoBomAtomic, Get-EcosystemRelativePath, Invoke-EcosystemFileLock, Add-EcosystemUtf8Line, New-WorkspaceLeaseHeartbeatAction, Resolve-TaskWorkspaceLeaseContext, New-TaskBranchName, Test-TaskBranchName, Assert-TaskDeliveryBranch, Get-TaskWorkspaceLayout

@@ -83,3 +83,13 @@ Status checks may report account names, hosts, scopes, and expiry metadata, but 
 10. Finish with the files and local state changed, exact validation results, authentication status without secrets, disabled integrations, commands to start the dashboard and a manual workflow, and documented rollback steps.
 
 Stop and ask the developer if documentation and schema conflict, a required value cannot be safely discovered, an existing directory contains unrelated data, validation repeatedly fails with the same signature, or an action would broaden external authority.
+
+## Desktop knowledge and scheduled reviews
+
+Run the full installer in PowerShell 7 on Windows. The default installation requires an existing Obsidian installation or WinGet with access to the Obsidian.Obsidian package. The installer uses the current user scope and accepts the package and source agreements. Use `-SkipObsidian` for machines without desktop tools. To add the app later, run `./scripts/Install-Obsidian.ps1` with the same configuration.
+
+A new user profile opens the Agent Knowledge vault. For an existing profile choose **Open folder as vault** and select the returned path, normally `%LOCALAPPDATA%\Codex\development-agent-ecosystem\obsidian\Agent Knowledge`. Read `Published/Home.md` and `Published/Review.md`. Write notes in `Personal`. Changes to generated files block replacement to preserve manual edits. The vault is a local copy. Do not share or sync it without permission for the included project evidence. The catalog remains authoritative. See [chat evidence](docs/chat-knowledge.md).
+
+Use `-MigrateScheduledTasks` during full setup to register the configured jobs. The Wiki schedule checks weekly report availability and refreshes the enabled vault after a successful or already completed Wiki run. Run `./scripts/Export-ObsidianVault.ps1 -IfChanged` to refresh it on demand. A host compatibility exception requires its own approved local runtime evidence. Never copy approval files between machines.
+
+Check Daily and Poll with `./scripts/Invoke-EnhancedReview.ps1 -Mode Poll -ThrowOnFailure` and the Reviews tab in Agent Desk. Compare the latest discovery timestamp, provider failures and source commit with the report. The state root contains `health/scheduled-review-history.jsonl` and `azure-pr-review-monitor/active-assigned-reviews.json`. Refresh provider credentials if discovery fails. A failed provider cannot establish that its assigned reviews are closed.

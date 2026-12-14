@@ -132,10 +132,10 @@ Assert-That $gateAfter.Eligible 'Matching catalog publication receipt did not pe
 $portListener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0);try{$portListener.Start();$port=([Net.IPEndPoint]$portListener.LocalEndpoint).Port}finally{$portListener.Stop()}
 $config.ui.port=$port;$config.ui.listenAddress='127.0.0.1';$config.ui.openBrowser=$false;Write-Json $configPath $config
 $stdout=Join-Path $fixture 'dashboard.out.log';$stderr=Join-Path $fixture 'dashboard.err.log'
-$process=Start-Process -FilePath (Get-Command pwsh.exe).Source -ArgumentList @('-NoProfile','-File',(Join-Path $root 'scripts/Start-AgentDashboard.ps1'),'-NoOpen','-ConfigPath',$configPath) -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+$process=Start-Process -FilePath (Get-Command pwsh.exe).Source -ArgumentList @('-NoProfile','-File',('"'+(Join-Path $root 'scripts/Start-AgentDashboard.ps1')+'"'),'-NoOpen','-ConfigPath',('"'+$configPath+'"')) -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
 try{
-    $deadline=[DateTime]::UtcNow.AddSeconds(20);$token=$null
-    while([DateTime]::UtcNow -lt $deadline -and -not $token){try{$page=Invoke-WebRequest -Uri "http://127.0.0.1:$port/knowledge" -UseBasicParsing;$match=[regex]::Match($page.Content,'data-session-token="([^"]+)"');if($match.Success){$token=$match.Groups[1].Value}}catch{Start-Sleep -Milliseconds 100}}
+    $deadline=[DateTime]::UtcNow.AddSeconds(60);$token=$null
+    while([DateTime]::UtcNow -lt $deadline -and -not $token){if($process.HasExited){throw ('Dashboard failed to start. '+(Get-Content $stderr -Tail 4 | Out-String))};try{$page=Invoke-WebRequest -Uri "http://127.0.0.1:$port/knowledge" -UseBasicParsing;$match=[regex]::Match($page.Content,'data-session-token="([^"]+)"');if($match.Success){$token=$match.Groups[1].Value}}catch{Start-Sleep -Milliseconds 100}}
     Assert-That ([bool]$token -and $page.Content -notmatch '__SESSION_TOKEN__') 'Knowledge page did not receive the dashboard token.'
     $response=Invoke-RestMethod -Uri "http://127.0.0.1:$port/api/knowledge?projectId=$($project.id)&tag=integration" -Headers @{'X-Ecosystem-Token'=$token}
     Assert-That ($response.total -eq 1 -and $response.items[0].id -eq $rule.id) 'HTTP knowledge filters failed.'
