@@ -480,6 +480,14 @@ for ($step = 1; $step -le [int]$chainConfig.maxChainSteps; $step++) {
     if ([int]$transitionCounts[$transitionKey] -gt [int]$chainConfig.maxTransitionRepeats) {
         return (Stop-AutomaticChain -Reason ('Automatic continuation stopped before transition ' + $transitionKey + ' because its maximum of ' + [int]$chainConfig.maxTransitionRepeats + ' repetitions was reached.'))
     }
+    $nextAgentStatus = if ($task.agentStatuses.PSObject.Properties[$nextAgentId]) { [string]$task.agentStatuses.$nextAgentId.status } else { 'pending' }
+    if ($nextAgentStatus -eq 'failed') {
+        return [pscustomobject]@{
+            Status = 'failed'
+            Reason = "Target agent '$nextAgentId' is already failed and has handed evidence to Health Check."
+            StartedAgents = @($started)
+        }
+    }
     if ($PrepareOnly) {
         return [pscustomobject]@{ Status='prepared'; NextAgentId=$nextAgentId; StartedAgents=@($started) }
     }

@@ -91,6 +91,10 @@ $staleFailureGuard = [regex]::Match($workflowSource, '(?s)\$failureHandoff\s*=\s
 $continuationAttribution = [regex]::Match($workflowSource, '(?s)\$continuationInProgress\s*=\s*\$false.*?\$continuationInProgress\s*=\s*\$true.*?Invoke-OrchestratorContinuation.*?\$failureAgentId\s*=\s*if \(\$continuationInProgress\) \{ ''orchestrator'' \}')
 Assert-True ($staleFailureGuard.Success -and $continuationAttribution.Success) 'Workflow must suppress only stale terminal failures and attribute post-result continuation failures to the control plane.'
 
+$chainSource = Get-Content -LiteralPath (Join-Path $root 'scripts\Continue-AgentChain.ps1') -Raw -Encoding UTF8
+$failedTargetDispatchGuard = [regex]::Match($chainSource, '(?s)\$transitionCounts\[\$transitionKey\].*?\$nextAgentStatus\s*=.*?if \(\$nextAgentStatus\s+-eq\s+''failed''\).*?Status\s*=\s+''failed''.*?has handed evidence to Health Check.*?if \(\$PrepareOnly\)')
+Assert-True $failedTargetDispatchGuard.Success 'Automatic continuation must return the existing failed target to Health Check before dispatching the nested workflow.'
+
 $safeForeachPipeline = @'
 $results = foreach ($path in @('first', 'second')) {
     [pscustomobject]@{ Path = $path }
@@ -142,4 +146,4 @@ New-Item -ItemType Directory -Path $marked,$unmarked -Force | Out-Null
 $removed = @(& (Join-Path $root 'scripts\Remove-StaleTestOutput.ps1') -OutputRoot $retentionRoot -RetentionDays 14)
 Assert-True ($removed.Count -eq 1 -and -not (Test-Path -LiteralPath $marked) -and (Test-Path -LiteralPath $unmarked)) 'Retention did not remove only marked stale output.'
 
-[pscustomobject]@{ Status='passed'; Checks=@('typed review inspection','failure correlation','stale exact-bound terminal reconciliation','stale workflow failure suppression','active continuation failure attribution','safe foreach collection formatting','dispatch contract','safe test retention') }
+[pscustomobject]@{ Status='passed'; Checks=@('typed review inspection','failure correlation','stale exact-bound terminal reconciliation','stale workflow failure suppression','active continuation failure attribution','failed target pre-dispatch guard','safe foreach collection formatting','dispatch contract','safe test retention') }
