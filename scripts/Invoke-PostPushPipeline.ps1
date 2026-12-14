@@ -27,6 +27,8 @@ if (-not $pipelineRepository) { throw "Repository '$RepositoryId' has no pipelin
 $resolvedWorkspace = & (Join-Path $PSScriptRoot 'Resolve-TaskWorkspace.ps1') -TaskId $TaskId -RepositoryId $RepositoryId -ConfigPath $ConfigPath -CodexHome $CodexHome
 $workspace = [IO.Path]::GetFullPath([string]$resolvedWorkspace.Path)
 if (-not (Test-Path -LiteralPath (Join-Path $workspace '.git'))) { throw "Git workspace was not found: $workspace" }
+$watcherLock = $null
+$duplicateWatcher = $false
 Push-Location $workspace
 try {
     if (-not $Branch) {
@@ -44,6 +46,14 @@ try {
 
     $taskRoot = Join-Path (Get-EcosystemStateRoot -Config $config -CodexHome $CodexHome) "tasks\$TaskId"
     if (-not (Test-Path -LiteralPath (Join-Path $taskRoot 'task.json') -PathType Leaf)) { throw "Task '$TaskId' was not found." }
+    if ($resolvedWorkspace.RunId -match '^[a-z0-9._-]{12,128}$' -and $resolvedWorkspace.LeaseId -match '^[a-z0-9._-]{12,128}$') {
+        $lockPath = Join-Path $taskRoot "pipeline-watcher-$($resolvedWorkspace.RunId)-$($resolvedWorkspace.LeaseId).lock"
+        try { $watcherLock = [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None') }
+        catch [IO.IOException] {
+            $duplicateWatcher = $true
+            throw "Could not acquire the exclusive pipeline watcher for this task lease: $($_.Exception.Message)"
+        }
+    }
     $resultPath = Join-Path $taskRoot 'pipeline-result.json'
     & (Join-Path $PSScriptRoot 'Set-AgentTaskStatus.ps1') -TaskId $TaskId -AgentId pipeline_monitor -AgentStatus running -Stage pipeline_post_push -Message "Monitoring exact pushed commit $($Commit.Substring(0,12)) on $shortBranch." -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
 
@@ -89,10 +99,12 @@ try {
     [pscustomobject]@{ PipelineResult=$result; Remediation=$remediationRequest; ResultPath=$resultPath }
 }
 catch {
+    if ($duplicateWatcher) { throw }
     $message = $_.Exception.Message
     try { & (Join-Path $PSScriptRoot 'Set-AgentTaskStatus.ps1') -TaskId $TaskId -AgentId pipeline_monitor -AgentStatus failed -Stage pipeline_post_push_failed -Message $message -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null } catch {}
     throw
 }
 finally {
+    if ($watcherLock) { $watcherLock.Dispose() }
     Pop-Location
 }

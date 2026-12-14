@@ -512,6 +512,50 @@ Invoke-MultiScopePrepareOnly -Scopes @($primaryScope,[ordered]@{ repositoryId='s
 Invoke-MultiScopePrepareOnly -Scopes @($primaryScope,[ordered]@{ repositoryId='SYNTHETIC'; baseRevision='case-variant-primary'; targetRevision='case-variant-primary'; changedFiles=@() }) -ExpectedAllowed $false
 Invoke-MultiScopePrepareOnly -Scopes @($primaryScope,$unchangedCompanion) -ExpectedAllowed $false -TaskPrimaryRepositoryId 'missing-primary'
 
+# A previously delivered companion must be proven from Git, including when
+# the task has released the workspace between verification and delivery.
+$companionClone = Join-Path $runRoot 'companion'
+function Invoke-CompanionFixtureGit {
+    param([string[]] $Arguments)
+    $out = @(& git -C $companionClone -c user.name=Fixture -c user.email=fixture@example.invalid -c commit.gpgsign=false @Arguments)
+    if ($LASTEXITCODE) { throw "Companion fixture failed: $($Arguments[0])" }
+    return $out
+}
+New-Item -ItemType Directory -Path $companionClone -Force | Out-Null
+Invoke-CompanionFixtureGit @('init','-q','-b','main')
+Invoke-CompanionFixtureGit @('commit','--allow-empty','-qm','base')
+$companionBase = Invoke-CompanionFixtureGit @('rev-parse','HEAD')
+Write-Utf8NoBom -Path (Join-Path $companionClone 'code.txt') -Content "reviewed"
+Invoke-CompanionFixtureGit @('add','--','code.txt')
+Invoke-CompanionFixtureGit @('commit','-qm','reviewed')
+$companionTarget = Invoke-CompanionFixtureGit @('rev-parse','HEAD')
+$companionUrl = [string]$testConfig.repositories[0].url
+Invoke-CompanionFixtureGit @('remote','add','origin',$companionUrl)
+Invoke-CompanionFixtureGit @('symbolic-ref','refs/remotes/origin/HEAD','refs/remotes/origin/main')
+Invoke-CompanionFixtureGit @('update-ref','refs/remotes/origin/main',$companionBase)
+$companionId = [string]$testConfig.repositories[0].id
+$fixtureTaskPath = Join-Path $taskRoot 'task.json'
+$fixtureTask = Get-Content -LiteralPath $fixtureTaskPath -Raw -Encoding UTF8 | ConvertFrom-Json
+$previousIds = @($fixtureTask.repositoryIds)
+$fixtureTask.repositoryIds = @('synthetic',$companionId)
+Write-JsonFile -Path $fixtureTaskPath -Value $fixtureTask
+Write-JsonFile -Path (Join-Path $taskRoot "workspaces/$companionId.json") -Value ([ordered]@{
+    taskId=$taskId; repositoryId=$companionId; clonePath=$companionClone; baseSha=$companionBase; baseBranch='main'
+    branch='main'; canonicalOrigin=$companionUrl; lifecycle='released'; runId='fixture'; leaseId='fixture'
+})
+$integratedScope = [ordered]@{ repositoryId=$companionId; baseRevision=$companionBase; targetRevision=$companionTarget; changedFiles=@('code.txt') }
+Invoke-MultiScopePrepareOnly -Scopes @($primaryScope,$integratedScope) -ExpectedAllowed $false
+Invoke-CompanionFixtureGit @('update-ref','refs/remotes/origin/main',$companionTarget)
+Invoke-MultiScopePrepareOnly -Scopes @($primaryScope,$integratedScope) -ExpectedAllowed $true
+$integratedScope.changedFiles = @('other.txt')
+Invoke-MultiScopePrepareOnly -Scopes @($primaryScope,$integratedScope) -ExpectedAllowed $false
+$integratedScope.changedFiles = @('code.txt')
+Write-Utf8NoBom -Path (Join-Path $companionClone 'unexpected.txt') -Content 'unreviewed'
+Invoke-MultiScopePrepareOnly -Scopes @($primaryScope,$integratedScope) -ExpectedAllowed $false
+$fixtureTask = Get-Content -LiteralPath $fixtureTaskPath -Raw -Encoding UTF8 | ConvertFrom-Json
+$fixtureTask.repositoryIds = $previousIds
+Write-JsonFile -Path $fixtureTaskPath -Value $fixtureTask
+
 # Approved, independently confirmed product rework is local remediation, not
 # delivery.  It must therefore reach Developer before either the single-delivery
 # scope or blocked-coverage pre-push gate is evaluated.
