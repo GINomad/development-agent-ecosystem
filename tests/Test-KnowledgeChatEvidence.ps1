@@ -60,6 +60,32 @@ try {
         Assert-That $rejected "A forged confirmation was accepted ($case)."
     }
     Write-Utf8NoBom -Path $ledger -Content $original
+    $letter=$document|ConvertTo-Json -Depth 24|ConvertFrom-Json
+    $item=$letter.entries[0]
+    $url='https://example.org/messages/123'
+    $item.source=$url
+    $item.discussionIds=@('owner-message')
+    $item.evidence=@($url)
+    $item.chatEvidence=@{sourceUrl=$url;confirmationType='confirmed-correspondence';confirmationEvidenceId='owner-message';confirmedBy='user';confirmedAtUtc='2026-12-14T10:00:00Z'}
+    $mailEvent=@{eventId='owner-message';type='user-comment';actor='user';timestampUtc='2026-12-14T10:00:00Z';summary=('Подтверждаю знание: '+$url+' | '+$item.statement)}
+    Write-Utf8NoBom -Path $ledger -Content ($mailEvent|ConvertTo-Json -Compress)
+    Write-Json $artifact $letter
+    & (Join-Path $root 'scripts/Test-AgentOutcomeArtifact.ps1') -TaskId $taskId -AgentId knowledge_keeper -ArtifactName 'knowledge-update.json' -Path $artifact -TaskRoot $taskRoot
+    foreach($field in @('statement','link','author','timestamp')){
+        $copy=$letter|ConvertTo-Json -Depth 24|ConvertFrom-Json
+        $candidate=$copy.entries[0]
+        switch($field){
+            'statement' {$candidate.statement+=' altered'}
+            'link' {$candidate.source=$candidate.chatEvidence.sourceUrl='https://example.org/messages/456'}
+            'author' {$candidate.chatEvidence.confirmedBy='reviewer'}
+            'timestamp' {$candidate.chatEvidence.confirmedAtUtc='2026-12-13T10:00:00Z'}
+        }
+        Write-Json $artifact $copy
+        $rejected=$false
+        try { & (Join-Path $root 'scripts/Test-AgentOutcomeArtifact.ps1') -TaskId $taskId -AgentId knowledge_keeper -ArtifactName 'knowledge-update.json' -Path $artifact -TaskRoot $taskRoot } catch { $rejected=$true }
+        Assert-That $rejected "A substituted correspondence $field was accepted."
+    }
+    Write-Utf8NoBom -Path $ledger -Content $original
     $invalid=($document|ConvertTo-Json -Depth 24|ConvertFrom-Json);$invalid.entries[0].chatEvidence.confirmationType='assistant-summary';Write-Json $artifact $invalid
     $rejected=$false;try { & (Join-Path $root 'scripts/Test-AgentOutcomeArtifact.ps1') -TaskId $taskId -AgentId knowledge_keeper -ArtifactName 'knowledge-update.json' -Path $artifact -TaskRoot $taskRoot } catch {$rejected=$true}
     Assert-That $rejected 'Unaccountable chat confirmation was accepted.'
