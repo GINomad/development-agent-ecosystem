@@ -24,6 +24,61 @@ $coordinatorPath = Resolve-EcosystemPath -Value ([string]$config.workflow.worksp
 $coordinator = if (Test-Path -LiteralPath $coordinatorPath -PathType Leaf) { try { Get-Content -LiteralPath $coordinatorPath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $null } } else { $null }
 $coordinatorLeases = @(if ($coordinator -and $coordinator.PSObject.Properties['leases']) { $coordinator.leases })
 
+function Format-TaskTime($Value) {
+    if ($Value -is [datetime]) { return $Value.ToUniversalTime().ToString('o') }
+    return [string]$Value
+}
+# A dashboard projection must not grant permission to start work. Use the
+# persisted status for actions, and the activity label for display only.
+function Get-TaskActivity($Task, $Scheduler, $Root) {
+    $status=[string]$Task.status
+    $activity=[ordered]@{ label=$status; hint=''; pendingDecisions=$null; approvedFixes=0; leaseStale=$false }
+    $grace=[int]$config.workflow.workspaceScheduling.staleLeaseGraceSeconds
+    if ($Scheduler.lease) {
+        $heartbeat=$Scheduler.lease.heartbeatAtUtc
+        if ($heartbeat) { try { $activity.leaseStale=([datetime]::UtcNow-([datetime]$heartbeat).ToUniversalTime()).TotalSeconds -gt $grace } catch { $activity.leaseStale=$true } }
+    }
+    if ($status -eq 'running' -and $activity.leaseStale) {
+        $activity.label='heartbeat overdue'
+        $activity.hint='No recent workspace heartbeat. Check the controller before restarting.'
+    } elseif ($status -eq 'running' -and -not $Scheduler.lease -and $Task.PSObject.Properties['workflowHeartbeatAtUtc'] -and $Task.workflowHeartbeatAtUtc -and $Task.PSObject.Properties['workspaceLeaseId'] -and $Task.workspaceLeaseId) {
+        try {
+            if (([datetime]::UtcNow-([datetime]$Task.workflowHeartbeatAtUtc).ToUniversalTime()).TotalSeconds -gt $grace) {
+                $activity.label='lease missing'
+                $activity.hint='No matching lease or recent heartbeat. Recovery required.'
+            }
+        } catch { $activity.hint='Heartbeat unavailable.' }
+    } elseif ($status -eq 'review_pending') {
+        try {
+            $review=Join-Path $Root 'review-result.json'
+            $hash=(Get-FileHash -LiteralPath $review -Algorithm SHA256).Hash
+            $verification=Get-Content -LiteralPath (Join-Path $Root 'review-verification.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($verification.verificationStatus -ne 'passed' -or $verification.reviewArtifactSha256 -ne $hash) { throw 'Unverified review' }
+            $findings=@($verification.findingVerifications | Where-Object { $_.verdict -in @('confirmed','needs-human') })
+            $decisions=Join-Path $Root 'review-decisions.json'
+            $byId=@{}
+            if (Test-Path -LiteralPath $decisions) {
+                foreach ($entry in (Get-Content -LiteralPath $decisions -Raw -Encoding UTF8 | ConvertFrom-Json).decisions) {
+                    if ($entry.PSObject.Properties['reviewArtifactSha256'] -and $entry.reviewArtifactSha256 -eq $hash -and $entry.reviewedRevision -eq $verification.reviewedRevision) { $byId[$entry.findingId]=$entry.decision }
+                }
+            }
+            $approved=@($findings | Where-Object { $byId[$_.findingId] -eq 'approved' })
+            $activity.approvedFixes=$approved.Count
+            $activity.pendingDecisions=@($findings | Where-Object { $byId[$_.findingId] -notin @('approved','rejected','bypassed') }).Count
+            if ($findings.Count -and $approved.Count -eq $findings.Count) {
+                $activity.label='fixes approved'
+                $activity.hint='Approved for Developer. Waiting for dispatch.'
+            } elseif ($activity.pendingDecisions) {
+                $activity.hint="Decisions pending · $($activity.pendingDecisions) / $($findings.Count)"
+            } else { $activity.hint='Check review disposition and remaining delivery gates.' }
+        } catch { $activity.hint='Review evidence unavailable or out of date.' }
+    } elseif ($status -eq 'created') { $activity.label='not started' }
+    if ($Task.PSObject.Properties['closure'] -and $Task.closure -and $Task.closure.status -eq 'completed' -and $status -in @('completed','interrupted')) {
+        if ($Task.closure.PSObject.Properties['reason'] -and $Task.closure.reason -match '^Cancelled by the user') { $activity.label='cancelled' }
+    }
+    return [pscustomobject]$activity
+}
+
 if (Test-Path -LiteralPath $tasksRoot -PathType Container) {
     $directories = if ($TaskId) { @(Get-Item -LiteralPath (Join-Path $tasksRoot $TaskId) -ErrorAction SilentlyContinue) } else { @(Get-ChildItem -LiteralPath $tasksRoot -Directory) }
     foreach ($directory in $directories) {
@@ -40,7 +95,9 @@ if (Test-Path -LiteralPath $tasksRoot -PathType Container) {
         $project = @($config.projects | Where-Object { [string]$_.id -eq $projectId } | Select-Object -First 1)
         $projectName = if ($project.Count) { [string]$project[0].name } else { '' }
         $activeLease = @($coordinatorLeases | Where-Object { [string]$_.taskId -eq [string]$task.taskId } | Select-Object -First 1)
-        $scheduler = [pscustomobject][ordered]@{ capacity=$capacity; activeTaskCount=$coordinatorLeases.Count; queuePosition=$null; lease=if ($activeLease.Count) { [pscustomobject][ordered]@{ runId=[string]$activeLease[0].runId; leaseId=[string]$activeLease[0].leaseId; lifecycle=[string]$activeLease[0].lifecycle; acquiredAtUtc=[string]$activeLease[0].acquiredAtUtc; heartbeatAtUtc=[string]$activeLease[0].heartbeatAtUtc; controllerProcessId=if ($activeLease[0].PSObject.Properties['controllerProcessId']) { [int]$activeLease[0].controllerProcessId } else { $null }; controllerStartedAtUtc=if ($activeLease[0].PSObject.Properties['controllerStartedAtUtc']) { [string]$activeLease[0].controllerStartedAtUtc } else { $null } } } else { $null } }
+        $scheduler = [pscustomobject][ordered]@{ capacity=$capacity; activeTaskCount=$coordinatorLeases.Count; queuePosition=$null; lease=if ($activeLease.Count) { [pscustomobject][ordered]@{ runId=[string]$activeLease[0].runId; leaseId=[string]$activeLease[0].leaseId; lifecycle=[string]$activeLease[0].lifecycle; acquiredAtUtc=[string]$activeLease[0].acquiredAtUtc; heartbeatAtUtc=(Format-TaskTime $activeLease[0].heartbeatAtUtc); controllerProcessId=if ($activeLease[0].PSObject.Properties['controllerProcessId']) { [int]$activeLease[0].controllerProcessId } else { $null }; controllerStartedAtUtc=if ($activeLease[0].PSObject.Properties['controllerStartedAtUtc']) { [string]$activeLease[0].controllerStartedAtUtc } else { $null } } } else { $null } }
+        $activity=Get-TaskActivity $task $scheduler $directory.FullName
+        $statusTime=if ($task.PSObject.Properties['updatedAtUtc']) { Format-TaskTime $task.updatedAtUtc } else { Format-TaskTime $task.createdAtUtc }
         if ($Summary) {
             $items.Add([pscustomobject][ordered]@{
                 taskId = [string]$task.taskId
@@ -55,7 +112,8 @@ if (Test-Path -LiteralPath $tasksRoot -PathType Container) {
                 currentStage = if ($task.PSObject.Properties['currentStage']) { [string]$task.currentStage } else { '' }
                 lastMessage = if ($task.PSObject.Properties['lastMessage']) { [string]$task.lastMessage } else { '' }
                 createdAtUtc = [string]$task.createdAtUtc
-                updatedAtUtc = if ($task.PSObject.Properties['updatedAtUtc']) { [string]$task.updatedAtUtc } else { [string]$task.createdAtUtc }
+                updatedAtUtc = $statusTime
+                activity = $activity
                 workflowProcessId = if ($task.PSObject.Properties['workflowProcessId']) { [int]$task.workflowProcessId } else { $null }
                 executionRunId = if ($task.PSObject.Properties['executionRunId']) { [string]$task.executionRunId } else { $null }
                 workspaceLeaseId = if ($task.PSObject.Properties['workspaceLeaseId']) { [string]$task.workspaceLeaseId } else { $null }
@@ -109,8 +167,8 @@ if (Test-Path -LiteralPath $tasksRoot -PathType Container) {
         foreach ($agentId in $agentIds) {
             $value = $null
             if ($task.PSObject.Properties['agentStatuses'] -and $task.agentStatuses.PSObject.Properties[$agentId]) { $value = $task.agentStatuses.$agentId }
-            $modelRoute = @($modelRouteDecisions | Where-Object { [string]$_.agentId -eq $agentId } | Select-Object -Last 1)
-            $providerRoute = @($providerRouteDecisions | Where-Object { [string]$_.agentId -eq $agentId } | Select-Object -Last 1)
+            $modelRoute = @($modelRouteDecisions | Where-Object { $_ -and $_.PSObject.Properties['agentId'] -and [string]$_.agentId -eq $agentId } | Select-Object -Last 1)
+            $providerRoute = @($providerRouteDecisions | Where-Object { $_ -and $_.PSObject.Properties['agentId'] -and [string]$_.agentId -eq $agentId } | Select-Object -Last 1)
             $agentConfig = @($config.agents | Where-Object { [string]$_.id -eq $agentId } | Select-Object -First 1)
             $providerOverride = if ($providerOverrides -and $providerOverrides.agents.PSObject.Properties[$agentId]) { [string]$providerOverrides.agents.PSObject.Properties[$agentId].Value.provider } else { '' }
             $providerLimit = $null
@@ -118,8 +176,8 @@ if (Test-Path -LiteralPath $tasksRoot -PathType Container) {
             if (Test-Path -LiteralPath $providerLimitPath -PathType Leaf) { try { $providerLimit = Get-Content -LiteralPath $providerLimitPath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $providerLimit = $null } }
             $agentStatuses[$agentId] = [pscustomobject][ordered]@{
                 status = if ($value) { [string]$value.status } else { 'pending' }
-                updatedAtUtc = if ($value) { [string]$value.updatedAtUtc } else { $null }
-                message = if ($value) { [string]$value.message } else { '' }
+                updatedAtUtc = if ($value) { Format-TaskTime $value.updatedAtUtc } else { $null }
+                message = if ($value -and $value.PSObject.Properties['message']) { [string]$value.message } else { '' }
                 unreadCommentCount = @($unacknowledgedComments | Where-Object { $_.PSObject.Properties['targetAgentId'] -and [string]$_.targetAgentId -eq $agentId }).Count
                 provider = if ($providerOverride) { $providerOverride } elseif ($providerRoute.Count) { [string]$providerRoute[0].provider } elseif ($agentConfig.Count) { [string]$agentConfig[0].provider } else { [string]$config.providerRouting.defaultProvider }
                 providerRoute = if ($providerRoute.Count) { [pscustomobject][ordered]@{ tier=[string]$providerRoute[0].tier; model=[string]$providerRoute[0].model; reasoningEffort=[string]$providerRoute[0].reasoningEffort; decisionId=[string]$providerRoute[0].decisionId } } else { $null }
@@ -164,7 +222,9 @@ if (Test-Path -LiteralPath $tasksRoot -PathType Container) {
             currentStage = if ($task.PSObject.Properties['currentStage']) { [string]$task.currentStage } else { '' }
             lastMessage = if ($task.PSObject.Properties['lastMessage']) { [string]$task.lastMessage } elseif ($lastEvent.Count) { [string]$lastEvent[0].summary } else { '' }
             createdAtUtc = [string]$task.createdAtUtc
-            updatedAtUtc = $lastUpdated
+            updatedAtUtc = $statusTime
+            lastEventAtUtc = $lastUpdated
+            activity = $activity
             workflowProcessId = if ($task.PSObject.Properties['workflowProcessId']) { [int]$task.workflowProcessId } else { $null }
             executionRunId = if ($task.PSObject.Properties['executionRunId']) { [string]$task.executionRunId } else { $null }
             workspaceLeaseId = if ($task.PSObject.Properties['workspaceLeaseId']) { [string]$task.workspaceLeaseId } else { $null }

@@ -419,6 +419,11 @@ try {
                     Send-Json -Response $response -Value @{ workItems=@($result.WorkItems) }
                     continue
                 }
+                if ($request.HttpMethod -eq 'GET' -and $path -eq '/api/obsidian') {
+                    $vaultInfo=& (Join-Path $PSScriptRoot 'Get-ObsidianStatus.ps1') -StateRoot $stateRoot
+                    Send-Json -Response $response -Value $vaultInfo
+                    continue
+                }
                 if ($request.HttpMethod -eq 'GET' -and $path -eq '/api/tasks') {
                     $taskParameters = @{ ConfigPath=$ConfigPath; IncludeCompleted=($request.QueryString['includeCompleted'] -eq 'true'); Summary=$true }
                     if (-not [string]::IsNullOrWhiteSpace($CodexHome)) { $taskParameters.CodexHome = $CodexHome }

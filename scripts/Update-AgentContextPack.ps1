@@ -242,7 +242,9 @@ function ConvertTo-ContextPackIdentityJson {
     } | ConvertTo-Json -Depth 20 -Compress)
 }
 
-if ($existing -and [string]$existing.recipient -eq $RecipientAgentId -and
+# Old context packs without repository fingerprints must be rebuilt.
+if ($existing -and $existing.PSObject.Properties['repositoryMaps'] -and $existing.PSObject.Properties['engineeringGuidance'] -and
+    $existing.PSObject.Properties['artifactSummaries'] -and [string]$existing.recipient -eq $RecipientAgentId -and
     (ConvertTo-ContextPackIdentityJson -Value $existing) -eq (ConvertTo-ContextPackIdentityJson -Value ([pscustomobject]$pack))) {
     foreach ($expected in $artifactSummaries) {
         $actual = @($existing.artifactSummaries | Where-Object { [string]$_.name -eq [string]$expected.name }) | Select-Object -First 1

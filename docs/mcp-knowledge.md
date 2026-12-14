@@ -23,3 +23,18 @@ MCP 1.3 extends existing list_knowledge with projectId, category, tags (all requ
 New knowledge-update artifacts use schemaVersion 2.0 with title, description, applicability, category, tags and discussionIds. Legacy artifacts remain readable and valid; missing provenance is never inferred as verified evidence. Category labels are architecture & design, coding standards and practices, and business. Tags such as tech-debt, coding-standard, discussion, proposals and business-flow/<name> are derived from existing content and maintained by Knowledge Keeper.
 
 Every new final or partial publication binds the exact knowledge-update SHA-256. The index must contain that artifact before a knowledge-indexed receipt is emitted, and final closure requires the receipt for the exact outcome and artifact hash. Old completed tasks with only a bound completed summary may be imported as unreviewed when the knowledge file predates that publication. Their original claimed status is preserved in provenance; legacy import never promotes an unbound statement into verified guidance. Unpublished current-task artifacts, including failed or running work, remain excluded.
+
+## Obsidian navigation
+
+An enabled local Agent Knowledge vault can add a navigation link to an indexed
+`read_knowledge` result at `data.knowledge.obsidianUri`. The signed session
+records the link only when the published marker matches the catalog index
+and the scoped card exists. The card is a live projection. For reproducible
+evidence retain the revision and provenance returned by MCP. A refresh after
+session creation can move the link to a newer version. Personal notes are
+outside the MCP catalog. The desktop application can remain closed.
+
+Workspace Insights shows publications, last successful export and last check,
+catalog and Wiki coverage, and the selected project's observed MCP reads with
+a link. A read counts a returned page, including pagination. It does not
+measure desktop opens, time spent reading, or approval of unverified claims.

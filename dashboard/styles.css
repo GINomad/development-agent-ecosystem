@@ -728,3 +728,11 @@ details.task-workspace-summary[open] > summary { margin-bottom: 12px; }
 
 .review-run-health { display:grid; gap:4px; margin:8px 0 16px; font-size:.85rem; overflow-wrap:anywhere; }
 .review-run-health.has-warning { border-left:3px solid #d88a26; padding:8px 12px; background:rgba(216,138,38,.09); }
+
+#obsidianWorkspace { margin: 1rem 0; padding: 1rem; border: 1px solid var(--line, #8999ac55); border-radius: 12px; }
+#obsidianWorkspace h3 { margin: 0; }
+#obsidianWorkspace .metric-grid { grid-template-columns: repeat(auto-fit, minmax(min(165px, 100%), 1fr)); }
+#obsidianWorkspace a { display: inline-block; margin: 0.7rem 1rem 0 0; }
+#obsidianWorkspace a.hidden { display: none; }
+.tracked-task-heading { flex-wrap: wrap; }
+#connectionStatus { overflow-wrap: anywhere; }

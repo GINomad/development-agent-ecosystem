@@ -24,6 +24,12 @@ function Get-TextHash([string] $Value) {
     try { return ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Value)))).Replace('-','').ToLowerInvariant() }
     finally { $sha.Dispose() }
 }
+# Keep long task IDs below the legacy host's path limit, including profile
+# suffixes and temporary file names. The manifest binds both original IDs.
+if (($bundleRoot.Length + 80) -ge 260) {
+    $shortId=(Get-TextHash "$RunId|$InvocationId").Substring(0,24)
+    $bundleRoot=Join-Path $TaskRoot "execution-bundles\$shortId"
+}
 $configHash = Get-TextHash $configJson
 $sourceProvenance = & (Join-Path $PSScriptRoot 'Get-EcosystemSourceFingerprint.ps1') -Root $root
 $expectedProfiles = @{}
@@ -48,7 +54,7 @@ $result = Invoke-EcosystemFileLock -LockPath ($bundleRoot + '.lock') -Action {
     if ($reused) {
         $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
         if ([string]$manifest.fingerprint -ne $fingerprint) { throw 'Immutable agent launch bundle inputs changed for the same invocation.' }
-        if ([string]$manifest.invocationId -ne $InvocationId) { throw 'Immutable agent launch bundle invocation identity changed.' }
+        if ([string]$manifest.runId -ne $RunId -or [string]$manifest.invocationId -ne $InvocationId) { throw 'Immutable agent launch bundle invocation identity changed.' }
         if (@($manifest.agentFiles).Count -ne $expectedProfiles.Count) { throw 'Immutable agent launch bundle role set changed.' }
         $seen = @{}
         foreach ($file in @($manifest.agentFiles)) {

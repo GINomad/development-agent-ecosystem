@@ -39,7 +39,7 @@
           <h2 id="workflowsTitle">Tasks and agents</h2>
           <p class="muted">Tasks needing your attention appear first. Updates are automatic.</p>
           <p class="attention-summary" id="taskAttentionSummary" role="status" aria-live="polite">Loading task priorities…</p>
-          <div class="capacity-status" id="capacityStatus">Scheduler capacity is loading...</div>
+          <div class="capacity-status" id="capacityStatus" role="status">Scheduler capacity is loading...</div>
         </div>
         <div class="monitor-controls">
           <div class="segmented" role="tablist" aria-label="Review workspace">
@@ -399,6 +399,13 @@
         </div>
       </div>
 
+      <section id="obsidianWorkspace" aria-label="Obsidian sync">
+        <h3>Obsidian · Agent Knowledge</h3>
+        <p class="hint" id="obsidianStatus">Checking local vault…</p>
+        <div class="metric-grid" id="obsidianMetrics"></div>
+        <a id="obsidianHome" class="text-button hidden" href="obsidian://open?vault=Agent%20Knowledge&amp;file=Published%2FHome.md">Open vault</a>
+        <a id="obsidianCatalog" class="text-button hidden" href="obsidian://open?vault=Agent%20Knowledge&amp;file=Published%2FCatalog.md">Open catalog</a>
+      </section>
       <div id="analyticsWorkspace" class="insights-workspace">
         <div class="metric-grid" id="analyticsSummary"></div>
         <section class="insight-panel">

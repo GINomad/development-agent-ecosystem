@@ -74,6 +74,14 @@ foreach($role in $roles){
         $artifactSummaries+=@{name=$artifact;sha256=(Get-FileHash -LiteralPath (Join-Path $taskRoot $artifact) -Algorithm SHA256).Hash.ToLowerInvariant();summary='Synthetic public artifact'}
     }
     Write-Json (Join-Path $taskRoot 'context-pack.json') @{taskId=$taskId;recipient=$role;acceptedKnowledge=@('Verified knowledge');heldScope=@('held-1');openQuestions=@();engineeringGuidance=@{selectedSkills=@('skill')};artifactSummaries=$artifactSummaries}
+    $catalogFile=Join-Path $config.runtime.stateRoot 'knowledge-catalog/index.json'
+    $published=Join-Path $config.runtime.stateRoot 'obsidian/Agent Knowledge/Published'
+    [void][IO.Directory]::CreateDirectory((Join-Path $published 'Catalog'))
+    Write-Json (Join-Path $config.runtime.stateRoot 'obsidian/enabled.json') @{enabled=$true}
+    Write-Json (Join-Path $published '.ecosystem.json') @{owner='development-agent-ecosystem';format=3;catalogHash=(Get-FileHash $catalogFile).Hash}
+    foreach($entry in (Get-Content $catalogFile -Raw|ConvertFrom-Json).entries){
+        [IO.File]::WriteAllText((Join-Path $published "Catalog/$($entry.id).md"),'Not an agent source.')
+    }
     $session=& (Join-Path $root 'scripts\New-McpSession.ps1') -TaskId $taskId -AgentId $role -RunId $runId -LeaseId $leaseId -AttemptId $attemptId -TaskRoot $taskRoot -Workspaces @($taskRoot) -Config $config
     $catalog=@($session.Session.sources)
     Assert-That (@($catalog|Where-Object path -like ($otherRoot+'*')).Count -eq 0) "Other project leaked to $role."
@@ -150,6 +158,7 @@ foreach($role in $roles){
         Assert-That ($privateIndex.data.total -eq 0) 'MCP project filter escaped its task scope.'
         $indexedRead=Rpc 'read_knowledge' @{name=$indexed.data.items[0].id;maxLines=2}
         Assert-That ($indexedRead.data.text -match 'Only the scoped project' -and $indexedRead.data.knowledge.freshness -eq 'unreviewed' -and $indexedRead.data.knowledge.version -eq 1) 'Indexed read lost readable content or source validation state.'
+        Assert-That ($indexedRead.data.knowledge.obsidianUri -eq ('obsidian://open?vault=Agent%20Knowledge&file=Published%2FCatalog%2F'+$indexedRead.data.id.Substring(6)+'.md')) 'The scoped record lost its Obsidian navigation link.'
         [IO.File]::AppendAllText((Join-Path $projectRoot 'domain.md'),'Changed.')
         $staleIndex=Rpc 'read_knowledge' @{name=$indexed.data.items[0].id}
         Assert-That ($staleIndex.error.message -match 'Source revision changed') 'Indexed read served a changed original source under its old revision.'
