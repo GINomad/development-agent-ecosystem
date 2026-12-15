@@ -171,13 +171,35 @@ if ($AgentId -eq 'reviewer') {
     $publicationEvidence.Add([string]$snapshot.SnapshotPath)
 }
 
-if ($AgentId -eq 'knowledge_keeper') { $publicationEvidence.Add('knowledge-catalog-required:1.0') }
-
-$primaryArtifact = if ($validated.Count) { $validated[$validated.Count - 1] } else { $null }
-if ($isPartialKnowledgePublication) {
-    & (Join-Path $PSScriptRoot 'Add-TaskEvent.ps1') -TaskId $TaskId -Actor knowledge_keeper -Type knowledge-updated -Summary 'Knowledge Keeper published verified partial project-local knowledge; final task publication remains gated.' -Artifact (Join-Path $taskRoot 'knowledge-update.json') -Evidence (@('knowledge-publication:partial','task-summary:not-created','final-publication:deferred',"knowledge-update-sha256:$knowledgeUpdateSha256") + @($executionBindingEvidence) | Select-Object -Unique) -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
+if ($AgentId -eq 'knowledge_keeper') {
+    $publicationEvidence.Add('knowledge-catalog-required:1.0')
+    $publicationEvidence.Add('obsidian-publication-required:1.0')
+    # Only validated, hash-bound inputs enter the index. Publish both partial
+    # and final notes before any successful outcome or continuation request.
+    $knowledgePath = Join-Path $taskRoot 'knowledge-update.json'
+    & (Join-Path $PSScriptRoot 'Add-TaskEvent.ps1') -TaskId $TaskId -Actor knowledge_keeper -Type knowledge-updated -Summary 'Knowledge Keeper validated the knowledge update for indexing and Obsidian publication.' -Artifact $knowledgePath -Evidence (@($publicationEvidence) + @($executionBindingEvidence) | Select-Object -Unique) -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
+    try {
+        $catalogPublication = & (Join-Path $PSScriptRoot 'Update-KnowledgeCatalog.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome -PublicationTaskId $TaskId -PublicationSha256 $knowledgeUpdateSha256
+        if (-not $isPartialKnowledgePublication) {
+            foreach ($repositoryMap in @($mapPublication.RepositoryMaps)) {
+                if ($repositoryMap.MapSha256 -notin $catalogPublication.indexedMapHashes) {
+                    throw "Obsidian publication is missing the finalized repository map for '$($repositoryMap.RepositoryId)'."
+                }
+            }
+        }
+        $vaultEvidence = "obsidian-catalog-sha256:$($catalogPublication.obsidianCatalogHash)"
+        $publicationEvidence.Add($vaultEvidence)
+    }
+    catch {
+        $catalogError=$_
+        $failureParameters = @{ TaskId=$TaskId; AgentId='knowledge_keeper'; AgentStatus='failed'; Message='Knowledge indexing or Obsidian publication failed. Retry Knowledge Keeper publication.'; ConfigPath=$ConfigPath; CodexHome=$CodexHome }
+        if (-not $isPartialKnowledgePublication) { $failureParameters.Stage='knowledge_index_failed' }
+        & (Join-Path $PSScriptRoot 'Set-AgentTaskStatus.ps1') @failureParameters | Out-Null
+        throw $catalogError
+    }
 }
 
+$primaryArtifact = if ($validated.Count) { $validated[$validated.Count - 1] } else { $null }
 # Persist completion before continuation bookkeeping; partial knowledge publication
 # preserves the existing task stage and its outstanding delivery gates.
 $outcomeStatusParameters = @{ TaskId=$TaskId; AgentId=$AgentId; AgentStatus='completed'; Message=$Summary; ConfigPath=$ConfigPath; CodexHome=$CodexHome }
@@ -192,17 +214,7 @@ if ([bool]$config.workflow.automaticContinuation.enabled -and ($AgentId -in @('o
 $continuationEvidence = if ($continuationRequest) { @("continuation-event:$([string]$continuationRequest.eventId)") } else { @() }
 $event = & (Join-Path $PSScriptRoot 'Add-TaskEvent.ps1') -TaskId $TaskId -Actor $AgentId -Type agent-result -Summary $Summary -Artifact $primaryArtifact -Evidence (@($validated) + @($publicationEvidence) + @($Evidence) + @($executionBindingEvidence) + $continuationEvidence | Select-Object -Unique) -ConfigPath $ConfigPath -CodexHome $CodexHome
 if ($AgentId -eq 'knowledge_keeper') {
-    try {
-        # Only exact-hash, durably published outcomes enter the shared index.
-        # Final closure additionally requires the matching indexing receipt.
-        $catalogPublication = & (Join-Path $PSScriptRoot 'Update-KnowledgeCatalog.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome -PublicationTaskId $TaskId -PublicationSha256 $knowledgeUpdateSha256
-        & (Join-Path $PSScriptRoot 'Add-TaskEvent.ps1') -TaskId $TaskId -Actor knowledge_keeper -Type knowledge-indexed -Summary 'Published knowledge is available in the project catalog.' -Artifact (Join-Path $taskRoot 'knowledge-update.json') -Evidence @("knowledge-outcome:$([string]$event.eventId)","knowledge-update-sha256:$knowledgeUpdateSha256",'knowledge-catalog-version:1.0') -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
-    }
-    catch {
-        $catalogError=$_
-        & (Join-Path $PSScriptRoot 'Set-AgentTaskStatus.ps1') -TaskId $TaskId -AgentId knowledge_keeper -AgentStatus failed -Stage knowledge_index_failed -Message 'Knowledge was published, but indexing failed. Final closure remains blocked; retry Knowledge Keeper publication.' -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
-        throw $catalogError
-    }
+    & (Join-Path $PSScriptRoot 'Add-TaskEvent.ps1') -TaskId $TaskId -Actor knowledge_keeper -Type knowledge-indexed -Summary 'Published knowledge is indexed and available through MCP in Obsidian.' -Artifact $knowledgePath -Evidence @("knowledge-outcome:$([string]$event.eventId)","knowledge-update-sha256:$knowledgeUpdateSha256",'knowledge-catalog-version:1.0',$vaultEvidence) -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
 }
 $checkpointPath = Join-Path (Join-Path $taskRoot 'agent-checkpoints') "$AgentId.json"
 if (Test-Path -LiteralPath $checkpointPath -PathType Leaf) {

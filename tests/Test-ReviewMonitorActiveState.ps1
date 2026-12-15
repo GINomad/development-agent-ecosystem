@@ -91,42 +91,29 @@ $temporaryRoot = Join-Path ([IO.Path]::GetTempPath()) ('review-monitor-test-' + 
 try {
     New-Item -ItemType Directory -Force -Path $temporaryRoot | Out-Null
     $contextPath = Join-Path $temporaryRoot 'verified-context.json'
-    $priorLocalAppData = $env:LOCALAPPDATA
-    try {
-        # Use an isolated catalog even on machines that already have project knowledge.
-        $env:LOCALAPPDATA = $temporaryRoot
-        $catalogRoot=Join-Path $temporaryRoot 'Codex/development-agent-ecosystem/knowledge-catalog'
-        $recordDir=Join-Path $catalogRoot 'records'
-        New-Item -ItemType Directory -Force $recordDir|Out-Null
-        $record=[ordered]@{id='kn-test';projectId='planning-space';knowledgeId='synthetic';version=1;fingerprint=('a'*64);title='Synthetic rule';freshness='unvalidated';updatedAtUtc='2026-01-01T00:00:00Z';status='verified';content='Use this test evidence.';recordPath='records/test.json'}
-        [IO.File]::WriteAllText((Join-Path $recordDir 'test.json'),($record | ConvertTo-Json))
-        [IO.File]::WriteAllText((Join-Path $catalogRoot 'index.json'),(@{entries=@($record)} | ConvertTo-Json -Depth 6))
-        [IO.File]::WriteAllText((Join-Path $catalogRoot 'index.json'),'{"entries":[]}')
-        $pack = & $contextPackerPath -RepositoryId 'azure-planningspace-planningspace' -PullRequestId 9999 -SourceCommit 'abcdef0123456789abcdef0123456789abcdef01' -AutoSelectVerified -OutputPath $contextPath -ConfigPath $ConfigPath -CodexHome $CodexHome
-        Assert-True ($pack.Status -eq 'no-applicable-knowledge' -and -not (Test-Path $contextPath)) 'Fresh catalog should allow review without inventing evidence.'
-        [IO.File]::WriteAllText((Join-Path $catalogRoot 'index.json'),(@{entries=@($record)} | ConvertTo-Json -Depth 6))
-        $pack = & $contextPackerPath -RepositoryId 'azure-planningspace-planningspace' -PullRequestId 9999 -SourceCommit 'abcdef0123456789abcdef0123456789abcdef01' -AutoSelectVerified -OutputPath $contextPath -ConfigPath $ConfigPath -CodexHome $CodexHome
-        Assert-True ($pack.SourceCount -gt 0) 'Auto-selected context contains no verified knowledge.'
-        $validated = & $contextValidatorPath -Path $contextPath -EcosystemRoot $root -ExpectedKey 'azure-devops/azure-planningspace-planningspace/9999'
-        Assert-True (@($validated.sources | Where-Object { $_.kind -eq 'catalog-record' }).Count -gt 0) 'Auto-selected context does not preserve verified catalog provenance.'
-        $entries=@($record)
-        foreach ($id in @('other','exact','same')) {
-            $sample=$record | ConvertTo-Json | ConvertFrom-Json
-            $sample.knowledgeId=$id
-            $sample.id="kn-$id"
-            $sample.recordPath="records/$id.json"
-            $target=if ($id -eq 'other') {'azure-planningspace-ps-excel-agent'} else {'azure-planningspace-planningspace'}
-            $sample|Add-Member -NotePropertyName sourceBindings -NotePropertyValue @(@{repositoryId=$target;path="src/$id.cs"})
-            [IO.File]::WriteAllText((Join-Path $catalogRoot $sample.recordPath),($sample|ConvertTo-Json -Depth 6))
-            $entries+=$sample
-        }
-        [IO.File]::WriteAllText((Join-Path $catalogRoot 'index.json'),(@{entries=$entries}|ConvertTo-Json -Depth 6))
-        $pack=& $contextPackerPath -RepositoryId 'azure-planningspace-planningspace' -PullRequestId 9999 -SourceCommit 'abcdef0123456789abcdef0123456789abcdef01' -AutoSelectVerified -ChangedFiles 'src\exact.cs' -OutputPath $contextPath -ConfigPath $ConfigPath -CodexHome $CodexHome
-        $validated=& $contextValidatorPath -Path $contextPath -EcosystemRoot $root -ExpectedKey 'azure-devops/azure-planningspace-planningspace/9999'
-        Assert-True (($validated.sources.knowledgeId -join ',') -eq 'exact,same,synthetic') 'Prefer matching paths, then repository and shared context without unrelated services.'
-
+    $fixture = Join-Path $PSScriptRoot 'New-ReviewVaultFixture.ps1'
+    $fixtureArgs = @{Root=$temporaryRoot;ConfigPath=$ConfigPath;CodexHome=$CodexHome}
+    $empty = & $fixture @fixtureArgs -EntryNames @()
+    $packArgs = @{
+        RepositoryId='azure-planningspace-planningspace';PullRequestId=9999;SourceCommit='abcdef0123456789abcdef0123456789abcdef01'
+        AutoSelectVerified=$true;OutputPath=$contextPath;ConfigPath=$empty.ConfigPath;CodexHome=$CodexHome
     }
-    finally { $env:LOCALAPPDATA = $priorLocalAppData }
+    $validatorArgs = @{Path=$contextPath;EcosystemRoot=$temporaryRoot;ExpectedKey='azure-devops/azure-planningspace-planningspace/9999'}
+    $pack = & $contextPackerPath @packArgs
+    Assert-True ($pack.Status -eq 'no-applicable-knowledge' -and -not (Test-Path $contextPath)) 'Fresh catalog should allow review without inventing evidence.'
+    $data = & $fixture @fixtureArgs -EntryNames @('synthetic','other','exact','same')
+    $pack = & $contextPackerPath @packArgs -ChangedFiles 'src\exact.cs'
+    Assert-True ($pack.SourceCount -eq 3) 'Auto-selected context contains the wrong number of verified records.'
+    Assert-True ((Get-Content $contextPath -Raw) -notmatch 'Use this test evidence') 'Review packs must not cache reusable copies of knowledge.'
+    [IO.File]::WriteAllText((Join-Path $data.StateRoot 'knowledge-catalog/records/exact.json'),'legacy fallback must never be used')
+    $validated = & $contextValidatorPath @validatorArgs
+    Assert-True (($validated.sources.knowledgeId -join ',') -eq 'exact,same,synthetic') 'Prefer matching paths, then repository and shared context without unrelated services.'
+    Assert-True ($validated.sources[0].kind -eq 'mcp-obsidian' -and $validated.content -match 'Use this test evidence for exact') 'Validated evidence must come from the MCP vault reader.'
+    $note = Join-Path $data.StateRoot "obsidian/Agent Knowledge/Published/Catalog/$($data.Entries[2].id).md"
+    [IO.File]::AppendAllText($note, 'tampered')
+    $rejected = $false
+    try { & $contextValidatorPath @validatorArgs | Out-Null } catch { $rejected = $_.Exception.Message -match 'revision changed|hash mismatch' }
+    Assert-True $rejected 'Changed notes must invalidate earlier review packs.'
 }
 finally {
     if (Test-Path -LiteralPath $temporaryRoot) { Remove-Item -LiteralPath $temporaryRoot -Recurse -Force }

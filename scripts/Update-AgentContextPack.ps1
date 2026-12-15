@@ -168,8 +168,14 @@ $manualHeldScope = @($existingHeldScope | Where-Object {
 })
 $heldScope = @($manualHeldScope + @($analysisHeldScope) | Select-Object -Unique)
 $detectedStack = if ($existing -and $existing.PSObject.Properties['engineeringGuidance']) { @($existing.engineeringGuidance.detectedStack | ForEach-Object { [string]$_ }) } else { @() }
-$acceptedKnowledge = if ($existing -and $existing.PSObject.Properties['acceptedKnowledge']) { @($existing.acceptedKnowledge) } else { @() }
-$preservedSources = if ($existing -and $existing.PSObject.Properties['sources']) { @($existing.sources | Where-Object { [string]$_.kind -eq 'knowledge' }) } else { @() }
+# Do not propagate legacy filesystem pointers on resume. Skills are reselected
+# below and account for their own project and role boundaries.
+$acceptedKnowledge = @(if ($existing -and $existing.PSObject.Properties['acceptedKnowledge']) {
+    $existing.acceptedKnowledge | Where-Object { $_ -and ($_.kind -ne 'knowledge' -or $_.location -cmatch '^entry/kn-[a-f0-9]{24}$') }
+})
+$preservedSources = @(if ($existing -and $existing.PSObject.Properties['sources']) {
+    $existing.sources | Where-Object { $_ -and $_.kind -eq 'knowledge' -and $_.location -cmatch '^entry/kn-[a-f0-9]{24}$' }
+})
 $repositoryMaps = [Collections.Generic.List[object]]::new()
 $repositoryMapSources = [Collections.Generic.List[object]]::new()
 $repositoryMapRoot = Join-Path $stateRoot 'repository-maps'
@@ -209,7 +215,7 @@ $pack = [ordered]@{
     taskId = $TaskId
     recipient = $RecipientAgentId
     createdAtUtc = [DateTime]::UtcNow.ToString('o')
-    sources = @($preservedSources | Where-Object { [string]$_.reason -notlike 'Local project skill matched*' -and [string]$_.reason -notlike 'Configured shared skill;*' }) + @($sharedSkillSources) + @($projectSkillSources) + @($repositoryMapSources) + @($artifactSources)
+    sources = @($preservedSources) + @($sharedSkillSources) + @($projectSkillSources) + @($repositoryMapSources) + @($artifactSources)
     acceptedKnowledge = @($acceptedKnowledge)
     artifactSummaries = @($artifactSummaries)
     repositoryMaps = @($repositoryMaps)

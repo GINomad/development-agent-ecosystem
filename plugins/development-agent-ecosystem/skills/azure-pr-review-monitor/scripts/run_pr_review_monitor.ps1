@@ -446,7 +446,7 @@ $patch
                 $provenance = [Collections.Generic.List[string]]::new()
                 $provenance.Add(''); $provenance.Add('## Verified review context provenance'); $provenance.Add('')
                 $provenance.Add("- Digest: ``$($verifiedContext.digest)``")
-                foreach ($source in @($verifiedContext.sources)) { $provenance.Add("- $($source.kind): $($source.path) (``$($source.sha256)``)") }
+                foreach ($source in @($verifiedContext.sources)) { $provenance.Add("- $($source.kind): [$($source.path)]($($source.obsidianUri)) (``$($source.sha256)``)") }
                 Add-Content -LiteralPath $reportPath -Value ($provenance -join [Environment]::NewLine) -Encoding UTF8
             }
             $findingsPath = & $ReviewProcessorPath -ReportPath $reportPath -DispositionsPath $DispositionsPath -RepositoryName $pr.repositoryName -PullRequestId $pr.pullRequestId -SourceCommit $pr.sourceCommit -Provider $pr.provider -RepositoryConfigId $repository.id -RepositoryUrl $pr.repositoryUrl -PullRequestUrl $pr.url -DispositionRepository "$($pr.provider)/$($repository.id)"

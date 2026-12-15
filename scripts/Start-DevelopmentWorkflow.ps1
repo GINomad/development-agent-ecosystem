@@ -462,7 +462,7 @@ Primary workspace: $([IO.Path]::GetFullPath($Workspace))
 Active working directory: $agentWorkingDirectory$(if ($ecosystemWorkingDirectorySelected) { ' (automatically selected for ecosystem maintenance)' } else { '' })
 All target workspaces: $($workspacePaths -join '; ')
 Repository config IDs: $($RepositoryIds -join ', ')
-Global coding standards (apply to every repository): $globalStandardsPath
+Global coding standards (apply to every repository): use ecosystem-read MCP list_knowledge and read_knowledge for the published Obsidian standards. Never open shared knowledge files directly, including during recovery.
 Additional user instruction: $UserInstruction
 Execution mode: $executionMode ($workflowSandboxMode)
 Provider route: $($providerRoute.provider); $($providerRoute.tier) -> $($providerRoute.model) with $($providerRoute.reasoningEffort) reasoning (decision $($providerRoute.decisionId))
@@ -488,7 +488,7 @@ Resume rules:
 - Each permitted agent chooses the largest coherent bounded work block that stays inside ready scope, its role, approval gates, and configured context limits. It may execute successive blocks in the same invocation.
 - At the end of every work block, the active agent calls Get-AgentCommentBatch.ps1 once, applies all applicable comments as one batch, acknowledges the processed IDs once, and decides whether another block is necessary. No restart is needed while that agent is still running. A comment addressed to another agent remains pending for that agent.
 - If a batched comment is wholly or partly outside the active agent's configured responsibilities, that agent calls Request-OrchestratorCommentRouting.ps1 once for the affected IDs instead of acting outside its authority. After the agent publishes a successful outcome, dispatch Orchestrator before the normal next role; after Orchestrator routes the remainder, dispatch its earliest eligible target automatically. Do not require a manual restart for this authority handoff.
-- Obtain context-pack summaries through MCP get_context_pack first; use `context-pack.json` only under the documented fallback conditions. Reuse summaries for unchanged artifacts. Read only the listed changed artifacts plus a role's own private checkpoint; reopen an unchanged artifact only for a named evidence gap.
+- Obtain context-pack summaries through MCP get_context_pack first; direct fallback is limited to task evidence and allowed skills. Resolve knowledge references exclusively through MCP even when the circuit is open. Reuse summaries for unchanged artifacts. Read only the listed changed artifacts plus a role's own private checkpoint; reopen an unchanged artifact only for a named evidence gap.
 
 Live task control:
 - The persistent ledger is $($task.TaskRoot)\task-ledger.jsonl.

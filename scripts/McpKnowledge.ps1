@@ -7,9 +7,61 @@ function Assert-McpSourcePath {
     catch { if ($_.Exception.Message -match 'reparse points') { throw 'MCP sources must not traverse reparse points.' }; throw }
 }
 
+. (Join-Path $PSScriptRoot 'Read-McpBoundSnapshot.ps1')
+
+# Shared read-only MCP provider for sessions, background curation and review packs.
+# The receipt lives outside the editable vault. The authoring index is a generation
+# fence only. Neither its records nor provenance paths supply fallback text.
+function Get-McpVaultSnapshot {
+    param([Parameter(Mandatory)]$Config,[string]$CodexHome)
+    $state=Get-EcosystemStateRoot -Config $Config -CodexHome $CodexHome
+    $vault=Join-Path $state 'obsidian/Agent Knowledge'
+    $receipt=Join-Path $state 'obsidian/metrics.json'
+    $index=Join-Path $vault 'Published/.mcp-index.json'
+    $catalog=Join-Path $state 'knowledge-catalog/index.json'
+    foreach($path in @($receipt,$index,$catalog)){
+        if(-not [IO.File]::Exists($path)){throw 'Obsidian knowledge is not published. Run Update-KnowledgeCatalog before retrying.'}
+        Assert-McpSourcePath $path
+    }
+    $info=Read-KnowledgeJson $receipt
+    if($info.status -notin @('current','published') -or (Get-KnowledgeProperty $info 'mcpIndexHash' '') -notmatch '^[a-f0-9]{64}$'){
+        throw 'Obsidian publication is incomplete. Refresh the vault before reading knowledge.'
+    }
+    $bound=Read-McpBoundSnapshot -Path $index -ExpectedSha256 $info.mcpIndexHash -Label 'Obsidian index'
+    $snapshot=$bound.Text|ConvertFrom-Json
+    if($snapshot.format -ne 1 -or $snapshot.catalogHash -ne $info.catalogHash -or $snapshot.entries.Count -ne $info.catalogEntries -or $snapshot.catalogHash -ne (Get-EcosystemFileSha256 -Path $catalog)){
+        throw 'Source revision changed. Publish the current Obsidian vault before reading knowledge.'
+    }
+    $snapshot|Add-Member -NotePropertyName vault -NotePropertyValue $vault
+    $snapshot
+}
+
+function Get-McpCardPath($Snapshot,$Entry) {
+    if($Entry.id -cnotmatch '^kn-[a-f0-9]{24}$' -or $Entry.noteSha256 -notmatch '^[a-f0-9]{64}$'){throw 'Invalid Obsidian knowledge binding.'}
+    Join-Path $Snapshot.vault "Published/Catalog/$($Entry.id).md"
+}
+
+function Read-McpCardText {
+    param([string]$Path,[string]$Sha256,[int]$Offset,[int]$Length)
+    if(-not [IO.File]::Exists($Path)){throw 'Source revision changed. Obsidian note missing.'}
+    Assert-McpSourcePath $Path
+    if([IO.FileInfo]::new($Path).Length -gt 4194304){throw 'Source exceeds the bounded read size; use a focused knowledge entry.'}
+    $note=Read-McpBoundSnapshot -Path $Path -ExpectedSha256 $Sha256 -Label 'Source'
+    $note.Text.Substring($Offset,$Length).Replace('&#33;[','![').Replace('&lt;','<').Replace('&amp;','&')
+}
+
+function Read-McpVaultRecord {
+    param([Parameter(Mandatory)]$Snapshot,[Parameter(Mandatory)]$Entry)
+    $path=Get-McpCardPath $Snapshot $Entry
+    $text=Read-McpCardText $path $Entry.noteSha256 $Entry.contentOffset $Entry.contentLength
+    $record=$Entry.PSObject.Copy()
+    $record | Add-Member -NotePropertyName content -NotePropertyValue $text
+    $record
+}
+
 function Get-McpKnowledgeSources {
     param([Parameter(Mandatory)] $Config, [Parameter(Mandatory)][string] $AgentId,
-        [string[]] $RepositoryIds = @(), [string] $CodexHome)
+        [string[]] $RepositoryIds = @(), [string] $CodexHome, [switch] $SkillsOnly)
     $agent = @($Config.agents | Where-Object { [string]$_.id -eq $AgentId }) | Select-Object -First 1
     if (-not $agent) { throw "Unknown MCP role '$AgentId'." }
     $sources = [Collections.Generic.List[object]]::new()
@@ -20,54 +72,22 @@ function Get-McpKnowledgeSources {
         Assert-McpSourcePath -Path $full
         $sources.Add([ordered]@{ id=$Id; kind=$Kind; path=$full; sha256=(Get-EcosystemFileSha256 -Path $full) })
     }
-    $roots = @([pscustomobject]@{id='global'; path=(Resolve-EcosystemPath -Value ([string]$Config.knowledge.technicalRoot) -Config $Config -CodexHome $CodexHome)})
-    foreach ($project in @($Config.projects | Where-Object { $_.enabled -and @($_.repositoryIds | Where-Object { $_ -in $RepositoryIds }).Count })) {
-        $roots += [pscustomobject]@{id=('project/'+[string]$project.id); path=(Resolve-EcosystemPath -Value ([string]$project.domainKnowledgeRoot) -Config $Config -CodexHome $CodexHome)}
-    }
-    foreach ($root in $roots) {
-        if (-not (Test-Path -LiteralPath $root.path -PathType Container)) { continue }
-        Assert-McpSourcePath -Path $root.path
-        foreach ($file in @(Get-ChildItem -LiteralPath $root.path -Recurse -File | Where-Object { $_.Extension -in @('.md','.txt','.json','.yaml','.yml') } | Sort-Object FullName)) {
-            $relative = $file.FullName.Substring($root.path.TrimEnd('\','/').Length + 1).Replace('\','/')
-            # Skills are supplied only through the role/project skill allowlist below.
-            if ($relative -match '(^|/)skills/') { continue }
-            Add-Source ($root.id+'/'+$relative) 'knowledge' $file.FullName
-        }
-    }
-    $catalog = Get-KnowledgeCatalog -Config $Config -CodexHome $CodexHome
-    # The link is signed session metadata. Published Markdown never supplies agent input.
-    $vaultPages=$null
-    try {
-        $state=Get-EcosystemStateRoot -Config $Config -CodexHome $CodexHome
-        $enabled=Join-Path $state 'obsidian/enabled.json'
-        $published=Join-Path $state 'obsidian/Agent Knowledge/Published'
-        $marker=Join-Path $published '.ecosystem.json'
-        $catalogIndex=Join-Path (Get-KnowledgeCatalogRoot $Config $CodexHome) 'index.json'
-        if ((Test-Path -LiteralPath $enabled) -and (Test-Path -LiteralPath $marker)) {
-            Assert-McpSourcePath $enabled
-            Assert-McpSourcePath $marker
-            $owner=Read-KnowledgeJson $marker
-            if ((Read-KnowledgeJson $enabled).enabled -and $owner.owner -eq 'development-agent-ecosystem' -and $owner.format -ge 3 -and $owner.catalogHash -eq (Get-EcosystemFileSha256 -Path $catalogIndex)) {
-                $vaultPages=Join-Path $published 'Catalog'
-                Assert-McpSourcePath $vaultPages
+    if (-not $SkillsOnly) {
+        $snapshot=Get-McpVaultSnapshot -Config $Config -CodexHome $CodexHome
+        $scopedProjects = @('global') + @($Config.projects | Where-Object { $_.enabled -and @($_.repositoryIds | Where-Object { $_ -in $RepositoryIds }).Count } | ForEach-Object { [string]$_.id })
+        foreach($entry in @(Find-KnowledgeEntries -Catalog $snapshot -ProjectIds $scopedProjects)){
+            $path=Get-McpCardPath $snapshot $entry
+            $item=[ordered]@{id=('entry/'+$entry.id);kind='knowledge';path=$path;sha256=$entry.noteSha256;provider='obsidian'}
+            foreach($key in @('knowledgeId','projectId','title','description','applicability','category','tags','status','freshness','version','updatedAtUtc','sourceBindings','revalidation','classificationSource','provenance','contentOffset','contentLength','chatEvidence')){
+                $item[$key]=Get-KnowledgeProperty $entry $key
             }
-        }
-    } catch { $vaultPages=$null }
-    $scopedProjects = @('global') + @($Config.projects | Where-Object { $_.enabled -and @($_.repositoryIds | Where-Object { $_ -in $RepositoryIds }).Count } | ForEach-Object { [string]$_.id })
-    foreach ($entry in @(Find-KnowledgeEntries -Catalog $catalog -ProjectIds $scopedProjects)) {
-        $catalogRoot = [IO.Path]::GetFullPath((Get-KnowledgeCatalogRoot $Config $CodexHome)).TrimEnd('\','/')
-        $path = [IO.Path]::GetFullPath((Join-Path $catalogRoot $entry.recordPath))
-        if (-not $path.StartsWith($catalogRoot+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) { throw 'Knowledge path escapes catalog.' }
-        if (-not (Test-Path -LiteralPath $path)) { continue }
-        Assert-McpSourcePath -Path $path
-        $item=[ordered]@{id=('entry/'+$entry.id);kind='knowledge';path=$path;sha256=(Get-EcosystemFileSha256 -Path $path);knowledgeId=$entry.knowledgeId;projectId=$entry.projectId;title=$entry.title;description=$entry.description;category=$entry.category;tags=@($entry.tags);freshness=$entry.freshness;status=$entry.status;version=$entry.version;provenance=@($entry.provenance)}
-        if ($vaultPages -and $entry.id -cmatch '^kn-[a-f0-9]{24}$') {
-            $card=Join-Path $vaultPages ($entry.id+'.md')
-            if ([IO.File]::Exists($card) -and -not ([IO.File]::GetAttributes($card) -band [IO.FileAttributes]::ReparsePoint)) {
-                $item.obsidianUri='obsidian://open?vault=Agent%20Knowledge&file=Published%2FCatalog%2F'+$entry.id+'.md'
+            $item.obsidianUri='obsidian://open?vault=Agent%20Knowledge&file=Published%2FCatalog%2F'+$entry.id+'.md'
+            if($entry.kind -eq 'document'){
+                $prefix=if($entry.projectId -eq 'global'){'global/'}else{'project/'+$entry.projectId+'/'}
+                $item.alias=$prefix+$entry.knowledgeId
             }
+            $sources.Add($item)
         }
-        $sources.Add($item)
     }
     $skillPaths = @($agent.skillPaths | ForEach-Object { Resolve-EcosystemPath -Value ([string]$_) -Config $Config -CodexHome $CodexHome })
     $skillPaths += @(& (Join-Path $PSScriptRoot 'Get-ProjectSkillPaths.ps1') -Config $Config -AgentId $AgentId -RepositoryIds $RepositoryIds -CodexHome $CodexHome)

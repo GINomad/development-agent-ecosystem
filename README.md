@@ -53,7 +53,7 @@ Every Codex runner is supervised. Three identical execution failures terminate t
 
 ## Knowledge and assigned reviews
 
-Use PowerShell 7 for the full installer. It installs Obsidian for the current Windows user with WinGet and exports the managed catalog and Wiki to a local Markdown vault. Use `-SkipObsidian` to omit this step. Chat-only setup leaves desktop tools alone. Use `-MigrateScheduledTasks` to register the background jobs.
+Use PowerShell 7 for the full installer. It installs Obsidian for the current Windows user with WinGet and exports the managed catalog and Wiki to a local Markdown vault. Use `-SkipObsidian` to skip desktop installation. Headless installs still publish the Markdown vault required for [MCP knowledge reads](docs/mcp-knowledge.md). Chat-only setup leaves desktop tools alone. Use `-MigrateScheduledTasks` to register the background jobs.
 
 Open [assigned reviews](http://127.0.0.1:43127/?view=reviews#workflows) in Agent Desk. The monitor records discovery errors and associates each report with the exact source commit. It uses verified project and global knowledge. If a valid catalog has no applicable entries, the review runs without those sources.
 

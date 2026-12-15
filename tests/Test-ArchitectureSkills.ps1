@@ -82,6 +82,19 @@ try {
     $firstHash = Get-EcosystemFileSha256 -Path $packPath
     & (Join-Path $Root 'scripts/Update-AgentContextPack.ps1') -TaskId $taskId -RecipientAgentId requirements_analyst -ConfigPath $contextConfigPath | Out-Null
     if ((Get-EcosystemFileSha256 -Path $packPath) -ne $firstHash) { throw 'Unchanged project context was not reused.' }
+    # Existing task packs may still carry file pointers from earlier roles.
+    $legacy = @{kind='knowledge';location='legacy/standards.md';revision='previous';reason='Previous file guidance'}
+    $reference = @{kind='knowledge';location=('entry/kn-' + 'a'*24);revision='current';reason='Relevant rule'}
+    $pack.sources += @($legacy,$reference)
+    $pack.acceptedKnowledge = @($legacy,$reference)
+    Write-Utf8NoBom -Path $packPath -Content ($pack | ConvertTo-Json -Depth 30)
+    & (Join-Path $Root 'scripts/Update-AgentContextPack.ps1') -TaskId $taskId -RecipientAgentId requirements_analyst -ConfigPath $contextConfigPath | Out-Null
+    $reissued = Get-Content -LiteralPath $packPath -Raw | ConvertFrom-Json
+    if ($legacy.location -in $reissued.sources.location -or $reference.location -notin $reissued.sources.location -or
+        $reissued.acceptedKnowledge.Count -ne 1 -or $reissued.acceptedKnowledge[0].location -ne $reference.location) {
+        throw 'Context reissue must remove legacy knowledge paths and retain MCP entry references.'
+    }
+    $firstHash = Get-EcosystemFileSha256 -Path $packPath
     $localPath = Join-Path $fixture 'a/skills/a-domain/SKILL.md'
     Write-Utf8NoBom -Path $localPath -Content ((Get-Content -LiteralPath $localPath -Raw) + 'Updated verified synthetic rule.')
     & (Join-Path $Root 'scripts/Update-AgentContextPack.ps1') -TaskId $taskId -RecipientAgentId requirements_analyst -ConfigPath $contextConfigPath | Out-Null

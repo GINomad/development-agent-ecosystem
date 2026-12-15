@@ -126,7 +126,7 @@ function Get-KnowledgeCatalog($Config, [string] $CodexHome) {
 }
 
 function Update-KnowledgeCatalog {
-    param([Parameter(Mandatory)] $Config, [string] $CodexHome)
+    param([Parameter(Mandatory)] $Config, [string] $CodexHome, [ref] $IndexHash)
     $catalogRoot = Get-KnowledgeCatalogRoot $Config $CodexHome
     [IO.Directory]::CreateDirectory($catalogRoot) | Out-Null
     Assert-KnowledgePath $catalogRoot
@@ -147,6 +147,8 @@ function Update-KnowledgeCatalog {
         foreach ($project in $projects) { $roots += [pscustomobject]@{projectId=[string]$project.id;path=(Resolve-EcosystemPath -Value ([string]$project.domainKnowledgeRoot) -Config $Config -CodexHome $CodexHome)} }
 
         function Add-CatalogSource([string] $Path, [string] $ProjectId, [string] $Relative, [string] $TaskId = '', [bool] $Published = $false, [bool] $LegacyPublication = $false) {
+            # Receipts enumerate IDs already published by the Keeper. They contain no guidance.
+            if ([IO.Path]::GetFileName($Path) -eq 'publication-receipt.json') { return }
             if (-not $seenFiles.Add($Path)) { return }
             try {
                 Assert-KnowledgePath $Path
@@ -281,18 +283,23 @@ function Update-KnowledgeCatalog {
         $mapFiles = @(if (Test-Path -LiteralPath $mapRoot) { Get-ChildItem -LiteralPath $mapRoot -File -Filter '*.json' })
         foreach ($project in $projects) {
             foreach ($repositoryId in @($project.repositoryIds)) {
-                $mapFile = @($mapFiles | Where-Object { $_.Name.StartsWith("$repositoryId-",[StringComparison]::OrdinalIgnoreCase) } | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1)
+                # A longer repository ID may share this prefix, including across projects.
+                $mapPattern = '^' + [regex]::Escape($repositoryId) + '-[a-f0-9]{64}\.json$'
+                $mapFile = @($mapFiles | Where-Object { $_.Name -match $mapPattern } | Sort-Object LastWriteTimeUtc,Name -Descending | Select-Object -First 1)
                 if (-not $mapFile.Count) { continue }
                 try {
                     Assert-KnowledgePath $mapFile[0].FullName
+                    $mapHash = Get-EcosystemFileSha256 -Path $mapFile[0].FullName
                     $map = Read-KnowledgeJson $mapFile[0].FullName
-                    $graph = [pscustomobject]@{repositoryId=[string]$repositoryId;revision=[string]$map.revision;sourceFingerprint=[string](Get-KnowledgeProperty $map 'sourceFingerprint' '');summary=$map.summary;components=@($map.components);entryPoints=@($map.entryPoints);recommendedStart=@($map.recommendedStart);edges=@($map.edges | Where-Object kind -eq 'references' | Select-Object -First 200);truncated=@($map.edges | Where-Object kind -eq 'references').Count -gt 200}
-                    $body = @("# $repositoryId", "Revision: $($map.revision)", "Source fingerprint: $($graph.sourceFingerprint)", "Files: $($map.summary.fileCount); components: $($map.summary.componentCount)", '## Starting points') + @($map.recommendedStart | ForEach-Object { "- $_" }) + @('## Components') + @($map.components | ForEach-Object { "- $($_.name): $($_.manifest)" }) + @('## Dependencies') + @($graph.edges | ForEach-Object { "- $($_.from) -> $($_.to)" })
+                    if ($map.repositoryId -ne $repositoryId -or "$repositoryId-$($map.sourceFingerprint).json" -ne $mapFile[0].Name) { throw 'Repository map identity mismatch.' }
+                    if ($mapHash -ne (Get-EcosystemFileSha256 -Path $mapFile[0].FullName)) { throw 'Repository map changed during indexing.' }
+                    $graph = [pscustomobject]@{repositoryId=[string]$repositoryId;revision=[string]$map.revision;sourceFingerprint=[string](Get-KnowledgeProperty $map 'sourceFingerprint' '');summary=$map.summary;semanticStatus=[string]$map.audit.semanticStatus;components=@($map.components);entryPoints=@($map.entryPoints);recommendedStart=@($map.recommendedStart);edges=@($map.edges | Where-Object kind -eq 'references' | Select-Object -First 200);truncated=@($map.edges | Where-Object kind -eq 'references').Count -gt 200}
+                    $body = @("# $repositoryId", "Revision: $($map.revision)", "Source fingerprint: $($graph.sourceFingerprint)", "Semantic audit: $($graph.semanticStatus)", "Files: $($map.summary.fileCount); components: $($map.summary.componentCount)", '## Starting points') + @($map.recommendedStart | ForEach-Object { "- $_" }) + @('## Entry points') + @($graph.entryPoints | ForEach-Object { "- $_" }) + @('## Components') + @($map.components | ForEach-Object { "- $($_.name): $($_.manifest)" }) + @('## Dependencies') + @($graph.edges | ForEach-Object { "- $($_.from) -> $($_.to)" })
                     if($graph.truncated){$body+=@('Dependency preview is truncated; the original repository map retains all edges.')}
                     $candidates.Add([pscustomobject][ordered]@{
                         identity="$($project.id)/map/$repositoryId";knowledgeId="map/$repositoryId";projectId=[string]$project.id;title="$repositoryId project map";description="Repository structure, components, dependencies and starting points.";content=($body -join "`n");applicability=[string]$repositoryId
                         category='architecture & design';tags=@('architecture','project-map');classificationSource='repository-map';status='unreviewed';kind='project-map';owner='knowledge_keeper';sourceBindings=@();revalidation=$null;observedAtUtc=(ConvertTo-KnowledgeTimestamp $map.generatedAtUtc $mapFile[0].LastWriteTimeUtc.ToString('o'))
-                        source=[pscustomobject]@{path=$mapFile[0].FullName;sha256=(Get-EcosystemFileSha256 -Path $mapFile[0].FullName);relativePath="maps/$repositoryId";taskId=[string](Get-KnowledgeProperty (Get-KnowledgeProperty $map.audit 'knowledgeAudit') 'taskId' '');discussionIds=@();revision=[string]$map.revision;published=$false};evidence=@();supersedes=@();map=$graph
+                        source=[pscustomobject]@{path=$mapFile[0].FullName;sha256=$mapHash;relativePath="maps/$repositoryId";taskId=[string](Get-KnowledgeProperty (Get-KnowledgeProperty $map.audit 'knowledgeAudit') 'taskId' '');discussionIds=@();revision=[string]$map.revision;published=$false};evidence=@();supersedes=@();map=$graph
                     })
                 }
                 catch { $issues.Add([pscustomobject]@{path=$mapFile[0].FullName;reason=$_.Exception.Message}) }
@@ -354,11 +361,17 @@ function Update-KnowledgeCatalog {
         }
         # Disappeared sources stay visible as stale records and never lose their history.
         foreach ($old in @($previous.entries)) {
+            # Retire only erroneous receipt projections. Immutable history stays on disk.
+            if (@($old.provenance).Count -and -not @($old.provenance | Where-Object {
+                [IO.Path]::GetFileName([string]$_.path) -ne 'publication-receipt.json'
+            }).Count) { continue }
             if ($old.id -notin @($entries | ForEach-Object id)) { $old.freshness='source-missing'; $entries.Add($old) }
         }
         $tagPool = @($entries | ForEach-Object tags | Group-Object | Sort-Object Name | ForEach-Object { [pscustomobject]@{id=$_.Name;count=$_.Count} })
         $index = [ordered]@{schemaVersion='1.0';generatedAtUtc=[DateTime]::UtcNow.ToString('o');categories=@('architecture & design','coding standards and practices','business');tags=$tagPool;entries=@($entries);coverage=[ordered]@{sourceFiles=$seenFiles.Count;entryCount=$entries.Count;newVersions=$changedCount;issueCount=$issues.Count;issues=@($issues)}}
-        Write-Utf8NoBomAtomic -Path (Join-Path $catalogRoot 'index.json') -Content (($index | ConvertTo-Json -Depth 24)+[Environment]::NewLine)
+        $indexText = ($index | ConvertTo-Json -Depth 24)+[Environment]::NewLine
+        Write-Utf8NoBomAtomic -Path (Join-Path $catalogRoot 'index.json') -Content $indexText
+        if ($IndexHash) { $IndexHash.Value = Get-KnowledgeHash $indexText }
         [pscustomobject]$index
     }
     finally { if ($lock) { $lock.Dispose() } }

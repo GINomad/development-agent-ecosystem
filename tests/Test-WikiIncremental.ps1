@@ -26,7 +26,20 @@ try{
         $a=[pscustomobject]@{artifactId=$id;projectId='planning-space';threadId='01234567-1234-1234-1234-123456789abc';title=$Feature;capturedAt='2020-01-01T00:00:00Z';sha256=$hash;text=$Text;sourceIds=@();projectBinding=@{kind='fixture'};media=@()}
         $script:artifacts=@($script:artifacts|Where-Object artifactId -ne $id)+@($a)
     }
-    function SaveCatalog{J (Join-Path $cat 'index.json') @{schemaVersion='1';generatedAtUtc='2026-11-23T00:00:00Z';entries=$script:entries;categories=@();tags=@();coverage=@{}};J $env:WIKI_INC_ARTIFACTS $script:artifacts}
+    J (Join-Path $cfg.runtime.stateRoot 'obsidian/enabled.json') @{enabled=$true}
+    $script:publishedInput=''
+    function SaveCatalog{
+        # Publish a new MCP snapshot only for changed knowledge. This lets us
+        # test upgrading a legacy Wiki generation with no durable checkpoint.
+        $indexPath=Join-Path $cat 'index.json'
+        J $indexPath ([ordered]@{schemaVersion='1';generatedAtUtc='2026-11-23T00:00:00Z';entries=$script:entries;categories=@();tags=@();coverage=@{}})
+        $hash=(Get-FileHash $indexPath).Hash
+        if($hash-ne$script:publishedInput){
+            & (Join-Path $repo 'scripts/Export-ObsidianVault.ps1') -ConfigPath $cp | Out-Null
+            $script:publishedInput=$hash
+        }
+        J $env:WIKI_INC_ARTIFACTS $script:artifacts
+    }
     function RunWiki([string]$Resume=''){
         SaveCatalog
         if($Resume){& (Join-Path $repo 'scripts/Invoke-WikiCurator.ps1') -ConfigPath $cp -ResumeFromRunId $Resume}else{& (Join-Path $repo 'scripts/Invoke-WikiCurator.ps1') -ConfigPath $cp}
@@ -45,7 +58,7 @@ if($env:WIKI_INC_FORBID_MODEL){throw 'Unexpected model call for unchanged corpus
 if($m.PSObject.Properties['incremental']-and$m.incremental){
     foreach($file in @(Get-ChildItem (Join-Path $WorkingDirectory 'input') -File -Recurse)){
         $raw=[IO.File]::ReadAllText($file.FullName)
-        foreach($forbidden in @('PRIVATE-RAW-kn-b-v1','PRIVATE-UNCHANGED-CHAT')){if($raw.Contains($forbidden)){throw ('Unchanged source body leaked: '+$forbidden)}}
+        foreach($forbidden in @('PRIVATE-RAW-kn-0000000000000000000000b1-v1','PRIVATE-UNCHANGED-CHAT')){if($raw.Contains($forbidden)){throw ('Unchanged source body leaked: '+$forbidden)}}
     }
 }
 $out=Join-Path $WorkingDirectory 'output'
@@ -60,6 +73,7 @@ elseif($m.phase-eq'feature-reduce'){
     J (Join-Path $out 'feature-plan.json') @{features=$features;coverage=@{assignments=$ka;unclassified=@()};artifactCoverage=@{assignments=$aa;unclassified=@()}}
 }elseif($m.phase-eq'feature-map'){J (Join-Path $out 'notes.json') @{notes='Mapped fixture'}}
 else{
+    if($env:WIKI_INC_TAMPER_CARD){[IO.File]::AppendAllText($env:WIKI_INC_TAMPER_CARD,'tamper')}
     if($env:WIKI_INC_FAIL_PAGE){return [pscustomobject]@{guardTriggered=$false;exitCode=9}}
     $id=$m.feature.featureId+'-documentation';$md='This capability supports users through a documented business workflow. Actors perform ordered operations under explicit business rules, evidence states, constraints and failure handling. Open questions remain visible and all claims retain immutable citations. '
     $md+=(@($m.entries|ForEach-Object{'[{0} v{1}]'-f$_.id,$_.version})+@($m.artifacts|ForEach-Object{'[{0} sha256:{1}]'-f$_.artifactId,$_.sha256}))-join' '
@@ -80,16 +94,19 @@ function Export-WikiChatArtifacts {
 }
 Export-ModuleMember -Function Export-WikiChatArtifacts
 '@)
-    Source 'kn-a' 'A';Source 'kn-b' 'B';Chat 'a' 'A' 'PRIVATE-UNCHANGED-CHAT'
+    Source 'kn-0000000000000000000000a1' 'A';Source 'kn-0000000000000000000000b1' 'B';Chat 'a' 'A' 'PRIVATE-UNCHANGED-CHAT'
     $first=RunWiki;Assert ($first.pages-eq2-and$first.refresh.mode-eq'full') 'Initial bootstrap did not publish two pages.'
+    $vault=Join-Path $cfg.runtime.stateRoot 'obsidian/Agent Knowledge/Published'
+    Assert ($first.snapshot.knowledgeProvider-eq'mcp-obsidian'-and(ReadJ (Join-Path $vault '.ecosystem.json')).run-eq$first.runId) 'Curator did not publish its MCP-backed generation to Obsidian.'
+    Assert (Test-Path (Join-Path $vault 'Topics/feat-planning-space-a-documentation.md')) 'Curated topic missing from Obsidian.'
     $publishedCheckpoint=ReadJ (Join-Path $wiki ('generations/'+$first.runId+'/source-checkpoint.json'))
     Assert ($publishedCheckpoint.sources.artifacts[0].projectBinding.kind-eq'fixture'-and$publishedCheckpoint.sources.artifacts[0].projectBinding.workspace-eq'fixture') 'Fresh collector dictionary metadata was lost from the checkpoint.'
     Import-Module (Join-Path $repo 'scripts/WikiIncremental.psm1') -Force
     $referenceFixture=$script:artifacts[0]|Select-Object *
-    $referenceFixture.sourceIds=@(@{id='kn-a';version=1;fingerprint='v1'},@{id='kn-b';version=1;fingerprint='v1'})
+    $referenceFixture.sourceIds=@(@{id='kn-0000000000000000000000a1';version=1;fingerprint='v1'},@{id='kn-0000000000000000000000b1';version=1;fingerprint='v1'})
     $dictionaryCheckpoint=New-WikiSourceCheckpoint @() @($referenceFixture)
     $referenceFixture.projectBinding=[pscustomobject]$referenceFixture.projectBinding
-    $referenceFixture.sourceIds=@([pscustomobject][ordered]@{fingerprint='v1';version=1;id='kn-b'},[pscustomobject][ordered]@{version=1;id='kn-a';fingerprint='v1'})
+    $referenceFixture.sourceIds=@([pscustomobject][ordered]@{fingerprint='v1';version=1;id='kn-0000000000000000000000b1'},[pscustomobject][ordered]@{version=1;id='kn-0000000000000000000000a1';fingerprint='v1'})
     $objectCheckpoint=New-WikiSourceCheckpoint @() @($referenceFixture)
     Assert (@((Compare-WikiSourceCheckpoint $dictionaryCheckpoint $objectCheckpoint).artifacts.dirty).Count-eq0) 'Reference key order, reference order or dictionary/object shape produced false changes.'
     # Upgrade an existing schema-3 publication which predates durable checkpoints.
@@ -100,41 +117,41 @@ Export-ModuleMember -Function Export-WikiChatArtifacts
     $same=RunWiki;Remove-Item Env:WIKI_INC_FORBID_MODEL
     Assert (@(Calls).Count-eq$before-and$same.refresh.reusedPages-eq2) 'Unchanged incremental scan invoked the model.'
     $sameHashes=PageHashes;foreach($key in $initialHashes.Keys){Assert ($initialHashes[$key]-eq$sameHashes[$key]) 'Unchanged page bytes changed.'}
-    Source 'kn-a2' 'A';$added=RunWiki
-    Assert ($added.refresh.writtenPages-eq1-and$added.refresh.reusedPages-eq1-and'kn-a2'-in$added.refresh.knowledge.added) 'Backdated new evidence did not update just its existing feature.'
-    Source 'kn-c' 'C';$new=RunWiki
+    Source 'kn-0000000000000000000000a2' 'A';$added=RunWiki
+    Assert ($added.refresh.writtenPages-eq1-and$added.refresh.reusedPages-eq1-and'kn-0000000000000000000000a2'-in$added.refresh.knowledge.added) 'Backdated new evidence did not update just its existing feature.'
+    Source 'kn-0000000000000000000000c1' 'C';$new=RunWiki
     Assert ($new.pages-eq3-and$new.refresh.writtenPages-eq1-and$new.refresh.reusedPages-eq2) 'New feature rewrote unrelated pages.'
-    Source 'kn-a' 'A' 2;Chat 'a' 'A' 'Changed chat evidence'
-    $changed=RunWiki;Assert ($changed.refresh.writtenPages-eq1-and'kn-a'-in$changed.refresh.knowledge.changed) 'Revised source did not invalidate its supporting page.'
+    Source 'kn-0000000000000000000000a1' 'A' 2;Chat 'a' 'A' 'Changed chat evidence'
+    $changed=RunWiki;Assert ($changed.refresh.writtenPages-eq1-and'kn-0000000000000000000000a1'-in$changed.refresh.knowledge.changed) 'Revised source did not invalidate its supporting page.'
     $page=ReadJ (Join-Path $wiki ((Published).generation+'/pages/feat-planning-space-a-documentation.json'))
-    Assert ($page.markdown.Contains('[kn-a v2]')-and-not$page.markdown.Contains('[kn-a v1]')) 'Revised page retained stale source version.'
+    Assert ($page.markdown.Contains('[kn-0000000000000000000000a1 v2]')-and-not$page.markdown.Contains('[kn-0000000000000000000000a1 v1]')) 'Revised page retained stale source version.'
     Chat 'b' 'B' 'New artifact only'
     $chatOnly=RunWiki;Assert ($chatOnly.refresh.writtenPages-eq1-and$chatOnly.refresh.reusedPages-eq2) 'Chat-only delta did not update just its feature.'
     Chat 'b' 'B' 'Revised artifact only'
     $chatChanged=RunWiki;Assert ($chatChanged.refresh.writtenPages-eq1-and@($chatChanged.refresh.artifacts.changed).Count-eq1) 'Chat-only content revision was missed.'
-    $script:entries=@($script:entries|Where-Object id -ne 'kn-a');$removed=RunWiki
-    Assert ($removed.refresh.writtenPages-eq1-and'kn-a'-in$removed.refresh.knowledge.removed) 'Deleted evidence did not update its feature.'
-    $script:entries=@($script:entries|Where-Object id -ne 'kn-a2');$script:artifacts=@($script:artifacts|Where-Object title -ne 'A');$retired=RunWiki
+    $script:entries=@($script:entries|Where-Object id -ne 'kn-0000000000000000000000a1');$removed=RunWiki
+    Assert ($removed.refresh.writtenPages-eq1-and'kn-0000000000000000000000a1'-in$removed.refresh.knowledge.removed) 'Deleted evidence did not update its feature.'
+    $script:entries=@($script:entries|Where-Object id -ne 'kn-0000000000000000000000a2');$script:artifacts=@($script:artifacts|Where-Object title -ne 'A');$retired=RunWiki
     Assert ($retired.pages-eq2-and'feat-planning-space-a'-in$retired.refresh.retiredFeatureIds) 'Unsupported feature was not retired.'
     Assert (Test-Path (Join-Path $wiki ('generations/'+$first.runId+'/pages/feat-planning-space-a-documentation.json'))) 'Retirement deleted published history.'
     $pointerHash=(Get-FileHash (Join-Path $wiki 'current.json')).Hash
-    Source 'kn-c2' 'C';$env:WIKI_INC_FAIL_PAGE='1';$failed=$false
+    Source 'kn-0000000000000000000000c2' 'C';$env:WIKI_INC_FAIL_PAGE='1';$failed=$false
     try{RunWiki|Out-Null}catch{$failed=$_.Exception.Message-like'*execution guard*'}finally{Remove-Item Env:WIKI_INC_FAIL_PAGE}
     Assert ($failed-and(Get-FileHash (Join-Path $wiki 'current.json')).Hash-eq$pointerHash) 'Failed update advanced the published checkpoint.'
     $interrupted=(ReadJ (Join-Path $wiki 'wiki-run.json')).runId;$before=@(Calls).Count
     # Arriving after the frozen failed snapshot, this record belongs to the next scan.
-    Source 'kn-b2' 'B';$resumed=RunWiki $interrupted
+    Source 'kn-0000000000000000000000b2' 'B';$resumed=RunWiki $interrupted
     Assert ($resumed.reusedGroups-ge2-and@(Calls).Count-eq($before+1)) 'Resume did not reuse completed delta planning stages.'
-    $next=RunWiki;Assert ('kn-b2'-in$next.refresh.knowledge.added-and$next.refresh.writtenPages-eq1) 'Resume lost evidence arriving after its frozen snapshot.'
+    $next=RunWiki;Assert ('kn-0000000000000000000000b2'-in$next.refresh.knowledge.added-and$next.refresh.writtenPages-eq1) 'Resume lost evidence arriving after its frozen snapshot.'
     # Durable checkpoint no longer relies on retained staging from the baseline.
     $baselineStage=Join-Path $wiki ('.staging-'+$next.runId)
     Rename-Item -LiteralPath $baselineStage -NewName ('.archived-'+$next.runId)
     $env:WIKI_INC_FORBID_MODEL='1';$durable=RunWiki;Remove-Item Env:WIKI_INC_FORBID_MODEL
     Assert ($durable.refresh.writtenPages-eq0) 'Checkpoint required transient staging.'
-    1..26|ForEach-Object{Source ('kn-map-'+$_) 'C'}
+    1..26|ForEach-Object{Source ('kn-{0:x24}'-f$_) 'C'}
     $before=@(Calls).Count;$large=RunWiki;$largeCalls=@(Calls|Select-Object -Skip $before)
     Assert ($large.refresh.writtenPages-eq1-and@($largeCalls|Where-Object phase -eq 'feature-map').Count-eq2) 'Large delta did not map only its changed evidence.'
-    Source 'kn-c3' 'C';$env:WIKI_INC_FAIL_PAGE='1';try{RunWiki|Out-Null}catch{}finally{Remove-Item Env:WIKI_INC_FAIL_PAGE}
+    Source 'kn-0000000000000000000000c3' 'C';$env:WIKI_INC_FAIL_PAGE='1';try{RunWiki|Out-Null}catch{}finally{Remove-Item Env:WIKI_INC_FAIL_PAGE}
     $stale=(ReadJ (Join-Path $wiki 'wiki-run.json')).runId
     $advanced=RunWiki;$before=@(Calls).Count;$staleRejected=$false
     try{RunWiki $stale|Out-Null}catch{$staleRejected=$_.Exception.Message-like'*baseline advanced*'}
@@ -144,8 +161,16 @@ Export-ModuleMember -Function Export-WikiChatArtifacts
     $pointer=Published;$path=Join-Path $wiki ($pointer.generation+'/pages/feat-planning-space-b-documentation.json');$bytes=[IO.File]::ReadAllBytes($path);[IO.File]::AppendAllText($path,'tamper');$tamper=$false
     try{RunWiki|Out-Null}catch{$tamper=$_.Exception.Message-like'*baseline file hash mismatch*'}finally{[IO.File]::WriteAllBytes($path,$bytes)}
     Assert $tamper 'Tampered baseline page was accepted.'
+    $pointerHash=(Get-FileHash (Join-Path $wiki 'current.json')).Hash
+    $env:WIKI_INC_TAMPER_CARD=Join-Path $vault ('Catalog/'+$script:entries[0].id+'.md')
+    $original=[IO.File]::ReadAllBytes($env:WIKI_INC_TAMPER_CARD)
+    $modified=$false
+    try{& (Join-Path $repo 'scripts/Invoke-WikiCurator.ps1') -ConfigPath $cp -FullRebuild | Out-Null}
+    catch{if($_.Exception.Message -notmatch 'Obsidian|[Vv]ault|[Ss]ource revision changed'){throw};$modified=$true}
+    finally{[IO.File]::WriteAllBytes($env:WIKI_INC_TAMPER_CARD,$original);Remove-Item Env:WIKI_INC_TAMPER_CARD}
+    Assert ($modified-and(Get-FileHash (Join-Path $wiki 'current.json')).Hash-eq$pointerHash) 'Curator published despite a modified vault card.'
     $completed=$true
-    [pscustomobject]@{Passed=$true;Checks=@('initial full bootstrap and explicit full rebuild','legacy snapshot migrates without model calls','unchanged zero model calls and byte identity','backdated addition updates one existing feature','new capability creates one page','unchanged raw knowledge and chat bodies absent from model input','source and chat revision invalidation including chat-only deltas','deleted evidence cleanup and feature retirement','published history retained','failed update does not advance checkpoint','resume reuses planning with frozen evidence','post-snapshot arrivals picked up next scan','durable checkpoint independent of staging retention','large delta maps changed evidence only','stale baseline resume rejected before model calls','baseline page tamper rejected')}
+    [pscustomobject]@{Passed=$true;Checks=@('changed Obsidian input blocks publication','MCP-sourced generation published to Obsidian','initial full bootstrap and explicit full rebuild','legacy snapshot migrates without model calls','unchanged zero model calls and byte identity','backdated addition updates one existing feature','new capability creates one page','unchanged raw knowledge and chat bodies absent from model input','source and chat revision invalidation including chat-only deltas','deleted evidence cleanup and feature retirement','published history retained','failed update does not advance checkpoint','resume reuses planning with frozen evidence','post-snapshot arrivals picked up next scan','durable checkpoint independent of staging retention','large delta maps changed evidence only','stale baseline resume rejected before model calls','baseline page tamper rejected')}
 }finally{
     Remove-Item Env:WIKI_INC_CALLS,Env:WIKI_INC_ARTIFACTS,Env:WIKI_INC_FORBID_MODEL,Env:WIKI_INC_FAIL_PAGE -ErrorAction SilentlyContinue
     if($completed-and(Test-Path -LiteralPath $run)){$base=[IO.Path]::GetFullPath($OutputRoot);$target=[IO.Path]::GetFullPath($run);if($target.StartsWith($base+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){Remove-Item -LiteralPath $target -Recurse -Force}}elseif(Test-Path -LiteralPath $run){Write-Warning ('Retained failed incremental Wiki fixture: '+$run)}

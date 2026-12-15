@@ -8,7 +8,7 @@ Import-Module (Join-Path $PSScriptRoot 'WikiGeneration.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'WikiChatArtifacts.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'WikiFeaturePipeline.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'WikiIncremental.psm1') -Force
-. (Join-Path $PSScriptRoot 'KnowledgeCatalog.ps1')
+. (Join-Path $PSScriptRoot 'McpKnowledge.ps1')
 
 function Get-WikiTimeZone([string]$Id){
     try{return [TimeZoneInfo]::FindSystemTimeZoneById($Id)}catch{}
@@ -70,7 +70,7 @@ $root=Resolve-EcosystemPath -Value ([string]$policy.outputRoot) -Config $config 
 [IO.Directory]::CreateDirectory($root)|Out-Null
 $statePath=Join-Path $root 'wiki-run.json';$receiptPath=Join-Path $root 'last-scheduled-run.json'
 $runId=[guid]::NewGuid().ToString('N');$startedAt=[DateTime]::UtcNow.ToString('o');$snapshotAtUtc=''
-$batchNumber=0;$batchCount=0;$reused=0
+$batchNumber=0;$batchCount=0;$reused=0;$wikiPublished=$false
 try{$lock=[IO.File]::Open((Join-Path $root '.curator.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::Write,[IO.FileShare]::None)}catch{return [pscustomobject]@{status='already-running'}}
 try{
     if($DueOnly){
@@ -132,29 +132,44 @@ try{
     if($cacheRoot-and-not(Test-Path -LiteralPath $cacheRoot -PathType Container)){throw 'Requested Wiki run has no retained staging snapshot.'}
     $savedManifestPath=if($cacheRoot){Join-Path $cacheRoot 'input/manifest.json'}else{$null}
     $legacyResume=$cacheRoot-and-not(Test-Path -LiteralPath $savedManifestPath)
-    $records=@{};$entries=[Collections.Generic.List[object]]::new()
-    if($cacheRoot-and-not$legacyResume){
-        $saved=Read-WikiSnapshotJson $savedManifestPath;$catalogAt=[string]$saved.catalogGeneratedAtUtc
-        foreach($entry in @($saved.entries|Where-Object{[string]$_.projectId-in$projectIds})){
-            $relative='records/'+(Get-WikiSafeName ([string]$entry.id))+'-v'+[int]$entry.version+'.json'
-            if([string]$entry.recordPath-ne$relative){throw 'Invalid Wiki snapshot record path.'}
-            $recordFile=Join-Path (Join-Path $cacheRoot 'input') $relative
-            if((Get-EcosystemFileSha256 -Path $recordFile)-ne[string]$entry.recordSha256){throw 'Wiki snapshot record hash mismatch.'}
-            $records[[string]$entry.id]=Read-WikiSnapshotJson $recordFile;$entries.Add($entry)
-        }
-    }else{
-        $catalog=Get-KnowledgeCatalog $config $CodexHome;$catalogAt=[string]$catalog.generatedAtUtc
-        foreach($entry in @($catalog.entries|Where-Object{[string]$_.projectId-in$projectIds}|Sort-Object projectId,title,id)){
-            $records[[string]$entry.id]=Read-KnowledgeRecord -Config $config -Entry $entry -CodexHome $CodexHome
-            $entries.Add([pscustomobject][ordered]@{id=[string]$entry.id;version=[int]$entry.version;fingerprint=[string]$entry.fingerprint;projectId=[string]$entry.projectId;title=[string]$entry.title;status=[string]$entry.status;category=[string]$entry.category;recordPath=('records/'+(Get-WikiSafeName ([string]$entry.id))+'-v'+[int]$entry.version+'.json');recordSha256=''})
-        }
+    # The trusted host reads the same MCP provider as interactive agents.
+    # Model stages only receive immutable, project-scoped evidence shards.
+    $vaultSnapshot=Get-McpVaultSnapshot -Config $config -CodexHome $CodexHome
+    $catalogAt=ConvertTo-KnowledgeTimestamp $vaultSnapshot.generatedAtUtc
+    $available=@{}
+    foreach($entry in $vaultSnapshot.entries){
+        if([string]$entry.projectId-in$projectIds){$available[[string]$entry.id]=$entry}
     }
-    if(-not$entries.Count){throw 'Knowledge catalog has no enabled entries; Wiki was not replaced.'}
+    $selected=@($available.Values|Sort-Object projectId,title,id)
+    if($cacheRoot-and-not$legacyResume){
+        $saved=Read-WikiSnapshotJson $savedManifestPath;$catalogAt=ConvertTo-KnowledgeTimestamp $saved.catalogGeneratedAtUtc
+        # Freeze the original set of IDs. Later arrivals belong to the next
+        # incremental scan. Never use saved JSON as an alternate knowledge store.
+        $selected=@(foreach($prior in @($saved.entries)){
+            $relative='records/'+(Get-WikiSafeName ([string]$prior.id))+'-v'+[int]$prior.version+'.json'
+            if([string]$prior.recordPath-ne$relative){throw 'Invalid Wiki snapshot record path.'}
+            $recordFile=Join-Path (Join-Path $cacheRoot 'input') $relative
+            if((Get-EcosystemFileSha256 -Path $recordFile)-ne[string]$prior.recordSha256){throw 'Wiki snapshot record hash mismatch.'}
+            $current=$available[[string]$prior.id]
+            if(-not$current-or$current.projectId-ne$prior.projectId-or$current.version-ne$prior.version-or$current.fingerprint-ne$prior.fingerprint-or$current.status-ne$prior.status){
+                throw 'Wiki resume evidence changed or was removed from Obsidian. Start a fresh incremental scan.'
+            }
+            $current
+        })
+    }
+    if(-not$selected.Count){throw 'MCP returned no enabled Obsidian entries. Wiki was not replaced.'}
     $snapshotAtUtc=[DateTime]::UtcNow.ToString('o')
-    foreach($entry in $entries){
-        $recordFile=Join-Path $snapshotRoot ([string]$entry.recordPath)
-        if($cacheRoot-and-not$legacyResume){[IO.Directory]::CreateDirectory((Split-Path -Parent $recordFile))|Out-Null;Copy-Item -LiteralPath (Join-Path $cacheRoot ('input/'+[string]$entry.recordPath)) -Destination $recordFile}else{Write-WikiJson $recordFile $records[[string]$entry.id]}
-        $entry.recordSha256=Get-EcosystemFileSha256 -Path $recordFile
+    $records=@{};$entries=[Collections.Generic.List[object]]::new()
+    foreach($entry in $selected){
+        $id=[string]$entry.id
+        if($records.ContainsKey($id)){throw 'Duplicate Wiki snapshot identity.'}
+        # Note layout and offsets can change when a Wiki backlink appears.
+        # Keep them out of the semantic cache key for the next resume.
+        $records[$id]=Read-McpVaultRecord -Snapshot $vaultSnapshot -Entry $entry | Select-Object * -ExcludeProperty noteSha256,contentOffset,contentLength
+        $relative='records/'+(Get-WikiSafeName $id)+'-v'+[int]$entry.version+'.json'
+        $recordFile=Join-Path $snapshotRoot $relative
+        Write-WikiJson $recordFile $records[$id]
+        $entries.Add([pscustomobject][ordered]@{id=$id;version=[int]$entry.version;fingerprint=[string]$entry.fingerprint;projectId=[string]$entry.projectId;title=[string]$entry.title;status=[string]$entry.status;category=[string]$entry.category;recordPath=$relative;recordSha256=(Get-EcosystemFileSha256 -Path $recordFile)})
     }
     $chatArtifacts=@()
     if($cacheRoot-and-not$legacyResume-and[string]$saved.schemaVersion-eq'3.0'){
@@ -195,7 +210,7 @@ try{
         else{$planningCacheContract=[string]$saved.plannerPromptSha256+[string]$saved.requirementsSkillSha256+[string]$saved.promptSha256+[string]$saved.model+[string]$saved.reasoningEffort}
     }
     $catalogAgeSecondsAtSnapshot=$null;try{$catalogAgeSecondsAtSnapshot=[Math]::Max(0,[Math]::Round(([DateTimeOffset]::Parse($snapshotAtUtc).ToUniversalTime()-[DateTimeOffset]::Parse($catalogAt).ToUniversalTime()).TotalSeconds))}catch{}
-    Write-WikiJson (Join-Path $snapshotRoot 'manifest.json') ([ordered]@{schemaVersion='3.0';runMode=$runMode;baselineSha256=$baselineSha;runId=$runId;catalogGeneratedAtUtc=$catalogAt;snapshotAtUtc=$snapshotAtUtc;catalogAgeSecondsAtSnapshot=$catalogAgeSecondsAtSnapshot;projects=$projects;entries=@($entries);chatArtifactsSha256=$chatSnapshotSha;chatArtifacts=@($chatArtifacts|ForEach-Object{[ordered]@{artifactId=$_.artifactId;projectId=$_.projectId;threadId=$_.threadId;sha256=$_.sha256;sourceIds=$_.sourceIds;projectBinding=$_.projectBinding;media=$_.media}});model=$model;reasoningEffort=$effort;promptSha256=$promptSha;plannerPromptSha256=$plannerSha;requirementsSkillSha256=$requirementsSkillSha;planningCacheContract=$planningCacheContract;writerCacheContract=$writerCacheContract;windowsSandboxImplementation=$sandbox;sandboxPowerShellExecutable=$sandboxShellExecutable;sandboxMode=$wikiSandboxMode;executionProfile=$(if($useElevatedFallback){'host-compatible'}else{'sandboxed'});compatibilityPromptSha256=$compatibilitySha})
+    Write-WikiJson (Join-Path $snapshotRoot 'manifest.json') ([ordered]@{schemaVersion='3.0';knowledgeProvider='mcp-obsidian';runMode=$runMode;baselineSha256=$baselineSha;runId=$runId;catalogGeneratedAtUtc=$catalogAt;snapshotAtUtc=$snapshotAtUtc;catalogAgeSecondsAtSnapshot=$catalogAgeSecondsAtSnapshot;projects=$projects;entries=@($entries);chatArtifactsSha256=$chatSnapshotSha;chatArtifacts=@($chatArtifacts|ForEach-Object{[ordered]@{artifactId=$_.artifactId;projectId=$_.projectId;threadId=$_.threadId;sha256=$_.sha256;sourceIds=$_.sourceIds;projectBinding=$_.projectBinding;media=$_.media}});model=$model;reasoningEffort=$effort;promptSha256=$promptSha;plannerPromptSha256=$plannerSha;requirementsSkillSha256=$requirementsSkillSha;planningCacheContract=$planningCacheContract;writerCacheContract=$writerCacheContract;windowsSandboxImplementation=$sandbox;sandboxPowerShellExecutable=$sandboxShellExecutable;sandboxMode=$wikiSandboxMode;executionProfile=$(if($useElevatedFallback){'host-compatible'}else{'sandboxed'});compatibilityPromptSha256=$compatibilitySha})
     $modelInvoker={param($phase,$working,$prompt)
         $wikiArguments=[Collections.Generic.List[string]]::new()
         foreach($argument in @('exec','--json','--skip-git-repo-check','--sandbox',$wikiSandboxMode,'--model',$model,'--config',('model_reasoning_effort="'+$effort+'"'))){$wikiArguments.Add($argument)}
@@ -231,8 +246,22 @@ try{
     $batchCount=@($pipeline.features).Count;$batchNumber=$batchCount
     if(-not$pages.Count){throw 'Wiki generation contains no readable pages.'}
     $coverage=[ordered]@{catalogEntries=$entries.Count;considered=$entries.Count;documented=$entries.Count-$unclassified.Count;unclassifiedEntries=@($unclassified);chatArtifacts=$chatArtifacts.Count;documentedArtifacts=$chatArtifacts.Count-@($pipeline.artifactUnclassified).Count;unclassifiedArtifacts=@($pipeline.artifactUnclassified)}
-    $completedAtUtc=[DateTime]::UtcNow.ToString('o');$liveCatalogGeneratedAtUtc='';try{$liveCatalogGeneratedAtUtc=[string](Get-KnowledgeCatalog $config $CodexHome).generatedAtUtc}catch{}
-    $index=[ordered]@{schemaVersion='2.0';refresh=$pipeline.incrementalStats;generatedAtUtc=$completedAtUtc;runId=$runId;catalogGeneratedAtUtc=$catalogAt;snapshot=[ordered]@{capturedAtUtc=$snapshotAtUtc;catalogAgeSecondsAtSnapshot=$catalogAgeSecondsAtSnapshot;catalogChangedDuringGeneration=([bool]$liveCatalogGeneratedAtUtc-and$liveCatalogGeneratedAtUtc-ne$catalogAt);liveCatalogGeneratedAtUtc=$liveCatalogGeneratedAtUtc;generationDurationSeconds=[Math]::Max(0,[Math]::Round(([DateTimeOffset]::Parse($completedAtUtc)-[DateTimeOffset]::Parse($startedAt)).TotalSeconds))};projects=$projects;pages=@($pages|ForEach-Object{[ordered]@{id=$_.id;projectId=$_.projectId;path=$_.path;title=$_.title;summary=$_.summary;category=$_.category;sourceCount=@($_.sources).Count}});coverage=$coverage;schedule=[ordered]@{dayOfWeek=$policy.dayOfWeek;localTime=$policy.localTime;timeZone=$policy.timeZone}}
+    # A long run may overlap the next Knowledge Keeper publication. New IDs
+    # are safe to defer, but every cited revision must still be available.
+    $liveSnapshot=Get-McpVaultSnapshot -Config $config -CodexHome $CodexHome
+    $liveCatalogGeneratedAtUtc=ConvertTo-KnowledgeTimestamp $liveSnapshot.generatedAtUtc
+    $liveById=@{}
+    foreach($item in $liveSnapshot.entries){$liveById[[string]$item.id]=$item}
+    foreach($prior in $selected){
+        $current=$liveById[[string]$prior.id]
+        if(-not$current-or$current.projectId-ne$prior.projectId-or$current.version-ne$prior.version-or$current.fingerprint-ne$prior.fingerprint-or$current.status-ne$prior.status-or$current.freshness-ne$prior.freshness){
+            throw 'Wiki evidence changed in Obsidian during generation. Start a fresh incremental scan.'
+        }
+        $resolved=Read-McpVaultRecord -Snapshot $liveSnapshot -Entry $current
+        if([string]$resolved.content-cne[string]$records[[string]$prior.id].content){throw 'Wiki evidence content changed in Obsidian during generation.'}
+    }
+    $completedAtUtc=[DateTime]::UtcNow.ToString('o')
+    $index=[ordered]@{schemaVersion='2.0';refresh=$pipeline.incrementalStats;generatedAtUtc=$completedAtUtc;runId=$runId;catalogGeneratedAtUtc=$catalogAt;snapshot=[ordered]@{knowledgeProvider='mcp-obsidian';capturedAtUtc=$snapshotAtUtc;catalogAgeSecondsAtSnapshot=$catalogAgeSecondsAtSnapshot;catalogChangedDuringGeneration=([bool]$liveCatalogGeneratedAtUtc-and$liveCatalogGeneratedAtUtc-ne$catalogAt);liveCatalogGeneratedAtUtc=$liveCatalogGeneratedAtUtc;generationDurationSeconds=[Math]::Max(0,[Math]::Round(([DateTimeOffset]::Parse($completedAtUtc)-[DateTimeOffset]::Parse($startedAt)).TotalSeconds))};projects=$projects;pages=@($pages|ForEach-Object{[ordered]@{id=$_.id;projectId=$_.projectId;path=$_.path;title=$_.title;summary=$_.summary;category=$_.category;sourceCount=@($_.sources).Count}});coverage=$coverage;schedule=[ordered]@{dayOfWeek=$policy.dayOfWeek;localTime=$policy.localTime;timeZone=$policy.timeZone}}
     $next=Join-Path $root ('.next-'+$runId);$generation=Join-Path $root ('generations/'+$runId)
     Write-WikiJson (Join-Path $next 'index.json') $index
     Write-WikiJson (Join-Path $next 'feature-plan.json') ([ordered]@{features=@($pipeline.features);assignments=@($pipeline.assignments);artifactAssignments=@($pipeline.artifactAssignments)})
@@ -257,8 +286,13 @@ try{
     $completedPeriod=Get-WikiPeriodDate ([DateTimeOffset]::UtcNow) $zone ([string]$policy.dayOfWeek) ([string]$policy.localTime)
     Write-WikiJson $receiptPath ([ordered]@{periodDate=$completedPeriod.ToString('yyyy-MM-dd');runId=$runId;completedAtUtc=[DateTime]::UtcNow.ToString('o')})
     Write-WikiJson $statePath ([ordered]@{status='succeeded';runId=$runId;startedAtUtc=$startedAt;completedAtUtc=[DateTime]::UtcNow.ToString('o');periodDate=$completedPeriod.ToString('yyyy-MM-dd');resumedFromRunId=$ResumeFromRunId;reusedGroups=$reused;refresh=$pipeline.incrementalStats;pages=$pages.Count;catalogEntries=$entries.Count;coverage=$coverage;snapshot=$index.snapshot})
+    # The generation is committed. A failed vault sync remains visible in
+    # export metrics and the scheduler retries it without running the model.
+    $wikiPublished=$true
+    & (Join-Path $PSScriptRoot 'Export-ObsidianVault.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome -IfChanged | Out-Null
     [pscustomobject]@{status='succeeded';runId=$runId;pages=$pages.Count;catalogEntries=$entries.Count;reusedGroups=$reused;refresh=$pipeline.incrementalStats;coverage=$coverage;snapshot=$index.snapshot;outputRoot=$generation}
 }catch{
+    if($wikiPublished){throw}
     Write-WikiJson $statePath ([ordered]@{status='failed';runId=$runId;startedAtUtc=$startedAt;failedAtUtc=[DateTime]::UtcNow.ToString('o');periodDate=$periodDate.ToString('yyyy-MM-dd');resumedFromRunId=$ResumeFromRunId;currentBatch=$batchNumber;batchCount=$batchCount;reusedGroups=$reused;error=$_.Exception.Message})
     throw
 }finally{

@@ -11,7 +11,7 @@ $tools=@($tools|Where-Object{$_ -in $permittedTools})
 . (Join-Path $PSScriptRoot 'Read-McpBoundSnapshot.ps1')
 $task=Get-Content -LiteralPath (Join-Path $TaskRoot 'task.json') -Raw -Encoding UTF8|ConvertFrom-Json
 $repositoryIds=if($task.PSObject.Properties['repositoryIds']){@($task.repositoryIds)}elseif($task.PSObject.Properties['repositoryId']){@($task.repositoryId)}else{@()}
-$sources=@(Get-McpKnowledgeSources -Config $Config -AgentId $AgentId -RepositoryIds $repositoryIds)
+$sources=@(Get-McpKnowledgeSources -Config $Config -AgentId $AgentId -RepositoryIds $repositoryIds -SkillsOnly:(('list_knowledge' -notin $tools) -and ('read_knowledge' -notin $tools)))
 # Artifact access is an exact recipient context-pack contract.  A fixed list
 # drifts from the host's reviewed resume plan and can either deny needed public
 # evidence or expose a later role's result.  Keep role-private verifier output

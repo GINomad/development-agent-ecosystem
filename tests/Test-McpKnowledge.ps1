@@ -57,7 +57,12 @@ Assert-That ($mcpEnabledRoles.Count -eq 8) 'The MCP knowledge fixture must cover
 $wikiPolicy=$config.mcp.rolePolicies.PSObject.Properties['wiki_curator']
 if($wikiPolicy){Assert-That (@($wikiPolicy.Value | ForEach-Object tools).Count -eq 0) 'The background Wiki Curator must not receive MCP tools.'}
 . (Join-Path $root 'scripts/KnowledgeCatalog.ps1')
+$config.knowledge.wiki.outputRoot=Join-Path $OutputRoot 'wiki'
 Update-KnowledgeCatalog -Config $config | Out-Null
+. (Join-Path $root 'scripts/McpKnowledge.ps1')
+$denied=$false
+try { Get-McpVaultSnapshot -Config $config | Out-Null } catch { $denied=$_.Exception.Message -match 'not published' }
+Assert-That $denied 'MCP accepted a catalog with no Obsidian publication.'
 $totalCalls=0
 foreach($role in $roles){
     $taskId='task-mcp-'+$role
@@ -74,18 +79,12 @@ foreach($role in $roles){
         $artifactSummaries+=@{name=$artifact;sha256=(Get-FileHash -LiteralPath (Join-Path $taskRoot $artifact) -Algorithm SHA256).Hash.ToLowerInvariant();summary='Synthetic public artifact'}
     }
     Write-Json (Join-Path $taskRoot 'context-pack.json') @{taskId=$taskId;recipient=$role;acceptedKnowledge=@('Verified knowledge');heldScope=@('held-1',('check-'+[char]0x0416+[char]0x03bb+[char]0x2713));openQuestions=@();engineeringGuidance=@{selectedSkills=@('skill')};artifactSummaries=$artifactSummaries}
-    $catalogFile=Join-Path $config.runtime.stateRoot 'knowledge-catalog/index.json'
     $published=Join-Path $config.runtime.stateRoot 'obsidian/Agent Knowledge/Published'
-    [void][IO.Directory]::CreateDirectory((Join-Path $published 'Catalog'))
-    Write-Json (Join-Path $config.runtime.stateRoot 'obsidian/enabled.json') @{enabled=$true}
-    Write-Json (Join-Path $published '.ecosystem.json') @{owner='development-agent-ecosystem';format=3;catalogHash=(Get-FileHash $catalogFile).Hash}
-    foreach($entry in (Get-Content $catalogFile -Raw|ConvertFrom-Json).entries){
-        [IO.File]::WriteAllText((Join-Path $published "Catalog/$($entry.id).md"),'Not an agent source.')
-    }
+    & (Join-Path $root 'scripts/Export-ObsidianVault.ps1') -Config $config -IfChanged | Out-Null
     $session=& (Join-Path $root 'scripts\New-McpSession.ps1') -TaskId $taskId -AgentId $role -RunId $runId -LeaseId $leaseId -AttemptId $attemptId -TaskRoot $taskRoot -Workspaces @($taskRoot) -Config $config
     $catalog=@($session.Session.sources)
     Assert-That (@($catalog|Where-Object path -like ($otherRoot+'*')).Count -eq 0) "Other project leaked to $role."
-    Assert-That (@($catalog|Where-Object path -eq (Join-Path $projectRoot 'domain.md')).Count -eq 1) "Scoped knowledge missing for $role."
+    Assert-That (@($catalog|Where-Object { $_.kind -eq 'knowledge' -and $_.knowledgeId -eq 'domain.md' -and $_.path.StartsWith($published) }).Count -eq 1) "Scoped knowledge missing for $role."
     if($role -eq 'reviewer'){
         Assert-That ('review-verification.json' -notin $session.Session.publicArtifacts) 'Reviewer can read the verifier artifact.'
         foreach($artifact in @('review-history-index.json','review-decisions.json','workflow-routing.jsonl')){Assert-That ($artifact -in $session.Session.publicArtifacts) "Reviewer lost context-pack artifact '$artifact'."}
@@ -148,6 +147,7 @@ foreach($role in $roles){
         Assert-That ($knowledge.data.items.Count -eq 1 -and $knowledge.data.nextOffset -eq 1 -and $knowledge.truncated) 'Knowledge catalog pagination failed.'
         $oversizedCatalog=Rpc 'list_knowledge' @{limit=100}
         Assert-That ($oversizedCatalog.data.items.Count -eq 50 -and $oversizedCatalog.data.nextOffset -eq 50 -and $oversizedCatalog.truncated) 'Oversized catalog request was not safely capped and paginated.'
+        [IO.File]::WriteAllText($standard,'A direct read would return the wrong text.')
         $entry=Rpc 'read_knowledge' @{name='global/engineering-code-standards.md';maxLines=1}
         Assert-That ($entry.data.text -eq '# Standards' -and $entry.data.nextLine -eq 2 -and $entry.truncated -and $entry.revision) 'Knowledge read lost content, revision or pagination.'
         $entry2=Rpc 'read_knowledge' @{name='global/engineering-code-standards.md';startLine=2;maxLines=2}
@@ -161,10 +161,10 @@ foreach($role in $roles){
         $indexedRead=Rpc 'read_knowledge' @{name=$indexed.data.items[0].id;maxLines=2}
         Assert-That ($indexedRead.data.text -match 'Only the scoped project' -and $indexedRead.data.knowledge.freshness -eq 'unreviewed' -and $indexedRead.data.knowledge.version -eq 1) 'Indexed read lost readable content or source validation state.'
         Assert-That ($indexedRead.data.knowledge.obsidianUri -eq ('obsidian://open?vault=Agent%20Knowledge&file=Published%2FCatalog%2F'+$indexedRead.data.id.Substring(6)+'.md')) 'The scoped record lost its Obsidian navigation link.'
-        [IO.File]::AppendAllText((Join-Path $projectRoot 'domain.md'),'Changed.')
+        [IO.File]::AppendAllText($indexedRead.source,'Changed.')
         $staleIndex=Rpc 'read_knowledge' @{name=$indexed.data.items[0].id}
-        Assert-That ($staleIndex.error.message -match 'Source revision changed') 'Indexed read served a changed original source under its old revision.'
-        [IO.File]::WriteAllText((Join-Path $projectRoot 'domain.md'),'Only the scoped project.')
+        Assert-That ($staleIndex.error.message -match 'Source revision changed') 'Indexed read served a modified Obsidian card under its old revision.'
+
         $skills=Rpc 'list_skills' @{}
         Assert-That ($skills.data.items.Count -gt 0) "No skills supplied to $role."
         $readSkill=Rpc 'read_skill' @{name=$skill.id;maxLines=3}
@@ -177,7 +177,7 @@ foreach($role in $roles){
         Assert-That ($badCatalog.error.message -match 'out of range') 'Zero catalog limit was accepted.'
         $badCount=Rpc 'read_knowledge' @{name='global/oversized.md';maxLines=0}
         Assert-That ($badCount.error.message -match 'out of bounds') 'Zero source line count was accepted.'
-        [IO.File]::AppendAllText($standard,'Changed revision.')
+        [IO.File]::AppendAllText($entry.source,'Changed revision.')
         $changed=Rpc 'read_knowledge' @{name='global/engineering-code-standards.md'}
         Assert-That ($changed.error.message -match 'revision changed') 'Changed knowledge was served under an old revision.'
         [IO.File]::WriteAllText($standard,"# Standards`nUse evidence.`nPreserve boundaries.`n")
@@ -192,6 +192,7 @@ foreach($role in $roles){
     Assert-That (@($metrics|Where-Object status -eq 'succeeded').Count -eq $expectedSucceeded -and @($metrics|Where-Object status -eq 'failed').Count -eq $expectedFailed) "Real MCP call accounting failed for $role."
     $knowledgeMetrics=@(Get-Content -LiteralPath (Join-Path $taskRoot 'knowledge-usage.jsonl')|ForEach-Object{$_|ConvertFrom-Json})
     Assert-That ($knowledgeMetrics.Count -eq 5 -and @($knowledgeMetrics|Where-Object{[string]$_.accessMode -ne 'read' -or -not $_.sourceRevision}).Count -eq 0) 'Actual MCP knowledge and skill reads were not recorded with source revisions.'
+    Assert-That (@($knowledgeMetrics|Where-Object { $_.detail -eq 'MCP read from a hash-verified Obsidian note.' -and $_.sourceLocation.StartsWith($published) }).Count -eq 4) 'MCP reported a vault read without a published source.'
     $summary=& (Join-Path $root 'scripts\Get-McpTranscriptSummary.ps1') -Path (Join-Path $taskRoot 'workflow-claude.jsonl') -AttemptId $attemptId
     Assert-That ($summary.CallCount -eq ($expectedSucceeded+$expectedFailed) -and $summary.SucceededCallCount -eq $expectedSucceeded -and @($summary.TransportFailedServers).Count -eq 0) 'Provider-independent accounting failed or a bounded source rejection incorrectly tripped server recovery.'
     if($role -in @('reviewer','developer')){Assert-That ('ecosystem-read' -in @($summary.AccessDeniedServers)) 'An access or stale-context denial was not classified as non-transport evidence.'}

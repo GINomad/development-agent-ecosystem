@@ -3,13 +3,14 @@
 param(
     [string]$ConfigPath=(Join-Path $PSScriptRoot '../config/agents.json'),
     [string]$CodexHome,
+    [object]$Config,
     [switch]$IfChanged
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 Import-Module (Join-Path $PSScriptRoot 'AgentEcosystem.psm1') -Force
 . (Join-Path $PSScriptRoot 'KnowledgeCatalog.ps1')
-$config=Get-EcosystemConfig -ConfigPath $ConfigPath -CodexHome $CodexHome
+if (-not $Config) { $config=Get-EcosystemConfig -ConfigPath $ConfigPath -CodexHome $CodexHome }
 $state=Get-EcosystemStateRoot -Config $config -CodexHome $CodexHome
 $wiki=Resolve-EcosystemPath -Value $config.knowledge.wiki.outputRoot -Config $config -CodexHome $CodexHome
 $homeRoot=Join-Path $state 'obsidian'
@@ -24,10 +25,13 @@ function Assert-PlainDirectory([string]$Path) {
 }
 function Label([string]$Value) { ($Value -replace '[\r\n\[\]<>|]',' ').Trim() }
 function Quote-Property([string]$Value) { ConvertTo-Json -InputObject $Value -Compress }
-function Save-Note([string]$Path,[string]$Text) {
+function ConvertTo-SafeNote([string]$Text) {
     # Published text is evidence. Do not fetch remote images or render active HTML.
     $safe=$Text -replace '!\[([^\]]*)\]\((?!\.\./Media/)[^)]+\)','$1' -replace '<','&lt;'
-    [IO.File]::WriteAllText($Path,$safe,[Text.UTF8Encoding]::new($false))
+    return $safe
+}
+function Save-Note([string]$Path,[string]$Text) {
+    [IO.File]::WriteAllText($Path,(ConvertTo-SafeNote $Text),[Text.UTF8Encoding]::new($false))
 }
 function Get-PropertyValue($Object,[string]$Name,[string]$Default='') {
     if($null -ne $Object -and $Object.PSObject.Properties[$Name] -and $null -ne $Object.$Name){return [string]$Object.$Name}
@@ -77,7 +81,12 @@ function Get-KnowledgeText($Record,$Entry) {
 Assert-PlainDirectory $homeRoot
 Assert-PlainDirectory $vault
 Assert-PlainDirectory (Join-Path $vault 'Personal')
-$lock=[IO.File]::Open((Join-Path $homeRoot 'export.lock'),'OpenOrCreate','ReadWrite','None')
+$lock=$null
+$timer=[Diagnostics.Stopwatch]::StartNew()
+while(-not $lock){
+    try {$lock=[IO.File]::Open((Join-Path $homeRoot 'export.lock'),'OpenOrCreate','ReadWrite','None')}
+    catch [IO.IOException] {if($timer.Elapsed.TotalSeconds -ge 60){throw}; Start-Sleep -Milliseconds 100}
+}
 try {
     $startedAtUtc=[DateTime]::UtcNow
     $catalogPath=Join-Path $state 'knowledge-catalog/index.json'
@@ -112,12 +121,21 @@ try {
         if($index.runId -ne $run -or (Get-FileHash -LiteralPath $checkpoint).Hash -ne $index.sourceCheckpointSha256){throw 'Wiki checkpoint mismatch.'}
         $snapshot=Read-Document $checkpoint
     }
-    $catalogCardsCurrent=(Test-Path -LiteralPath (Join-Path $target 'Catalog.md') -PathType Leaf) -and (Test-Path -LiteralPath $metricsPath -PathType Leaf)
-    if($catalogCardsCurrent -and (Test-Path -LiteralPath $target)){
-        foreach($entry in $catalog.Values){
-            $id=[string]$entry.id
-            if($id -notmatch '^kn-[a-f0-9]{24}$' -or -not (Test-Path -LiteralPath (Join-Path $target "Catalog/$id.md") -PathType Leaf)){$catalogCardsCurrent=$false;break}
-        }
+    function Test-CurrentPublication {
+        try {
+            $info=Read-PreviousMetrics
+            $manifest=Join-Path $target '.mcp-index.json'
+            Assert-KnowledgePath $manifest
+            if(-not $info.mcpIndexHash -or (Get-FileHash -LiteralPath $manifest).Hash -ne $info.mcpIndexHash){return $false}
+            $previousIndex=Read-Document $manifest
+            if($previousIndex.catalogHash -ne $catalogHash -or $previousIndex.entries.Count -ne $catalog.Count){return $false}
+            foreach($binding in $previousIndex.files){
+                $file=Join-Path $target $binding.path
+                Assert-KnowledgePath $file
+                if((Get-EcosystemFileSha256 -Path $file) -ne $binding.sha256){return $false}
+            }
+            return $true
+        } catch {return $false}
     }
     if(Test-Path -LiteralPath $target){
         Assert-PlainDirectory $target
@@ -125,9 +143,9 @@ try {
         $previous=Read-Document $marker
         if($previous.owner -ne 'development-agent-ecosystem'){throw 'Unmanaged vault folder.'}
         if(($previous.catalogHash -and -not $catalogHash) -or ($previous.run -and $catalogOnly)){throw 'A previously published source is unavailable. Preserving the vault.'}
-        if($IfChanged -and $previous.PSObject.Properties['format'] -and $previous.format -eq 3 -and $previous.run -eq $run -and $previous.catalogHash -eq $catalogHash -and $catalogCardsCurrent -and (Test-Path -LiteralPath (Join-Path $target 'Home.md'))){
+        if($IfChanged -and $previous.PSObject.Properties['format'] -and $previous.format -eq 4 -and $previous.run -eq $run -and $previous.catalogHash -eq $catalogHash -and (Test-CurrentPublication) -and (Test-Path -LiteralPath (Join-Path $target 'Home.md'))){
             Save-CheckMetrics -Status 'current'
-            return [pscustomobject]@{Status='current';Vault=$vault;Run=$run}
+            return [pscustomobject]@{Status='current';Vault=$vault;Run=$run;CatalogHash=$catalogHash}
         }
     }
     $known=@{}
@@ -146,28 +164,11 @@ try {
         $id=[string]$source.id
         if($id -notmatch '^kn-[a-f0-9]{24}$' -or $sources.ContainsKey($id)){throw 'Invalid or duplicate Wiki source.'}
         $sources[$id]=$source
-        $live=$catalog[$id]
-        $same=$live -and $live.fingerprint -eq $source.fingerprint
-        $freshness=if($same){$live.freshness}else{'snapshot-differs'}
-        $title=Label $source.title
-        $body=@('---',"project: $(Quote-Property $source.projectId)","status: $(Quote-Property $source.status)","freshness: $(Quote-Property $freshness)","version: $([int]$source.version)","aliases: [$(Quote-Property $title)]",'---',"# $title",'',"Source ID · $id", "Fingerprint · $($source.fingerprint)",'',"Review · $($source.status) / $freshness")
-        if($same){
-            if($live.PSObject.Properties['chatEvidence'] -and $live.chatEvidence){
-                $evidence=$live.chatEvidence
-                $artifactRef=if($evidence.PSObject.Properties['artifactId']){[string]$evidence.artifactId}else{[string]$evidence.confirmationEvidenceId}
-                $body=@($body[0..5]) + @("artifact_id: $(Quote-Property $artifactRef)","confirmed_by: $(Quote-Property $evidence.confirmedBy)","confirmed_at: $(Quote-Property $evidence.confirmedAtUtc)","confirmation_type: $(Quote-Property $evidence.confirmationType)") + @($body[6..($body.Count-1)])
-            }
-            $body+=@('',[string]$live.description)
-            if($live.PSObject.Properties['chatEvidence'] -and $live.chatEvidence){
-                $uri=[string]$live.chatEvidence.sourceUrl
-                if($uri -match '^(https|codex)://[^\s()<>]+$'){$body+=@('',"[Confirmation]($uri)")}
-            }
+        if(-not $catalog.ContainsKey($id)){
+            Save-Note (Join-Path $stage "Sources/$id.md") "# Archived reference · $id"
         }
-        if($source.status -ne 'verified' -or $freshness -in @('source-missing','metadata-missing','snapshot-differs')){
-            $attention.Add("- [$title](Sources/$id.md) · $($source.status) / $freshness")
-        }
-        Save-Note (Join-Path $stage "Sources/$id.md") ($body -join [Environment]::NewLine)
     }
+    $publishedEntries=[Collections.Generic.List[object]]::new()
     $catalogNotes=0
     $catalogVerified=0
     $catalogSourceLinks=0
@@ -182,12 +183,20 @@ try {
         if($record.id -ne $id -or $record.fingerprint -ne $entry.fingerprint){throw "Catalog record mismatch $id"}
         $title=Label ([string]$entry.title)
         $body=@('---',"project: $(Quote-Property ([string]$entry.projectId))","status: $(Quote-Property ([string]$entry.status))","freshness: $(Quote-Property ([string]$entry.freshness))","kind: $(Quote-Property (Get-PropertyValue $entry 'kind'))","version: $([int]$entry.version)","source_id: $(Quote-Property $id)",'---',"# $title",'',"Status · $($entry.status) / $($entry.freshness)","Fingerprint · $($entry.fingerprint)","Updated · $($entry.updatedAtUtc)",'')
-        if($sources.ContainsKey($id)){$body+=@("[Published Wiki source](../Sources/$id.md)",'')}
+        # Old Wiki bookmarks remain usable without maintaining a second copy of each fact.
+        Save-Note (Join-Path $stage "Sources/$id.md") "# [$title](../Catalog/$id.md)"
+        if($entry.status -ne 'verified' -or $entry.freshness -ne 'current'){
+            $attention.Add("- [$title](Catalog/$id.md) · $($entry.status) / $($entry.freshness)")
+        }
         if($entry.PSObject.Properties['chatEvidence'] -and $entry.chatEvidence){
             $uri=Get-PropertyValue $entry.chatEvidence 'sourceUrl'
             if($uri -match '^(https|codex)://[^\s()<>]+$'){$body+=@("[Confirmation]($uri)",'')}
         }
-        $body+=@('## Summary',(Get-PropertyValue $record 'description' (Get-PropertyValue $entry 'description')),'','## Knowledge',(Get-KnowledgeText $record $entry),'','## Applicability',(Get-PropertyValue $record 'applicability' (Get-PropertyValue $entry 'applicability')),'','## Evidence')
+        # Preserve the exact input including newlines and literal Markdown while disabling HTML and embeds.
+        $knowledge=(Get-KnowledgeText $record $entry).Replace('&','&amp;').Replace('<','&lt;').Replace('![','&#33;[')
+        $body+=@('## Summary',(Get-PropertyValue $record 'description' (Get-PropertyValue $entry 'description')),'','## Knowledge')
+        $prefix=(ConvertTo-SafeNote ($body -join [Environment]::NewLine))+[Environment]::NewLine
+        $body=@('','## Applicability',(Get-PropertyValue $record 'applicability' (Get-PropertyValue $entry 'applicability')),'','## Evidence')
         $bindings=@($record.sourceBindings)+@($entry.provenance)
         $bindingKeys=@{}
         foreach($binding in $bindings){
@@ -204,7 +213,20 @@ try {
         if(-not $bindingKeys.Count){$body+='- No linked source is recorded. Treat this entry as unverified until provenance is added.'}
         $tags=@($entry.tags | ForEach-Object { Label ([string]$_) })
         if($tags.Count){$body+=@('','## Tags',($tags|ForEach-Object {"- $_"}))}
-        Save-Note (Join-Path $stage "Catalog/$id.md") ($body -join [Environment]::NewLine)
+        $card=Join-Path $stage "Catalog/$id.md"
+        $suffix=ConvertTo-SafeNote ($body -join [Environment]::NewLine)
+        [IO.File]::WriteAllText($card,($prefix+$knowledge+[Environment]::NewLine+$suffix),[Text.UTF8Encoding]::new($false))
+        $metadata=[ordered]@{}
+        foreach($property in $entry.PSObject.Properties){
+            if($property.Name -notin @('recordPath','history')){$metadata[$property.Name]=$property.Value}
+        }
+        foreach($field in @('owner','evidence','revalidation','supersedes','sourceObservedAtUtc')){
+            if($record.PSObject.Properties[$field]){$metadata[$field]=$record.$field}
+        }
+        $metadata.noteSha256=Get-EcosystemFileSha256 -Path $card
+        $metadata.contentOffset=$prefix.Length
+        $metadata.contentLength=$knowledge.Length
+        $publishedEntries.Add($metadata)
         $catalogNotes++
         if($entry.status -eq 'verified'){$catalogVerified++}
     }
@@ -220,11 +242,18 @@ try {
         if($page.projectId -ne $lastProject){$lastProject=$page.projectId;$toc+=@('',"## $(Label $lastProject)",'')}
         $toc+="- [$(Label $doc.title)](Topics/$name.md)"
         $note=@('---',"project: $(Quote-Property $doc.projectId)","aliases: [$(Quote-Property $doc.title)]","generation: $(Quote-Property $run)",'---',$doc.markdown,'','## Evidence','')
+        $outdated=$false
         foreach($ref in $doc.sources){
             $record=$sources[$ref.id]
             if(-not $record -or $record.fingerprint -ne $ref.fingerprint){throw 'Wiki evidence mismatch.'}
-            $note+="- [$(Label $record.title)](../Sources/$($record.id).md) · $($record.status)"
+            $live=$catalog[$ref.id]
+            if(-not $live -or $live.fingerprint -ne $ref.fingerprint -or $live.freshness -eq 'source-missing'){$outdated=$true}
+            if($live){$note+="- [$(Label $live.title)](../Catalog/$($live.id).md) · $($live.status) / $($live.freshness)"}
+            else{$note+="- Archived source · $($ref.id)"}
             $links++
+        }
+        if($outdated){
+            $note[5]="# $(Label $doc.title)"+[Environment]::NewLine+'> [!warning] Pending Wiki refresh. Use the current catalog links below.'
         }
         if(-not @($doc.sources).Count){$note+='Chat evidence only. Check the original discussion before reuse.'}
         foreach($chat in @($doc.artifacts | Group-Object threadId)){
@@ -239,7 +268,7 @@ try {
             }
         }
         foreach($media in $doc.media){
-            if($media.relativePath -notmatch '^media/([a-f0-9]{64}\.(png|jpe?g))$'){throw 'Invalid media path.'}
+            if($media.relativePath -notmatch '^media/([a-f0-9]{64}\.(png|jpe?g|webp))$'){throw 'Invalid media path.'}
             $filename=$Matches[1]
             $sourceFile=Join-Path $gen $media.relativePath
             if((Get-FileHash -LiteralPath $sourceFile).Hash -ne $media.sha256){throw 'Wiki media checksum mismatch.'}
@@ -259,17 +288,25 @@ try {
     Save-Note (Join-Path $stage 'Catalog.md') ($catalogToc -join [Environment]::NewLine)
     Save-Note (Join-Path $stage 'Review.md') ((@('# Review queue','',"Changes pending Wiki refresh · $($pending.Count)") + @($pending | Sort-Object | ForEach-Object {"- $(Label $catalog[$_].title)"}) + @('','## Review or source check required','') + $attention.ToArray()) -join [Environment]::NewLine)
     $duration=[int]([DateTime]::UtcNow-$startedAtUtc).TotalMilliseconds
-    $result=[ordered]@{format=3;owner='development-agent-ecosystem';run=$run;catalogHash=$catalogHash;pages=$index.pages.Count;sources=$sources.Count;links=$links;catalogEntries=$catalogNotes;catalogVerified=$catalogVerified;catalogSourceLinks=$catalogSourceLinks;pending=$pending.Count}
+    $result=[ordered]@{format=4;owner='development-agent-ecosystem';run=$run;catalogHash=$catalogHash;pages=$index.pages.Count;sources=$sources.Count;links=$links;catalogEntries=$catalogNotes;catalogVerified=$catalogVerified;catalogSourceLinks=$catalogSourceLinks;pending=$pending.Count}
     if((-not $catalogOnly -and (-not $index.pages.Count -or (Read-Document $pointer).runId -ne $run))){throw 'Wiki publication changed during export.'}
     if($catalogHash -and (Get-FileHash -LiteralPath $catalogPath).Hash -ne $catalogHash){throw 'Knowledge catalog changed during export.'}
     [IO.File]::WriteAllText((Join-Path $stage '.ecosystem.json'),($result|ConvertTo-Json))
+    $bindings=@(foreach($file in Get-ChildItem -LiteralPath $stage -Recurse -File -Force){
+        [ordered]@{path=$file.FullName.Substring($stage.Length+1).Replace('\','/');sha256=(Get-EcosystemFileSha256 -Path $file.FullName)}
+    })
+    $manifest=Join-Path $stage '.mcp-index.json'
+    $publishedIndex=[ordered]@{format=1;catalogHash=$catalogHash;generatedAtUtc=$catalogTimestamp;entries=$publishedEntries.ToArray();files=$bindings}
+    [IO.File]::WriteAllText($manifest,($publishedIndex|ConvertTo-Json -Depth 32 -Compress),[Text.UTF8Encoding]::new($false))
+    $mcpIndexHash=Get-EcosystemFileSha256 -Path $manifest
+    if($catalogHash -and (Get-FileHash -LiteralPath $catalogPath).Hash -ne $catalogHash){throw 'Knowledge catalog changed during export.'}
     $backup=Join-Path $homeRoot "previous-$batch"
     if(Test-Path -LiteralPath $target){[IO.Directory]::Move($target,$backup)}
     try{[IO.Directory]::Move($stage,$target)}
     catch{if(Test-Path -LiteralPath $backup){[IO.Directory]::Move($backup,$target)};throw}
     $completedAtUtc=[DateTime]::UtcNow.ToString('o')
-    Save-Metrics ([ordered]@{format=1;status='published';checkedAtUtc=$completedAtUtc;publishedAtUtc=$completedAtUtc;durationMilliseconds=$duration;vault=$vault;wikiRun=$run;wikiGeneratedAtUtc=$index.generatedAtUtc;wikiPages=$index.pages.Count;wikiSources=$sources.Count;wikiLinks=$links;catalogEntries=$catalogNotes;catalogVerified=$catalogVerified;catalogSourceLinks=$catalogSourceLinks;pendingWikiRefresh=$pending.Count;catalogHash=$catalogHash;catalogGeneratedAtUtc=$catalogTimestamp;freshness='current';successfulRuns=(Get-PreviousSuccessfulRuns)+1;errors=@()})
-    [pscustomobject]@{Status='published';Vault=$vault;Summary=$result}
+    Save-Metrics ([ordered]@{format=1;status='published';mcpIndexHash=$mcpIndexHash;projectMaps=@($catalog.Values|Where-Object kind -eq 'project-map').Count;checkedAtUtc=$completedAtUtc;publishedAtUtc=$completedAtUtc;durationMilliseconds=$duration;vault=$vault;wikiRun=$run;wikiGeneratedAtUtc=$index.generatedAtUtc;wikiPages=$index.pages.Count;wikiSources=$sources.Count;wikiLinks=$links;catalogEntries=$catalogNotes;catalogVerified=$catalogVerified;catalogSourceLinks=$catalogSourceLinks;pendingWikiRefresh=$pending.Count;catalogHash=$catalogHash;catalogGeneratedAtUtc=$catalogTimestamp;freshness='current';successfulRuns=(Get-PreviousSuccessfulRuns)+1;errors=@()})
+    [pscustomobject]@{Status='published';Vault=$vault;Summary=$result;CatalogHash=$catalogHash}
 } catch {
     try { Save-CheckMetrics -Status 'failed' -Errors @([string]$_.Exception.Message) } catch { }
     throw
