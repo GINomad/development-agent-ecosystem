@@ -25,10 +25,9 @@ $repository = @($config.repositories | Where-Object { [string]$_.id -eq $Reposit
 if (-not $repository -or [string]$repository.provider -ne 'azure-devops') { throw "Enabled Azure repository '$RepositoryId' was not found." }
 $taskRoot = Join-Path (Get-EcosystemStateRoot -Config $config -CodexHome $CodexHome) "tasks\$TaskId"
 $taskPath = Join-Path $taskRoot 'task.json'
-if (-not (Test-Path -LiteralPath $taskPath -PathType Leaf)) { throw "Task '$TaskId' was not found." }
-$task = Get-Content -LiteralPath $taskPath -Raw -Encoding UTF8 | ConvertFrom-Json
+$task = Read-TaskStateWithRetry -Path $taskPath -MissingMessage "Task '$TaskId' was not found."
 if ($task.PSObject.Properties['closure'] -and [string]$task.closure.status -in @('knowledge-update-pending','completed')) { return [pscustomobject]@{ Status=[string]$task.closure.status; TaskId=$TaskId } }
-if ([string]$task.status -in @('waiting_for_input','held','review_pending','failed')) {
+if ([string]$task.status -in @('waiting_for_input','held','review_pending','failed','completed')) {
     return [pscustomobject]@{ Status='task-gated'; TaskId=$TaskId; Gate=[string]$task.status }
 }
 
@@ -57,6 +56,18 @@ if ($latestDeveloperOutcome.Count) {
             return [pscustomobject]@{ Status='stale-exact-sha'; TaskId=$TaskId; ExpectedCommit=$expectedCommit; DeliveryCommit=$deliveryCommit; PipelineCommit=$pipelineCommit }
         }
     }
+}
+# Only the active monitor can initiate a wait. The scheduled job can only
+# refresh a wait that is already persisted. Keep explicit initial sync support.
+$waiting = $task.status -eq 'interrupted' -and $task.currentStage -eq 'awaiting_pull_request'
+$monitor = $DoNotStartKnowledgeUpdate -and $task.status -eq 'running' -and $task.agentStatuses.pipeline_monitor.status -eq 'running' -and
+    -not @($task.agentStatuses.PSObject.Properties | Where-Object { $_.Name -ne 'pipeline_monitor' -and $_.Value.status -eq 'running' }).Count
+if (-not ($waiting -or $monitor -or ($DoNotStartKnowledgeUpdate -and $task.status -eq 'created'))) {
+    return [pscustomobject]@{ Status='task-gated'; TaskId=$TaskId; Gate=[string]$task.status }
+}
+if ($pipeline -and $delivery -and ($pipeline.overallResult -ne 'succeeded' -or $pipeline.commit -ne $delivery.commit -or
+    $pipeline.repositoryId -ne $RepositoryId -or $delivery.repositoryId -ne $RepositoryId -or ($pipeline.branch -replace '^refs/heads/','') -cne ($delivery.branch -replace '^refs/heads/',''))) {
+    return [pscustomobject]@{ Status='stale-exact-sha'; TaskId=$TaskId }
 }
 $branch = $null
 if ($delivery) { $branch = [string]$delivery.branch }
@@ -103,14 +114,23 @@ $result = [ordered]@{
 $resultPath = Join-Path $taskRoot 'pull-request-status.json'
 $previousStatus = $null
 if (Test-Path -LiteralPath $resultPath -PathType Leaf) { try { $previousStatus = [string](Get-Content -LiteralPath $resultPath -Raw -Encoding UTF8 | ConvertFrom-Json).status } catch {} }
-Write-Utf8NoBom -Path $resultPath -Content (($result | ConvertTo-Json -Depth 8) + [Environment]::NewLine)
+# The Azure call may outlive the task run. Never hold the task lock across
+# network I/O or role dispatch. Check the same snapshot inside each mutation.
+$published = Invoke-EcosystemFileLock -LockPath (Join-Path $taskRoot 'task-state.lock') -TimeoutSeconds 30 -Action {
+    $current = Read-TaskStateWithRetry -Path $taskPath
+    if (-not (Test-TaskTransitionSnapshot -Expected $task -Current $current)) { return $false }
+    Write-Utf8NoBomAtomic -Path $resultPath -Content (($result | ConvertTo-Json -Depth 8) + [Environment]::NewLine)
+    return $true
+}
+if (-not $published) { return [pscustomobject]@{ Status='task-changed'; TaskId=$TaskId } }
 if ($previousStatus -ne $status) {
     & (Join-Path $PSScriptRoot 'Add-TaskEvent.ps1') -TaskId $TaskId -Actor pipeline_monitor -Type pr-status -Summary "Pull request status for '$branch' changed to '$status'." -Artifact $resultPath -Evidence @("pr:$($result.pullRequestId)") -TargetAgentId orchestrator -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
 }
 
 if ($status -in @($config.pipeline.pullRequests.completedStatuses)) {
     $reason = "Azure pull request $($result.pullRequestId) completed for $branch."
-    $closure = & (Join-Path $PSScriptRoot 'Request-TaskClosure.ps1') -TaskId $TaskId -Reason $reason -Kind pr-completed -ConfigPath $ConfigPath -CodexHome $CodexHome
+    $closure = & (Join-Path $PSScriptRoot 'Request-TaskClosure.ps1') -TaskId $TaskId -Reason $reason -Kind pr-completed -ExpectedTaskState $task -ConfigPath $ConfigPath -CodexHome $CodexHome
+    if ($closure.Status -eq 'task-changed') { return $closure }
     if (-not $DoNotStartKnowledgeUpdate) {
         $workflowParameters = @{
             Mode=[string]$task.mode; TaskSelector=[string]$task.selector; TaskId=$TaskId; RepositoryIds=@($task.repositoryIds)
@@ -128,8 +148,12 @@ if ($status -in @($config.pipeline.pullRequests.abandonedStatuses)) {
         'Confirm that the task should be closed manually without a completed pull request.'
     )
     $prQuestion = ('Pull request {0} for {1} was abandoned. Choose how delivery should continue.' -f $result.pullRequestId, $branch)
-    & (Join-Path $PSScriptRoot 'Open-AgentQuestion.ps1') -TaskId $TaskId -AgentId pipeline_monitor -Question $prQuestion -Reason 'An abandoned pull request cannot prove that the reviewed commit was merged, and only a human can choose the intended delivery path.' -Options $prOptions -RecommendedOption $prOptions[0] -RecommendationRationale 'Reopening the original pull request preserves its review history and exact branch-to-commit traceability.' -Evidence @($resultPath) -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
+    $question = & (Join-Path $PSScriptRoot 'Open-AgentQuestion.ps1') -ExpectedTaskState $task -TaskId $TaskId -AgentId pipeline_monitor -Question $prQuestion -Reason 'An abandoned pull request cannot prove that the reviewed commit was merged, and only a human can choose the intended delivery path.' -Options $prOptions -RecommendedOption $prOptions[0] -RecommendationRationale 'Reopening the original pull request preserves its review history and exact branch-to-commit traceability.' -Evidence @($resultPath) -ConfigPath $ConfigPath -CodexHome $CodexHome
+    if ($question.PSObject.Properties['Status'] -and $question.Status -eq 'task-changed') { return $question }
     return [pscustomobject]@{ Status='waiting-for-input'; Result=[pscustomobject]$result; ResultPath=$resultPath }
 }
-& (Join-Path $PSScriptRoot 'Set-AgentTaskStatus.ps1') -TaskId $TaskId -Status interrupted -Stage awaiting_pull_request -Message "Build succeeded; waiting for the task PR on '$branch' to complete." -ClearProcessId -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
+if (-not $waiting) {
+    $transition = & (Join-Path $PSScriptRoot 'Set-AgentTaskStatus.ps1') -ExpectedTaskState $task -TaskId $TaskId -Status interrupted -Stage awaiting_pull_request -Message "Build succeeded; waiting for the task PR on '$branch' to complete." -ClearProcessId -ConfigPath $ConfigPath -CodexHome $CodexHome
+    if ($transition.Status -eq 'task-changed') { return $transition }
+}
 [pscustomobject]@{ Status='waiting'; Result=[pscustomobject]$result; ResultPath=$resultPath }

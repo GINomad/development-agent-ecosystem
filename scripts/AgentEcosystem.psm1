@@ -488,6 +488,38 @@ function Get-EcosystemFileSha256 {
     }
     return ([BitConverter]::ToString($hash) -replace '-', '').ToLowerInvariant()
 }
+function Read-TaskStateWithRetry {
+    param([Parameter(Mandatory)][string]$Path, [string]$MissingMessage, [ValidateRange(1,10)][int]$MaximumAttempts=5)
+    # File.Replace on Windows can make a preflight Test-Path return false.
+    # Open directly so missing files and sharing violations enter the same retry.
+    for ($attempt=1; $attempt -le $MaximumAttempts; $attempt++) {
+        try {
+            $text = [IO.File]::ReadAllText((ConvertTo-EcosystemIoPath -Path $Path), [Text.Encoding]::UTF8)
+            return ($text | ConvertFrom-Json -ErrorAction Stop)
+        }
+        catch [System.IO.IOException] {
+            if ($attempt -eq $MaximumAttempts) {
+                $cause = $_.Exception.GetBaseException()
+                if ($MissingMessage -and ($cause -is [IO.FileNotFoundException] -or $cause -is [IO.DirectoryNotFoundException])) { throw $MissingMessage }
+                throw
+            }
+            Start-Sleep -Milliseconds (50 * $attempt)
+        }
+    }
+}
+
+function Test-TaskTransitionSnapshot {
+    param([Parameter(Mandatory)]$Expected, [Parameter(Mandatory)]$Current)
+    # Heartbeats alone must not invalidate an in-flight one-shot query.
+    foreach ($key in @('taskId','status','currentStage','revision','executionRunId','workspaceLeaseId','workflowAttemptId','updatedAtUtc','closure','agentStatuses')) {
+        $before = $Expected.PSObject.Properties[$key]
+        $after = $Current.PSObject.Properties[$key]
+        if ([bool]$before -ne [bool]$after) { return $false }
+        if ($before -and ($before.Value | ConvertTo-Json -Depth 20 -Compress) -cne ($after.Value | ConvertTo-Json -Depth 20 -Compress)) { return $false }
+    }
+    return $true
+}
+
 function Write-Utf8NoBomAtomic {
     param([Parameter(Mandatory)][string] $Path, [Parameter(Mandatory)][string] $Content)
     $fullPath = [IO.Path]::GetFullPath($Path)
@@ -724,4 +756,4 @@ function Get-TaskWorkspaceLayout {
         RepositoryKey = $repositoryKey
     }
 }
-Export-ModuleMember -Function ConvertTo-EcosystemIoPath, Resolve-EcosystemConfigPath, Get-EcosystemRoot, Get-DefaultCodexHome, Resolve-CodexCliPath, Resolve-RipgrepPath, Expand-EcosystemValue, Get-EcosystemConfig, Get-EcosystemStateRoot, Get-EcosystemWorkflowAgents, Resolve-EcosystemPath, Test-EcosystemRootInsideProductWorkspace, Resolve-AgentWorkingDirectory, Assert-EcosystemConfig, ConvertTo-TomlString, New-AgentToml, Write-Utf8NoBom, Get-EcosystemFileSha256, Write-Utf8NoBomAtomic, Get-EcosystemRelativePath, Invoke-EcosystemFileLock, Add-EcosystemUtf8Line, New-WorkspaceLeaseHeartbeatAction, Resolve-TaskWorkspaceLeaseContext, New-TaskBranchName, Test-TaskBranchName, Assert-TaskDeliveryBranch, Get-TaskWorkspaceLayout
+Export-ModuleMember -Function Read-TaskStateWithRetry, Test-TaskTransitionSnapshot, ConvertTo-EcosystemIoPath, Resolve-EcosystemConfigPath, Get-EcosystemRoot, Get-DefaultCodexHome, Resolve-CodexCliPath, Resolve-RipgrepPath, Expand-EcosystemValue, Get-EcosystemConfig, Get-EcosystemStateRoot, Get-EcosystemWorkflowAgents, Resolve-EcosystemPath, Test-EcosystemRootInsideProductWorkspace, Resolve-AgentWorkingDirectory, Assert-EcosystemConfig, ConvertTo-TomlString, New-AgentToml, Write-Utf8NoBom, Get-EcosystemFileSha256, Write-Utf8NoBomAtomic, Get-EcosystemRelativePath, Invoke-EcosystemFileLock, Add-EcosystemUtf8Line, New-WorkspaceLeaseHeartbeatAction, Resolve-TaskWorkspaceLeaseContext, New-TaskBranchName, Test-TaskBranchName, Assert-TaskDeliveryBranch, Get-TaskWorkspaceLayout

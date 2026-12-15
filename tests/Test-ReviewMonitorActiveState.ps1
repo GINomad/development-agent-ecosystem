@@ -24,6 +24,8 @@ function Assert-True {
 }
 
 $runner = Get-Content -LiteralPath $runnerPath -Raw -Encoding UTF8
+Assert-True ($runner.Contains('$startInfo.StandardInputEncoding = [Text.UTF8Encoding]::new($false)')) 'Review prompt must be UTF-8 without a BOM on OEM code pages.'
+
 Assert-True ($runner -match 'active-assigned-reviews\.json') 'Review runner does not publish active assigned review state.'
 Assert-True ($runner -match "schemaVersion='1.0.0'") 'Active review state has no schema version.'
 Assert-True ($runner -match 'sourceCommit' -and $runner -match 'htmlPath' -and $runner -match 'errors') 'Active review state omits required dashboard fields.'
@@ -36,6 +38,10 @@ Assert-True ($wrapper -match 'scheduled-review-history\.jsonl' -and $wrapper -ma
 
 . $agentConfigPath
 . $providerCommonPath
+$probeShell=(Get-Command pwsh.exe -CommandType Application | Select-Object -First 1).Source
+$probeScript='[Console]::Error.WriteLine("WARNING: synthetic CLI message"); [Console]::Out.WriteLine(''{"ok":true}'')'
+$probeResponse=Invoke-AgentJson -FilePath $probeShell -Arguments @('-NoProfile','-NonInteractive','-EncodedCommand',[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($probeScript)))
+Assert-True ($probeResponse.ok -eq $true) 'Native stderr contaminated the review JSON response.'
 . $githubProviderPath
 . $azureProviderPath
 $noCliProfile = [pscustomobject]@{ id='github-default'; provider='github'; mode='gh-cli' }

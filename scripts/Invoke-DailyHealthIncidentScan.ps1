@@ -54,6 +54,35 @@ function Get-ExternalProviderFailure([IO.FileInfo]$FailureFile){
         return & (Join-Path $PSScriptRoot 'Get-ProviderFailureClassification.ps1') -Diagnostic $text
     } catch { return [pscustomobject]@{ IsExternal=$false; Category='execution' } }
 }
+function Get-CurrentIncidentBinding([string]$TaskId,[string]$TaskPath,[IO.FileInfo]$FailureFile){
+    # A log match is evidence for reporting only. Recovery requires the exact
+    # failed task, role and attempt. A missing or ambiguous identity fails closed.
+    if(-not $FailureFile){return}
+    try {
+        $task=Get-Content -LiteralPath $TaskPath -Raw -Encoding UTF8|ConvertFrom-Json
+        $failure=Get-Content -LiteralPath $FailureFile.FullName -Raw -Encoding UTF8|ConvertFrom-Json
+        if($task.taskId -ne $TaskId -or $task.status -ne 'failed' -or $failure.taskId -ne $TaskId -or
+            $failure.disposition -ne 'active' -or $failure.failureSignature -notmatch '^[a-f0-9]{64}$' -or
+            $failure.executionRunId -notmatch '^[a-z0-9._-]{12,128}$' -or $failure.executionAttemptId -notmatch '^[a-z0-9._-]{12,128}$' -or
+            $task.executionRunId -ne $failure.executionRunId -or $task.workflowAttemptId -ne $failure.executionAttemptId -or
+            $task.workflowAttemptAgentId -ne $failure.executionAgentId -or $task.agentStatuses.($failure.agentId).status -ne 'failed' -or
+            $task.currentStage -in @('awaiting_pull_request','review_pending','waiting_for_input','held','pipeline_non_success') -or
+            @($task.agentStatuses.PSObject.Properties|Where-Object{$_.Value.status -eq 'running'}).Count){return}
+        if($task.PSObject.Properties['closure'] -and $task.closure -and $task.closure.status -in @('knowledge-update-pending','completed')){return}
+        if([datetime]$failure.occurredAtUtc -lt $after){return}
+        $ledger=Join-Path $FailureFile.DirectoryName 'task-ledger.jsonl'
+        if(Test-Path -LiteralPath $ledger -PathType Leaf){
+            foreach($line in [IO.File]::ReadLines($ledger)){
+                if(-not $line.Contains('agent-result')){continue}
+                $event=$line|ConvertFrom-Json
+                if($event.type -eq 'agent-result' -and $event.actor -eq $failure.executionAgentId -and
+                    $event.evidence -contains "execution-run:$($failure.executionRunId)" -and
+                    $event.evidence -contains "execution-attempt:$($failure.executionAttemptId)"){return}
+            }
+        }
+        [pscustomobject]@{RunId=$task.executionRunId;AttemptId=$task.workflowAttemptId;LeaseId=(Get-EnvelopeProperty $task 'workspaceLeaseId');Signature=$failure.failureSignature;FailureId=$failure.failureId}
+    } catch { return }
+}
 function Write-DailyHeartbeat([string]$Status,[int]$IncidentCount,[string]$ReportPath){
     $heartPath=Join-Path $stateRoot 'health\\daily-incident-heartbeat.json'
     $heartbeat=[ordered]@{schemaVersion='1.0.0';checkedAtUtc=[DateTime]::UtcNow.ToString('o');status=$Status;incidentCount=$IncidentCount;reportPath=$ReportPath}
@@ -182,6 +211,7 @@ foreach($taskDir in @(Get-ChildItem -LiteralPath $tasksRoot -Directory -ErrorAct
 if(-not $incidents.Count){$heartbeatPath=Write-DailyHeartbeat -Status 'no-incidents' -IncidentCount 0 -ReportPath $null;return [pscustomobject]@{status='no-incidents';incidentCount=0;reportPath=$null;heartbeatPath=$heartbeatPath;repairs=@()}}
 
 $repairs=[Collections.Generic.List[object]]::new()
+$health=$null
 if($Repair){
     foreach($taskId in @($incidents.taskId|Select-Object -Unique)){
         if([string]::IsNullOrWhiteSpace($taskId)){continue}
@@ -189,7 +219,7 @@ if($Repair){
         $taskPath=Join-Path $taskRoot 'task.json'
         $task=$null
         try { if(Test-Path -LiteralPath $taskPath -PathType Leaf){$task=Get-Content -LiteralPath $taskPath -Raw -Encoding UTF8|ConvertFrom-Json} } catch { }
-        if($task -and [string]$task.status -eq 'completed'){
+        if($task -and (Get-EnvelopeProperty $task 'status') -eq 'completed'){
             $repairs.Add([pscustomobject]@{taskId=$taskId;kind='recovery';status='not-applicable';reason='completed-task'})
             continue
         }
@@ -208,21 +238,36 @@ if($Repair){
                 continue
             }
         }
+        $binding=Get-CurrentIncidentBinding $taskId $taskPath $failure
+        if(-not $binding){
+            $repairs.Add([pscustomobject]@{taskId=$taskId;kind='recovery';status='not-applicable';reason='no-current-failed-attempt'})
+            continue
+        }
         try{
-            $health=& (Join-Path $PSScriptRoot 'Invoke-EcosystemHealthCheck.ps1') -TaskId $taskId -Repair -ConfigPath $ConfigPath -CodexHome $CodexHome
+            # Run host validation once, without claiming an agent slot or writing
+            # task state if a task resumes during this potentially long check.
+            if(-not $health){$health=& (Join-Path $PSScriptRoot 'Invoke-EcosystemHealthCheck.ps1') -Repair -ConfigPath $ConfigPath -CodexHome $CodexHome}
             $healthStatus=[string](Get-EnvelopeProperty -Envelope $health -Name 'status')
-            if(-not $healthStatus){$healthStatus=[string](Get-EnvelopeProperty -Envelope $health -Name 'Status')}
+            if(-not $healthStatus){throw 'Daily health validation returned no status.'}
             $healthResultPath=[string](Get-EnvelopeProperty -Envelope $health -Name 'ResultPath')
             $repairs.Add([pscustomobject]@{taskId=$taskId;kind='deterministic-health';status=$healthStatus;evidence=if($healthResultPath){[IO.Path]::GetFileName($healthResultPath)}else{$null}})
         }catch{
             $safeError=New-IncidentEvidence 'daily-repair' 'deterministic-health-failed' $_.Exception.Message
             $repairs.Add([pscustomobject]@{taskId=$taskId;kind='deterministic-health';status='failed';error=$safeError.summary;signature=$safeError.signature})
+            continue
         }
-        if(-not $failure){continue}
+        if($healthStatus -eq 'failed'){continue}
+        $current=Get-CurrentIncidentBinding $taskId $taskPath $failure
+        if(-not $current -or ($current|ConvertTo-Json -Compress) -cne ($binding|ConvertTo-Json -Compress)){
+            $repairs.Add([pscustomobject]@{taskId=$taskId;kind='source-recovery';status='not-applicable';reason='failure-superseded'})
+            continue
+        }
         try{
+            $identity=@{ExecutionRunId=$binding.RunId}
+            if($binding.LeaseId){$identity.WorkspaceLeaseId=$binding.LeaseId}
             # Nightly recovery may change and locally commit only the ecosystem checkout.
             # External publication and product-task restart remain explicit operator actions.
-            $recovery=& (Join-Path $PSScriptRoot 'Start-AgentHealthRecovery.ps1') -TaskId $taskId -FailurePath $failure.FullName -SuppressExternalDelivery -SuppressTargetedResume -ConfigPath $ConfigPath -CodexHome $CodexHome
+            $recovery=& (Join-Path $PSScriptRoot 'Start-AgentHealthRecovery.ps1') @identity -TaskId $taskId -FailurePath $failure.FullName -SuppressExternalDelivery -SuppressTargetedResume -ConfigPath $ConfigPath -CodexHome $CodexHome
             $recoveryStatus=[string](Get-EnvelopeProperty -Envelope $recovery -Name 'Status')
             $recoveryResultPath=[string](Get-EnvelopeProperty -Envelope $recovery -Name 'ResultPath')
             $recoveryCommit=[string](Get-EnvelopeProperty -Envelope $recovery -Name 'RecoveryCommit')

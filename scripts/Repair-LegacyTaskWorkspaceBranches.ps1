@@ -53,7 +53,14 @@ foreach ($repositoryId in @(if ($task.PSObject.Properties['repositoryIds']) { @(
     if ($manifestBranch -eq $expectedBranch -and $currentBranch -eq $expectedBranch) { continue }
     $head = [string]((Invoke-WorkspaceGit -Workspace $workspace -Arguments @('rev-parse','HEAD')).Output | Select-Object -First 1)
     if ($head -notmatch '^[0-9a-fA-F]{40}$') { throw "Could not resolve HEAD for task workspace '$workspace'." }
-    $conflict = @(Get-ChildItem -LiteralPath (Join-Path $stateRoot 'tasks') -Filter "$repositoryId.json" -File -Recurse -ErrorAction SilentlyContinue | ForEach-Object { try { Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $null } } | Where-Object { $_ -and [string]$_.taskId -ne $TaskId -and [string]$_.branch -eq $expectedBranch -and [string]$_.canonicalOrigin -eq [string]$manifest.canonicalOrigin -and [string]$_.lifecycle -notin @('released','cleaned') } | Select-Object -First 1)
+    $conflict = @(Get-ChildItem -LiteralPath (Join-Path $stateRoot 'tasks') -Directory -Force | ForEach-Object {
+        # Only direct workspace manifests establish ownership. Never traverse
+        # archives or build output while the scheduler holds a provisioning lease.
+        $candidate = Join-Path $_.FullName "workspaces\$repositoryId.json"
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+            Get-Content -LiteralPath $candidate -Raw -Encoding UTF8 | ConvertFrom-Json
+        }
+    } | Where-Object { $_ -and [string]$_.taskId -ne $TaskId -and [string]$_.branch -eq $expectedBranch -and [string]$_.canonicalOrigin -eq [string]$manifest.canonicalOrigin -and [string]$_.lifecycle -notin @('released','cleaned') } | Select-Object -First 1)
     if ($conflict.Count) { throw "Task branch '$expectedBranch' is already owned by task '$([string]$conflict[0].taskId)'." }
     $result = [ordered]@{ taskId=$TaskId; repositoryId=[string]$repositoryId; workspace=$workspace; previousManifestBranch=$manifestBranch; previousCurrentBranch=$currentBranch; branch=$expectedBranch; commit=$head.ToLowerInvariant(); status=if ($PrepareOnly) { 'would-migrate' } else { 'migrated' } }
     if ($PrepareOnly) {

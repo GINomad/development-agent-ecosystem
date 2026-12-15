@@ -69,6 +69,23 @@ function Get-FailureFingerprint {
     if ([string]$item.status -ne 'failed') { return $null }
     $detail = if ($item.PSObject.Properties['aggregated_output']) { [string]$item.aggregated_output } elseif ($item.PSObject.Properties['error']) { [string]$item.error } else { ($item | ConvertTo-Json -Depth 12 -Compress) }
     if ([string]::IsNullOrWhiteSpace($detail)) { return $null }
+    # Both artifact tools enforce the same immutable session allowlist.
+    # Scope only this denial to a normalized source. Pagination, call IDs and
+    # switching between summary and excerpt must not create another budget.
+    if ($item.PSObject.Properties['type'] -and $item.type -eq 'mcp_tool_call' -and
+        $item.PSObject.Properties['server'] -and $item.server -eq 'ecosystem-read' -and
+        $item.PSObject.Properties['tool'] -and $item.tool -in @('get_artifact_summary','read_artifact_evidence') -and
+        $detail -match 'Artifact is not public for this role\.') {
+        $source = ''
+        if ($item.PSObject.Properties['arguments'] -and $item.arguments -is [pscustomobject] -and
+            $item.arguments.PSObject.Properties['name'] -and $item.arguments.name -is [string]) {
+            $source = ($item.arguments.name.Trim().Replace('\','/').ToLowerInvariant() -replace '/+','/' -replace '^(?:\./)+','')
+        }
+        $canonical = 'MCP artifact is not public for this role.'
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { $signature = ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes("$canonical|$source")))).Replace('-','').ToLowerInvariant() } finally { $sha.Dispose() }
+        return [pscustomobject]@{ Signature=$signature; Canonical=$canonical; Detail=$canonical; Kind='mcp-artifact-denied' }
+    }
     $hasPowerShellParserDiagnostic = $detail -match '(?m)^\s*ParserError\s*:\s*(?:[^\r\n]*\r?\n)?\s*(?:Line\s*\||\d+\s*\|)'
     $hasPowerShellReadonlyPidDiagnostic = $detail -match '(?m)^\s*(?:ParserError|WriteError)\s*:\s*(?:[^\r\n]*\r?\n){0,4}[^\r\n]*\bCannot overwrite variable PID\b'
     $kind = 'execution-failure'
@@ -76,6 +93,18 @@ function Get-FailureFingerprint {
     $sha = [Security.Cryptography.SHA256]::Create()
     try { $signature = ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($canonical)))).Replace('-','').ToLowerInvariant() } finally { $sha.Dispose() }
     [pscustomobject]@{ Signature=$signature; Canonical=$canonical; Detail=$detail; Kind=$kind }
+}
+
+function Register-GuardFailure {
+    param($Failure, [hashtable] $State)
+    # Interleaving other artifact lookups does not reset an existing denial.
+    if ($Failure.Kind -eq 'mcp-artifact-denied') {
+        $State.Denials[$Failure.Signature] = 1 + [int]$State.Denials[$Failure.Signature]
+        return $State.Denials[$Failure.Signature]
+    }
+    if ($Failure.Signature -eq $State.LastSignature) { $State.Count++ }
+    else { $State.LastSignature = $Failure.Signature; $State.Count = 1 }
+    return $State.Count
 }
 
 function Remove-TemporaryFileWithRetry {
@@ -134,7 +163,7 @@ $processId = $process.Id
 $startedAtUtc = [DateTime]::UtcNow
 $lastHeartbeatAtUtc = $startedAtUtc
 $lineIndex = 0
-$lastFailureSignature = $null
+$failureState = @{ LastSignature=$null; Count=0; Denials=@{} }
 $identicalFailureCount = 0
 $guardTriggered = $false
 $guardReason = $null
@@ -170,7 +199,7 @@ try {
             } catch { }
             $failure = Get-FailureFingerprint -Line $line
             if ($failure) {
-                if ($failure.Signature -eq $lastFailureSignature) { $identicalFailureCount++ } else { $lastFailureSignature = $failure.Signature; $identicalFailureCount = 1 }
+                $identicalFailureCount = Register-GuardFailure -Failure $failure -State $failureState
                 $lastFailure = $failure
                 if ($failure.Kind -eq 'provider-failure' -or $identicalFailureCount -ge $MaxIdenticalFailures) {
                     $guardTriggered = $true
@@ -236,8 +265,8 @@ finally {
         $line = [string]$remainingLines[$lineIndex++]
         Add-EcosystemUtf8Line -Path $LogPath -Line $line
         $failure = Get-FailureFingerprint -Line $line
-        if ($failure) {
-            if ($failure.Signature -eq $lastFailureSignature) { $identicalFailureCount++ } else { $lastFailureSignature = $failure.Signature; $identicalFailureCount = 1 }
+        if ($failure -and -not $guardTriggered) {
+            $identicalFailureCount = Register-GuardFailure -Failure $failure -State $failureState
             $lastFailure = $failure
             if ($failure.Kind -eq 'provider-failure' -or $identicalFailureCount -ge $MaxIdenticalFailures) {
                 $guardTriggered = $true
@@ -254,8 +283,27 @@ finally {
 }
 
 $completedProviderRun = $false
-if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) {
-    foreach ($outputLine in @(Get-Content -LiteralPath $stdoutPath -Encoding UTF8)) {
+if ($Provider -eq 'codex') {
+    # Only the last turn of this invocation is authoritative. The append-only
+    # workflow transcript also contains prior attempts and transient errors.
+    for ($i=$remainingLines.Count-1; $i -ge 0; $i--) {
+        $outputLine = [string]$remainingLines[$i]
+        if ($outputLine -notmatch '"turn\.(?:started|completed|failed)"') { continue }
+        try { $turn = $outputLine | ConvertFrom-Json -ErrorAction Stop } catch { continue }
+        if ($turn -isnot [pscustomobject] -or -not $turn.PSObject.Properties['type'] -or $turn.type -notin @('turn.started','turn.completed','turn.failed')) { continue }
+        $completedProviderRun = $turn.type -eq 'turn.completed'
+        if (-not $guardTriggered -and $turn.type -eq 'turn.failed') {
+            $terminal = & (Join-Path $PSScriptRoot 'Get-ProviderFailureClassification.ps1') -Diagnostic $outputLine
+            if ($terminal.Category -eq 'provider-transport') {
+                $guardTriggered = $true
+                $guardReason = 'Provider transport unavailable without progress. The final Codex turn failed.'
+                $lastFailure = [pscustomobject]@{Signature='provider-transport-unavailable';Canonical='provider-transport-unavailable';Detail=$guardReason;Kind='provider-transport'}
+            }
+        }
+        break
+    }
+} else {
+    foreach ($outputLine in $remainingLines) {
         if (Test-ProviderCompletedEvent -Line $outputLine) { $completedProviderRun = $true; break }
     }
 }

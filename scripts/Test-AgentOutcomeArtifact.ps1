@@ -641,6 +641,17 @@ $liveBranch = (Invoke-GitReadOnly -Workspace $workspace -Arguments @('rev-parse'
 $liveHead = (Invoke-GitReadOnly -Workspace $workspace -Arguments @('rev-parse','HEAD') | Select-Object -First 1).Trim()
 $liveUpstream = (Invoke-GitReadOnly -Workspace $workspace -Arguments @('rev-parse','--abbrev-ref','--symbolic-full-name','@{upstream}') | Select-Object -First 1).Trim()
 $taskWorkspaces = @(& (Join-Path $PSScriptRoot 'Resolve-TaskWorkspace.ps1') -TaskId $TaskId -AllowReleased -ConfigPath $ConfigPath -CodexHome $CodexHome)
+# The next role reopens every manifest. Reject a side branch while the
+# developer can still correct the handoff, before recording a successful result.
+foreach ($checkout in $taskWorkspaces) {
+    $checkedBranch = [string](Invoke-GitReadOnly -Workspace $checkout.Path -Arguments @('branch','--show-current') | Select-Object -First 1)
+    if (-not $checkout.Branch -or $checkedBranch -cne [string]$checkout.Branch) {
+        throw "Developer handoff blocked for '$($checkout.RepositoryId)': expected manifest branch '$($checkout.Branch)', found '$checkedBranch'. Preserve any follow-up branch and its commit, then return the clean clone to the manifest branch before publishing."
+    }
+    if ($checkout.Path -ne $workspace -and @(Invoke-GitReadOnly -Workspace $checkout.Path -Arguments @('status','--porcelain')).Count) {
+        throw "Developer handoff blocked for '$($checkout.RepositoryId)': secondary workspace has uncommitted changes. Preserve the changes and finish the work before publishing."
+    }
+}
 $taskWorkspace = @($taskWorkspaces | Where-Object { [IO.Path]::GetFullPath([string]$_.Path).TrimEnd('\') -eq [IO.Path]::GetFullPath($workspace).TrimEnd('\') }) | Select-Object -First 1
 if (-not $taskWorkspace -or -not [string]$taskWorkspace.BaseSha) { throw 'Developer publication evidence requires the workspace manifest baseSha.' }
 $taskBaseCommit = (Invoke-GitReadOnly -Workspace $workspace -Arguments @('rev-parse','--verify',("{0}^{{commit}}" -f [string]$taskWorkspace.BaseSha)) | Select-Object -First 1).Trim()

@@ -65,6 +65,67 @@ try {
     $scheduledScan = & (Join-Path $root 'scripts\\Invoke-DailyHealthIncidentScan.ps1') -ConfigPath $testConfigPath -CodexHome $CodexHome
     if ([string]$scheduledScan.status -ne 'incidents-found' -or @($scheduledScan.repairs).Count -ne 0) { throw 'Scheduled health failure was not represented as an incident without attempting recovery.' }
 
+    # Run an isolated scan with probes instead of a recursive validation or a live recovery.
+    & {
+        $probe=Join-Path $runRoot 'daily-probe'
+        New-Item -ItemType Directory -Path $probe -Force|Out-Null
+        $scanner=Join-Path $probe 'Invoke-DailyHealthIncidentScan.ps1'
+        $source=Get-Content (Join-Path $root 'scripts/Invoke-DailyHealthIncidentScan.ps1') -Raw
+        $source=$source.Replace("(Join-Path "+'$PSScriptRoot'+" 'AgentEcosystem.psm1')","'$(Join-Path $root 'scripts/AgentEcosystem.psm1')'")
+        Write-Utf8NoBom -Path $scanner -Content $source
+        Copy-Item (Join-Path $root 'scripts/Get-ProviderFailureClassification.ps1') -Destination $probe
+        Write-Utf8NoBom -Path (Join-Path $probe 'Invoke-EcosystemHealthCheck.ps1') -Content @'
+[CmdletBinding()]param([switch]$Repair,$ConfigPath,$CodexHome)
+[IO.File]::AppendAllText((Join-Path $PSScriptRoot 'health.log'),'1')
+if(Test-Path (Join-Path $PSScriptRoot 'resume')){
+    $state=(Get-Content $ConfigPath -Raw|ConvertFrom-Json).runtime.stateRoot
+    $path=Join-Path $state 'tasks/check-current/task.json'
+    $task=Get-Content $path -Raw|ConvertFrom-Json
+    $task.status='running'
+    $task|ConvertTo-Json -Depth 10|Set-Content $path
+}
+[pscustomobject]@{Status='healthy'}
+'@
+        Write-Utf8NoBom -Path (Join-Path $probe 'Start-AgentHealthRecovery.ps1') -Content @'
+[CmdletBinding()]param($TaskId,$FailurePath,$ExecutionRunId,$WorkspaceLeaseId,[switch]$SuppressExternalDelivery,[switch]$SuppressTargetedResume,$ConfigPath,$CodexHome)
+if(-not $SuppressExternalDelivery -or -not $SuppressTargetedResume -or $ExecutionRunId -ne ('r'*32) -or $WorkspaceLeaseId -ne ('l'*32)){throw 'Invalid recovery guard.'}
+[IO.File]::AppendAllText((Join-Path $PSScriptRoot 'recovered.log'),$TaskId)
+[pscustomobject]@{Status='repaired'}
+'@
+        $protected=@('running','waiting_for_input','queued','held','review_pending','interrupted')
+        foreach($case in @($protected)+@('wrong-run','wrong-attempt','wrong-role','already-running','old-log','current')){
+            $id="check-$case"
+            $dir=Join-Path $stateRoot "tasks/$id"
+            New-Item -ItemType Directory -Path $dir -Force|Out-Null
+            $task=@{taskId=$id;status='failed';currentStage='failed';executionRunId='r'*32;workflowAttemptId='a'*32;workflowAttemptAgentId='developer';workspaceLeaseId='l'*32;agentStatuses=@{developer=@{status='failed'}}}
+            if($case -in $protected){$task.status=$case}
+            if($case -eq 'already-running'){$task.agentStatuses.health_check=@{status='running'}}
+            $task|ConvertTo-Json -Depth 8|Set-Content (Join-Path $dir 'task.json')
+            if($case -eq 'old-log'){'{"type":"error","message":"historical exception"}'|Set-Content (Join-Path $dir 'workflow-example.jsonl');continue}
+            $failure=@{taskId=$id;agentId='developer';executionAgentId='developer';failureId='fixture';disposition='active';executionRunId='r'*32;executionAttemptId='a'*32;occurredAtUtc=[datetime]::UtcNow.ToString('o');summary='Synthetic ecosystem failure';failureSignature='b'*64}
+            if($case -eq 'wrong-run'){$failure.executionRunId='x'*32}
+            if($case -eq 'wrong-attempt'){$failure.executionAttemptId='x'*32}
+            if($case -eq 'wrong-role'){$failure.executionAgentId='reviewer'}
+            $failure|ConvertTo-Json|Set-Content (Join-Path $dir 'agent-failure-test.json')
+        }
+        New-Item -ItemType File -Path (Join-Path $probe 'resume')|Out-Null
+        $first=& $scanner -Repair -ConfigPath $testConfigPath -CodexHome $CodexHome
+        if(@($first.repairs|Where-Object kind -eq 'deterministic-health').Count -ne 1 -or
+            -not @($first.repairs|Where-Object { $_.taskId -eq 'check-current' -and $_.status -eq 'not-applicable' }).Count -or
+            (Test-Path (Join-Path $probe 'recovered.log'))){throw 'Historical or superseded failure led to task repair.'}
+        $second=& $scanner -Repair -ConfigPath $testConfigPath -CodexHome $CodexHome
+        if((Get-Content (Join-Path $probe 'health.log') -Raw) -ne '1'){throw 'Protected tasks or warning logs triggered validation.'}
+        Remove-Item -LiteralPath (Join-Path $probe 'resume')
+        $task|ConvertTo-Json -Depth 8|Set-Content (Join-Path $dir 'task.json')
+        $last=& $scanner -Repair -ThrowOnFailure -ConfigPath $testConfigPath -CodexHome $CodexHome
+        if((Get-Content (Join-Path $probe 'recovered.log') -Raw) -ne 'check-current'){throw 'Current failed run did not receive isolated recovery.'}
+        Write-Utf8NoBom -Path (Join-Path $probe 'Invoke-EcosystemHealthCheck.ps1') -Content "throw 'Synthetic diagnostic failure.'"
+        $failed=& $scanner -Repair -ConfigPath $testConfigPath -CodexHome $CodexHome
+        $envelope=@($failed.repairs | Where-Object { $_.taskId -eq 'check-current' -and $_.status -eq 'failed' })
+        if($envelope.Count -ne 1 -or $envelope[0].signature -notmatch '^[a-f0-9]{64}$' -or
+            (Get-Content (Join-Path $probe 'recovered.log') -Raw) -ne 'check-current'){throw 'Failed diagnostics lost structured failure evidence or launched recovery.'}
+    }
+
     $metricTaskId = 'stability-metric'
     $metricTaskRoot = Join-Path $stateRoot "tasks\\$metricTaskId"
     New-Item -ItemType Directory -Path $metricTaskRoot -Force | Out-Null
@@ -90,6 +151,7 @@ try {
             'daily scan selects active failures and classifies expected OAuth before health validation',
             'continuation recovery writes a clean-cycle health result',
             'completed tasks are not mutated by daily recovery',
+            'daily repair requires the current failed run and attempt before and after host validation',
             'degraded scheduled health is represented without a task recovery',
             'project-skill normalizes to skill and retains an alias',
             'pending-downstream review verification accepts matching obligations and preserves negative cases'

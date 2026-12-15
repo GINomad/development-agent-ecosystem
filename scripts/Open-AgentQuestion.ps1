@@ -10,7 +10,8 @@ param(
     [string[]] $Evidence = @(),
     [string] $Stage = 'waiting_for_input',
     [string] $ConfigPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'config\agents.json'),
-    [string] $CodexHome
+    [string] $CodexHome,
+    [pscustomobject] $ExpectedTaskState
 )
 
 Set-StrictMode -Version Latest
@@ -52,8 +53,17 @@ for ($index = 0; $index -lt $optionTexts.Count; $index++) {
 $summaryLines += ('Recommended choice: {0}' -f $recommendedOptionText)
 $summaryLines += ('Why I recommend it: {0}' -f $recommendationRationaleText)
 $summary = $summaryLines -join [Environment]::NewLine
+$statusParameters = @{
+    TaskId=$TaskId; Status='waiting_for_input'; AgentId=$AgentId; AgentStatus='waiting'
+    Stage=$Stage; Message=$summary; Actor=$AgentId; ConfigPath=$ConfigPath; CodexHome=$CodexHome
+}
+if ($ExpectedTaskState) {
+    $transition = & (Join-Path $PSScriptRoot 'Set-AgentTaskStatus.ps1') @statusParameters -ExpectedTaskState $ExpectedTaskState
+    if ($transition.Status -eq 'task-changed') { return $transition }
+}
 $event = & (Join-Path $PSScriptRoot 'Add-TaskEvent.ps1') -TaskId $TaskId -Actor $AgentId -Type 'question-opened' -Summary $summary -Evidence $Evidence -HumanIntervention $humanIntervention -ConfigPath $ConfigPath -CodexHome $CodexHome
-& (Join-Path $PSScriptRoot 'Set-AgentTaskStatus.ps1') -TaskId $TaskId -Status waiting_for_input -AgentId $AgentId -AgentStatus waiting -Stage $Stage -Message $summary -Actor $AgentId -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
+if (-not $ExpectedTaskState) { & (Join-Path $PSScriptRoot 'Set-AgentTaskStatus.ps1') @statusParameters | Out-Null }
+
 
 [pscustomobject]@{
     TaskId = $TaskId

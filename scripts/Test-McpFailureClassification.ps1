@@ -11,7 +11,7 @@ if ($text -match '(?i)(artifact|source|tool) is not (public|allowed) for this ro
     return [pscustomobject]@{ Kind = 'access-or-contract'; Retryable = $false }
 }
 
-if ($text -match '(?i)\bmcp\b.*?(transport|protocol|connection|timeout|unavailable|broken pipe)|\b(transport|protocol)\b|tools/list') {
+if ($text -match '(?i)\bmcp\b.*?(transport|protocol|connection|timeout|unavailable|broken pipe)|tools/list') {
     return [pscustomobject]@{ Kind = 'transport-or-protocol'; Retryable = $true }
 }
 

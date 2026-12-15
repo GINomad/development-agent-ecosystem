@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory)][ValidateLength(5,2000)][string] $Reason,
     [ValidateSet('manual','pr-completed')][string] $Kind = 'manual',
     [string] $ConfigPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'config\agents.json'),
-    [string] $CodexHome
+    [string] $CodexHome,
+    [pscustomobject] $ExpectedTaskState
 )
 
 Set-StrictMode -Version Latest
@@ -25,6 +26,7 @@ else {
 }
 $mutation = Invoke-EcosystemFileLock -LockPath (Join-Path $taskRoot 'task-state.lock') -TimeoutSeconds 30 -Action {
     $task = Get-Content -LiteralPath $taskPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($ExpectedTaskState -and -not (Test-TaskTransitionSnapshot -Expected $ExpectedTaskState -Current $task)) { return $null }
     if ([string]$task.status -eq 'running') { throw 'Stop the workflow before closing the task manually.' }
     if ([string]$task.status -eq 'completed') { throw 'The task is already completed. Reopen it before creating another closure.' }
     $now = [DateTime]::UtcNow.ToString('o')
@@ -50,6 +52,7 @@ $mutation = Invoke-EcosystemFileLock -LockPath (Join-Path $taskRoot 'task-state.
     Write-Utf8NoBomAtomic -Path $taskPath -Content (($task | ConvertTo-Json -Depth 24) + [Environment]::NewLine)
     [pscustomobject]@{ Closure=$closure; TimestampUtc=$now }
 }
+if (-not $mutation) { return [pscustomobject]@{ TaskId=$TaskId; Status='task-changed' } }
 $closure = $mutation.Closure
 
 $closurePath = Join-Path $taskRoot 'task-closure.json'

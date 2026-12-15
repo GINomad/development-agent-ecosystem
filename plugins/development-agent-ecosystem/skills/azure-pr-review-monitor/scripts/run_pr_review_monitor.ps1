@@ -120,6 +120,10 @@ function Invoke-CodexReview {
     $startInfo = New-Object Diagnostics.ProcessStartInfo
     $startInfo.FileName = $CodexPath
     $startInfo.UseShellExecute = $false; $startInfo.CreateNoWindow = $true
+    # Scheduled Windows hosts may use an OEM code page. Codex requires UTF-8 bytes.
+    $startInfo.StandardInputEncoding = [Text.UTF8Encoding]::new($false)
+    $startInfo.StandardOutputEncoding = [Text.UTF8Encoding]::new($false)
+    $startInfo.StandardErrorEncoding = [Text.UTF8Encoding]::new($false)
     $startInfo.RedirectStandardInput = $true; $startInfo.RedirectStandardOutput = $true; $startInfo.RedirectStandardError = $true
     # Each config override contains TOML arrays and quoted paths. Passing it through the single
     # Arguments string lets Windows split it again, corrupting mcp_servers.<name>.args. ArgumentList
@@ -148,7 +152,8 @@ function Invoke-CodexReview {
             # Never include the echoed prompt, patch, chat evidence or tool output in an error report.
             $detail = 'Check Codex CLI authentication, connectivity and model availability.'
             $lastError = @($stderrTask.Result -split '\r?\n' | Where-Object { $_ -match '^ERROR:' } | Select-Object -Last 1)
-            if ($lastError.Count) {
+            if ($stderrTask.Result -match 'input is not valid UTF-8') { $detail = 'Invalid UTF-8 on the review input stream.' }
+            elseif ($lastError.Count) {
                 if ($lastError[0] -match 'model_not_found|not supported.*account') { $detail = "Unsupported review model ($ReviewModel)." }
                 elseif ($lastError[0] -match 'quota|rate.limit|capacity') { $detail = 'Provider quota or capacity exhausted.' }
                 elseif ($lastError[0] -match 'unauthorized|authentication|401') { $detail = 'Provider authentication required.' }

@@ -77,6 +77,7 @@ if ($ResolveOnly) {
 $profile = @($config.credentialProfiles | Where-Object { $_.id -eq $source.credentialProfile }) | Select-Object -First 1
 if (-not $profile) { throw "Credential profile '$($source.credentialProfile)' was not found." }
 $monitorRoot = Resolve-EcosystemPath -Value ([string]$config.review.monitorSkillRoot) -Config $config -CodexHome $CodexHome
+. (Join-Path $monitorRoot 'scripts\agent_config.ps1')
 . (Join-Path $monitorRoot 'scripts\providers\provider_common.ps1')
 . (Join-Path $monitorRoot 'scripts\providers\azure_devops.ps1')
 
