@@ -17,7 +17,8 @@ param(
     [string] $Actor = 'ecosystem',
     [switch] $AcknowledgeComments,
     [string] $ConfigPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'config\agents.json'),
-    [string] $CodexHome
+    [string] $CodexHome,
+    [pscustomobject] $ExpectedTaskState
 )
 
 Set-StrictMode -Version Latest
@@ -46,6 +47,7 @@ $taskLockPath = Join-Path $taskRoot 'task-state.lock'
 $now = [DateTime]::UtcNow.ToString('o')
 $updateTaskState = {
     $document = Get-Content -LiteralPath $taskPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($ExpectedTaskState -and -not (Test-TaskTransitionSnapshot -Expected $ExpectedTaskState -Current $document)) { return $null }
     if ($Status) { $document | Add-Member -NotePropertyName status -NotePropertyValue $Status -Force }
     if ($Stage) { $document | Add-Member -NotePropertyName currentStage -NotePropertyValue $Stage -Force }
     if ($Message -and (-not $AgentId -or $Status)) { $document | Add-Member -NotePropertyName lastMessage -NotePropertyValue $Message -Force }
@@ -112,6 +114,7 @@ else {
     Invoke-EcosystemFileLock -LockPath $taskLockPath -TimeoutSeconds 30 -Action $updateTaskState
 }
 
+if (-not $task) { return [pscustomobject]@{ TaskId=$TaskId; Status='task-changed' } }
 $eventType = if ($AgentId) { 'agent-status' } else { 'workflow-status' }
 $eventSummary = if ($Message) { $Message } elseif ($AgentId) { "$AgentId is $AgentStatus." } elseif ($Status) { "Workflow is $Status." } else { 'Workflow state updated.' }
 $event = & (Join-Path $PSScriptRoot 'Add-TaskEvent.ps1') -TaskId $TaskId -Actor $Actor -Type $eventType -Summary $eventSummary -Artifact $taskPath -ConfigPath $ConfigPath -CodexHome $CodexHome

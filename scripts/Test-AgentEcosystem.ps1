@@ -2398,6 +2398,32 @@ $validImplementation = [ordered]@{
 $implementationPath = Join-Path $outcomeTask.TaskRoot 'implementation-result.json'
 Write-Utf8NoBom -Path $implementationPath -Content (($validImplementation | ConvertTo-Json -Depth 8) + [Environment]::NewLine)
 & (Join-Path $root 'scripts\Test-AgentOutcomeArtifact.ps1') -TaskId 'synthetic-outcome-validation' -AgentId developer -ArtifactName 'implementation-result.json' -Path $implementationPath -TaskRoot $outcomeTask.TaskRoot -ConfigPath $outcomeConfigPath
+# Reproduce an isolated second repository left on a follow-up branch.
+$sideClone = Join-Path $outcomeValidationRoot 'secondary-checkout'
+$null = Invoke-SchedulerTestGit -Workspace $outcomeGitRoot -Arguments @('clone','--quiet','--no-local',$outcomeGitRoot,$sideClone)
+$sideManifest = $outcomeManifest | ConvertTo-Json -Depth 8 | ConvertFrom-Json
+$sideManifest.repositoryId = 'azure-palantirplugins-ps-app-delfi'
+$sideManifest.clonePath = $sideClone
+$sideManifest.manifestPath = Join-Path $outcomeManifestRoot 'azure-palantirplugins-ps-app-delfi.json'
+Write-Utf8NoBom -Path $sideManifest.manifestPath -Content ($sideManifest | ConvertTo-Json -Depth 8)
+$handoffPath = Join-Path $outcomeTask.TaskRoot 'task.json'
+$handoffSnapshot = Get-Content -LiteralPath $handoffPath -Raw
+$handoffTask = $handoffSnapshot | ConvertFrom-Json
+$handoffTask | Add-Member -NotePropertyName repositoryIds -NotePropertyValue @($outcomeManifest.repositoryId,$sideManifest.repositoryId) -Force
+Write-Utf8NoBom -Path $handoffPath -Content ($handoffTask | ConvertTo-Json -Depth 30)
+try {
+    $null = Invoke-SchedulerTestGit -Workspace $sideClone -Arguments @('checkout','-q','-b','bugfix/separate-followup')
+    $checkHandoff = { & (Join-Path $root 'scripts\Test-AgentOutcomeArtifact.ps1') -TaskId 'synthetic-outcome-validation' -AgentId developer -ArtifactName 'implementation-result.json' -Path $implementationPath -TaskRoot $outcomeTask.TaskRoot -ConfigPath $outcomeConfigPath }
+    $branchBlocked = $false
+    try { & $checkHandoff } catch { $branchBlocked = $_.Exception.Message -like '*ps-app-delfi*expected manifest branch*separate-followup*' }
+    if (-not $branchBlocked) { throw 'Developer handoff accepted a divergent secondary branch.' }
+    $null = Invoke-SchedulerTestGit -Workspace $sideClone -Arguments @('checkout','-q',$sideManifest.branch)
+    & $checkHandoff
+    Write-Utf8NoBom -Path (Join-Path $sideClone 'pending.txt') -Content 'pending'
+    $dirtyBlocked = $false
+    try { & $checkHandoff } catch { $dirtyBlocked = $_.Exception.Message -like '*ps-app-delfi*uncommitted changes*' }
+    if (-not $dirtyBlocked) { throw 'Developer handoff accepted a dirty secondary workspace.' }
+} finally { Write-Utf8NoBom -Path $handoffPath -Content $handoffSnapshot }
 $contradictoryCount = $validImplementation | ConvertTo-Json -Depth 8 | ConvertFrom-Json
 $contradictoryCount.tests[0].result = 'passed 6/6'
 Write-Utf8NoBom -Path $implementationPath -Content (($contradictoryCount | ConvertTo-Json -Depth 8) + [Environment]::NewLine)
@@ -2848,6 +2874,10 @@ $guardTest = & (Join-Path $root 'scripts\Invoke-GuardedCodex.ps1') -FilePath 'po
 $guardTemporaryFiles = @(Get-ChildItem -LiteralPath $guardTestRoot -File | Where-Object Name -Match '\.(stdin\.txt|stdout\.tmp)$')
 if (-not [bool]$guardTest.guardTriggered -or [int]$guardTest.identicalFailureCount -ne 3 -or [int]$guardTest.exitCode -ne 1 -or [string]$guardTest.reason -notmatch 'retry limit' -or -not (Test-Path -LiteralPath (Join-Path $guardTestRoot 'guard.json') -PathType Leaf) -or $guardTemporaryFiles.Count -ne 0) { throw 'Execution guard did not stop the deterministic repeated-failure fixture after exactly three attempts and clean up redirected temporary files.' }
 Add-Check -Name 'execution-retry-guard' -Detail 'Three identical failures stop execution, produce a guard artifact, and release redirected temporary files'
+& (Join-Path $root 'tests/Test-AssignedTaskContext.ps1') -OutputRoot $OutputRoot | Out-Null
+& (Join-Path $root 'tests/Test-ProviderTransportRecovery.ps1') -OutputRoot $OutputRoot | Out-Null
+& (Join-Path $root 'tests/Test-McpArtifactGuard.ps1') -OutputRoot (Join-Path $guardTestRoot 'artifact-denials') | Out-Null
+Add-Check -Name 'mcp-artifact-guard' -Detail 'Distinct artifact denials, identical retry budgets, redacted guard evidence, role-scoped launch prompts and terminal Codex transport events'
 $claudeSemanticSuccessTestRoot = Join-Path $OutputRoot 'claude-semantic-success'
 if (Test-Path -LiteralPath $claudeSemanticSuccessTestRoot) { Remove-Item -LiteralPath $claudeSemanticSuccessTestRoot -Recurse -Force }
 New-Item -ItemType Directory -Path $claudeSemanticSuccessTestRoot -Force | Out-Null

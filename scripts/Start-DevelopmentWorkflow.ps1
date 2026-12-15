@@ -624,6 +624,10 @@ if ([string]$providerRoute.provider -eq 'codex') {
 }
 if ([string]$mcpExecution.Mode -eq 'mcp') {
     $mcpSession = & (Join-Path $PSScriptRoot 'New-McpSession.ps1') -TaskId $TaskId -AgentId $executedAgentId -RunId ([string]$workspaceLease.RunId) -LeaseId ([string]$workspaceLease.LeaseId) -TaskRoot $task.TaskRoot -Workspaces $workspacePaths -AllowedTools @($mcpExecution.Servers|Where-Object{[string]$_.name -eq 'ecosystem-read'}|ForEach-Object{@($_.roleTools)}|Select-Object -Unique) -Config $config -AttemptId $roleAttemptId
+    if (@($mcpSession.Session.allowedTools | Where-Object { $_ -in @('get_artifact_summary','read_artifact_evidence') }).Count) {
+        $artifactList = ConvertTo-Json -InputObject @($mcpSession.Session.publicArtifacts) -Compress
+        $prompt += [Environment]::NewLine + "Only these exact artifact names are available to get_artifact_summary and read_artifact_evidence for this role: $artifactList. An empty list means no calls. Never guess names or pass paths, private checkpoints or input subfolders. A denial grants no file access. Follow the task evidence rules for separately authorized sources."
+    }
     foreach ($mcpServer in @($mcpExecution.Servers)) {
         $serverName = [string]$mcpServer.name
         if ($serverName -ne 'ecosystem-read') { continue }
@@ -1017,13 +1021,29 @@ catch {
             return & $PSCommandPath -Mode $Mode -TaskId $TaskId -TaskSelector $TaskSelector -RepositoryIds $RepositoryIds -Resume -TargetAgentId $failureAgentId -ExecutionRunId ([string]$workspaceLease.RunId) -WorkspaceLeaseId ([string]$workspaceLease.LeaseId) -ElevatedApproved:$ElevatedApproved -HealthRecoveryRetry:$HealthRecoveryRetry -SkipChainContinuation:$SkipChainContinuation -ConfigPath $ConfigPath -CodexHome $CodexHome
         }
     }
+    $externalClassification = & (Join-Path $PSScriptRoot 'Get-ProviderFailureClassification.ps1') -Diagnostic $failureMessage
+    if ((Get-Variable -Name guardResult -ErrorAction SilentlyContinue) -and $guardResult -and [string]$guardResult.failureKind -eq 'provider-transport') {
+        $externalClassification = [pscustomobject]@{ IsExternal=$true; Category='provider-transport' }
+    }
     $mcpFailureClassification = & (Join-Path $PSScriptRoot 'Test-McpFailureClassification.ps1') -Diagnostic $failureMessage
-    if (-not $manualTargetedResumeException -and -not $HealthRecoveryRetry -and [bool]$mcpFailureClassification.Retryable) {
+    if (-not $externalClassification.IsExternal -and -not $manualTargetedResumeException -and -not $HealthRecoveryRetry -and [bool]$mcpFailureClassification.Retryable) {
         $mcpSignature = (Get-FileHash -Algorithm SHA256 -InputStream ([IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes($failureMessage)))).Hash.ToLowerInvariant()
         $recoveryServers=@(if(@($mcpJsonlFailedServers).Count){@($mcpJsonlFailedServers)}else{@($mcpExecution.Servers|ForEach-Object{[string]$_.name}|Where-Object{$_}|Select-Object -Unique)})
         if(-not $recoveryServers.Count){$recoveryServers=@('ecosystem-read')}
         foreach($serverName in $recoveryServers){if(-not @($mcpJsonlFailedServers).Count){& (Join-Path $PSScriptRoot 'Set-McpCircuitState.ps1') -ServerName $serverName -State open -FailureSignature $mcpSignature -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null;$diagnosticPath=New-McpFailureDiagnostic $serverName $failureMessage;& (Join-Path $PSScriptRoot 'Start-McpHealthRecovery.ps1') -ServerName $serverName -FailureSignature $mcpSignature -TaskId $TaskId -AgentId $failureAgentId -FailurePath $diagnosticPath -ExecutionRunId ([string]$workspaceLease.RunId) -WorkspaceLeaseId ([string]$workspaceLease.LeaseId) -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null};& (Join-Path $PSScriptRoot 'Write-McpMetric.ps1') -TaskRoot $task.TaskRoot -TaskId $TaskId -AgentId $failureAgentId -Server $serverName -Status failed -RunId ([string]$workspaceLease.RunId) -LeaseId ([string]$workspaceLease.LeaseId) -AttemptId $roleAttemptId -ErrorClass 'transport-or-protocol' -FallbackUsed | Out-Null}
         if ($TargetAgentId) { return & $PSCommandPath -Mode $Mode -TaskId $TaskId -TaskSelector $TaskSelector -RepositoryIds $RepositoryIds -Resume -TargetAgentId $TargetAgentId -ExecutionRunId ([string]$workspaceLease.RunId) -WorkspaceLeaseId ([string]$workspaceLease.LeaseId) -ElevatedApproved:$ElevatedApproved -HealthRecoveryRetry -SkipChainContinuation -ConfigPath $ConfigPath -CodexHome $CodexHome }
+    }
+    # Connection loss does not invalidate the MCP session policy or justify source repair.
+    # Retry only an unfinished authoring/analysis attempt once, preserving its original lease.
+    if ($externalClassification.Category -eq 'provider-transport' -and -not $HealthRecoveryRetry -and
+        -not $manualTargetedResumeException -and -not $continuationInProgress -and $TargetAgentId -eq $failureAgentId -and
+        $failureAgentId -in @('requirements_analyst','developer','reviewer','review_verifier')) {
+        $transportRetry = & (Join-Path $PSScriptRoot 'Claim-ProviderTransportRetry.ps1') -TaskRoot $task.TaskRoot -TaskId $TaskId -AgentId $failureAgentId -RunId $workspaceLease.RunId -LeaseId $workspaceLease.LeaseId -AttemptId $roleAttemptId
+        if ($transportRetry -eq 'superseded') { return [pscustomobject]@{Status='stale-superseded';TaskId=$TaskId;AgentId=$failureAgentId} }
+        if ($transportRetry -eq 'claimed') {
+            & (Join-Path $PSScriptRoot 'Write-AgentActivity.ps1') -TaskId $TaskId -AgentId $failureAgentId -Level progress -Stage provider_retry -Summary 'Provider connection interrupted. Resuming the same role once from its checkpoint with the same MCP policy.' -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
+            return & $PSCommandPath -Mode $Mode -TaskId $TaskId -TaskSelector $TaskSelector -RepositoryIds $RepositoryIds -Resume -TargetAgentId $failureAgentId -ExecutionRunId ([string]$workspaceLease.RunId) -WorkspaceLeaseId ([string]$workspaceLease.LeaseId) -ElevatedApproved:$ElevatedApproved -HealthRecoveryRetry:$HealthRecoveryRetry -SkipChainContinuation:$SkipChainContinuation -ConfigPath $ConfigPath -CodexHome $CodexHome
+        }
     }
     $failureEvidence = @($workflowHostErrorPath, $codexLogPath, $finalResponsePath, $guardArtifactPath, (Join-Path $task.TaskRoot ('provider-limit-'+$failureAgentId+'.json'))) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) }
     $hostDiagnostic = if ($null -ne $workflowHostErrorEvidence) {
@@ -1042,10 +1062,6 @@ catch {
         & (Join-Path $PSScriptRoot 'Write-AgentActivity.ps1') -TaskId $TaskId -AgentId $failureAgentId -Level warning -Stage stale_failure_ignored -Summary "Ignored a stale failure superseded by a completed '$failureAgentId' outcome." -Evidence @([string]$failureHandoff.FailurePath, "superseded-by-result:$([string]$failureHandoff.SupersedingResultEventId)") -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
         return [pscustomobject]@{ Status='stale-superseded'; TaskId=$TaskId; AgentId=$failureAgentId; FailurePath=[string]$failureHandoff.FailurePath; SupersedingResultEventId=[string]$failureHandoff.SupersedingResultEventId }
     }
-    $externalClassification = & (Join-Path $PSScriptRoot 'Get-ProviderFailureClassification.ps1') -Diagnostic $failureMessage
-    if ((Get-Variable -Name guardResult -ErrorAction SilentlyContinue) -and $guardResult -and [string]$guardResult.failureKind -eq 'provider-transport') {
-        $externalClassification = [pscustomobject]@{ IsExternal=$true; Category='provider-transport' }
-    }
     if ([bool]$externalClassification.IsExternal) {
         & $statusScript -TaskId $TaskId -AgentId $failureAgentId -AgentStatus waiting -Stage provider_unavailable -Message $failureMessage -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
         & $statusScript -TaskId $TaskId -Status interrupted -Stage provider_unavailable -Message $failureMessage -ClearProcessId -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
@@ -1053,6 +1069,11 @@ catch {
     }
     & $statusScript -TaskId $TaskId -AgentId $failureAgentId -AgentStatus failed -Stage failed -Message $failureMessage -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
     & $statusScript -TaskId $TaskId -Status failed -Stage failed -Message $failureMessage -ClearProcessId -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
+    # A branch mismatch needs workspace reconciliation, not a host repair.
+    if ($failureMessage -match "^Existing local branch '.+' points to '[0-9a-f]{40}' instead of task HEAD '[0-9a-f]{40}'\.$") {
+        & $statusScript -TaskId $TaskId -Status interrupted -Stage workspace_branch_conflict -Message $failureMessage -ClearProcessId -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
+        return [pscustomobject]@{ Status='interrupted'; TaskId=$TaskId; AgentId=$failureAgentId; FailurePath=[string]$failureHandoff.FailurePath; AutomaticRecoverySuppressed=$true }
+    }
     if ($manualTargetedResumeException) {
         return [pscustomobject]@{ Status='failed'; TaskId=$TaskId; AgentId=$failureAgentId; FailurePath=[string]$failureHandoff.FailurePath; ManualTargetedResumeExceptionConsumed=$true; AutomaticRecoverySuppressed=$true }
     }

@@ -17,7 +17,8 @@ try {
     $tasks = & (Join-Path $PSScriptRoot 'Get-AgentTasks.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome
     $entries = [Collections.Generic.List[object]]::new()
     foreach ($task in @($tasks.Tasks)) {
-        if ([string]$task.status -eq 'completed') { continue }
+        # A prior successful pipeline is retained during rework and is not a PR gate.
+        if ($task.status -ne 'interrupted' -or $task.currentStage -ne 'awaiting_pull_request') { continue }
         $taskRoot = Join-Path $stateRoot "tasks\$([string]$task.taskId)"
         $pipelinePath = Join-Path $taskRoot 'pipeline-result.json'
         $deliveryPath = Join-Path $taskRoot 'delivery-result.json'
@@ -26,7 +27,8 @@ try {
         try {
             $pipeline = Get-Content -LiteralPath $pipelinePath -Raw -Encoding UTF8 | ConvertFrom-Json
             $delivery = Get-Content -LiteralPath $deliveryPath -Raw -Encoding UTF8 | ConvertFrom-Json
-            if ([string]$pipeline.overallResult -ne 'succeeded') { continue }
+            if ($pipeline.overallResult -ne 'succeeded' -or $pipeline.commit -ne $delivery.commit -or
+                $pipeline.repositoryId -ne $delivery.repositoryId -or ($pipeline.branch -replace '^refs/heads/','') -cne ($delivery.branch -replace '^refs/heads/','')) { continue }
             $sync = & (Join-Path $PSScriptRoot 'Sync-TaskPullRequestStatus.ps1') -TaskId ([string]$task.taskId) -RepositoryId ([string]$delivery.repositoryId) -ConfigPath $ConfigPath -CodexHome $CodexHome
             $syncResult = if ($sync.PSObject.Properties['Result']) { $sync.Result } else { $null }
             $entries.Add([pscustomobject][ordered]@{ taskId=[string]$task.taskId; repositoryId=[string]$delivery.repositoryId; branch=[string]$delivery.branch; status=[string]$sync.Status; result=$syncResult; error=$null })

@@ -32,8 +32,7 @@ $hostConfig = Get-EcosystemConfig -ConfigPath $hostPath -CodexHome $CodexHome
 $hostStateRoot = [IO.Path]::GetFullPath((Get-EcosystemStateRoot -Config $hostConfig -CodexHome $CodexHome))
 $taskRoot = Join-Path $hostStateRoot "tasks\$TaskId"
 $taskPath = Join-Path $taskRoot 'task.json'
-if (-not (Test-Path -LiteralPath $taskPath -PathType Leaf)) { throw "Task '$TaskId' was not found under the dashboard configuration state root." }
-$task = Get-Content -LiteralPath $taskPath -Raw -Encoding UTF8 | ConvertFrom-Json
+$task = Read-TaskStateWithRetry -Path $taskPath -MissingMessage "Task '$TaskId' was not found under the dashboard configuration state root."
 $bindingPath = Join-Path $taskRoot 'task-config-binding.json'
 if (-not (Test-Path -LiteralPath $bindingPath -PathType Leaf)) {
     [pscustomobject]@{ ConfigPath=$hostPath; Config=$hostConfig; Binding=$null; IsLegacy=$true }

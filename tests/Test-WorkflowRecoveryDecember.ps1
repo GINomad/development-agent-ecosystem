@@ -101,7 +101,68 @@ try { & (Join-Path $root 'scripts\Start-OwnerAuthorizedTargetedResume.ps1') -Tas
 catch { $unrelatedRejected = $_.Exception.Message -eq 'Manual targeted resume requires an exact user answer, linked resolved question, and unconsumed Reviewer route.' }
 if (-not $unrelatedRejected) { throw 'An unrelated user answer authorized the owner-approved Reviewer retry.' }
 
-$source = Get-Content -LiteralPath (Join-Path $root 'scripts\Update-TaskWorkspaceLeaseHeartbeat.ps1') -Raw -Encoding UTF8
+# Simulate a transient missing task.json without relying on process scheduling.
+& {
+    $reader = (Get-Command Read-TaskStateWithRetry).ScriptBlock.ToString()
+    $delayedPath = Join-Path $runRoot 'delayed-task.json'
+    function Start-Sleep { param($Milliseconds); [IO.File]::WriteAllText($delayedPath,'{"taskId":"available"}') }
+    $recovered = & ([scriptblock]::Create($reader)) -Path $delayedPath
+    if ($recovered.taskId -ne 'available') { throw 'A missing task file was not retried.' }
+    $missing = $false
+    try { Read-TaskStateWithRetry -Path (Join-Path $runRoot 'permanently-absent.json') -MissingMessage 'Permanently absent.' -MaximumAttempts 1 | Out-Null }
+    catch { $missing = $_.Exception.Message -eq 'Permanently absent.' }
+    if (-not $missing) { throw 'A persistently missing task file was not reported.' }
+}
+
+# A successful old delivery must never own an in-flight role or a failure.
+& {
+    $repo = 'azure-planningspace-ps-excel-agent'
+    $id = 'pr-race-' + [guid]::NewGuid().ToString('N')
+    $created = & (Join-Path $root 'scripts/New-AgentTask.ps1') -TaskId $id -TaskSelector synthetic-pr-race -Mode manual -RepositoryIds $repo -ConfigPath $fixtureConfig
+    $path = $created.TaskPath
+    $state = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+    $state | Add-Member executionRunId ('a'*32) -Force
+    $state | Add-Member workspaceLeaseId ('b'*32) -Force
+    $state | Add-Member workflowProcessId 4321 -Force
+    $state.currentStage='developer'
+    $state.agentStatuses.developer.status='running'
+    $delivery = @{repositoryId=$repo;commit=('1'*40);branch='feature/synthetic-pr';overallResult='succeeded'}
+    foreach ($name in @('pipeline-result.json','delivery-result.json')) {
+        Write-Utf8NoBom -Path (Join-Path $created.TaskRoot $name) -Content ($delivery | ConvertTo-Json)
+    }
+    $prPath = Join-Path $runRoot 'active-pr.json'
+    Write-Utf8NoBom -Path $prPath -Content (@{pullRequestId=123;status='active';sourceRefName='refs/heads/feature/synthetic-pr';title='Synthetic'} | ConvertTo-Json)
+    $arguments = @{TaskId=$id; RepositoryId=$repo; PullRequestsJsonPath=$prPath; ConfigPath=$fixtureConfig}
+    foreach ($gate in @('running','failed','queued','interrupted','completed')) {
+        $state.status=$gate
+        Write-Utf8NoBom -Path $path -Content ($state | ConvertTo-Json -Depth 20)
+        $sync = & (Join-Path $root 'scripts/Sync-TaskPullRequestStatus.ps1') @arguments
+        if ($sync.Status -ne 'task-gated' -or (Test-Path (Join-Path $created.TaskRoot 'pull-request-status.json'))) { throw "PR sync displaced $gate." }
+    }
+    $state.status='interrupted'
+    $state.currentStage='awaiting_pull_request'
+    $state.agentStatuses.developer.status='completed'
+    Write-Utf8NoBom -Path $path -Content ($state | ConvertTo-Json -Depth 20)
+    $before = Get-Content $path -Raw | ConvertFrom-Json
+    $hash = Get-EcosystemFileSha256 -Path $path
+    $sync = & (Join-Path $root 'scripts/Sync-TaskPullRequestStatus.ps1') @arguments
+    if ($sync.Status -ne 'waiting' -or (Get-EcosystemFileSha256 -Path $path) -ne $hash) { throw 'Polling rewrote a waiting task.' }
+    # Replacing a run without changing status or stage must invalidate the old read.
+    $state.executionRunId='c'*32
+    Write-Utf8NoBom -Path $path -Content ($state | ConvertTo-Json -Depth 20)
+    $guard = @{TaskId=$id; ExpectedTaskState=$before; ConfigPath=$fixtureConfig}
+    $hash = Get-EcosystemFileSha256 -Path $path
+    $ledger = Join-Path $created.TaskRoot 'task-ledger.jsonl'
+    $ledgerHash = Get-EcosystemFileSha256 -Path $ledger
+    $transition = & (Join-Path $root 'scripts/Set-AgentTaskStatus.ps1') @guard -Status interrupted -Stage awaiting_pull_request -ClearProcessId
+    $closure = & (Join-Path $root 'scripts/Request-TaskClosure.ps1') @guard -Kind pr-completed -Reason 'Synthetic completed pull request.'
+    $question = & (Join-Path $root 'scripts/Open-AgentQuestion.ps1') @guard -AgentId pipeline_monitor -Question 'Continue?' -Reason 'Abandoned.' -Options 'Reopen' -RecommendedOption 'Reopen' -RecommendationRationale 'Preserve history.'
+    if ($transition.Status -ne 'task-changed' -or $closure.Status -ne 'task-changed' -or $question.Status -ne 'task-changed' -or
+        (Get-EcosystemFileSha256 -Path $path) -ne $hash -or (Get-EcosystemFileSha256 -Path $ledger) -ne $ledgerHash) {
+        throw 'A stale lifecycle writer changed the newer run or ledger.'
+    }
+}
+$source = Get-Content -LiteralPath (Join-Path $root 'scripts\AgentEcosystem.psm1') -Raw -Encoding UTF8
 if ($source -notmatch 'function Read-TaskStateWithRetry' -or $source -notmatch 'catch \[System\.IO\.IOException\]') {
     throw 'Heartbeat reader does not retry transient task-state sharing violations.'
 }
@@ -187,4 +248,4 @@ if ($provisionSource -notmatch 'Resolve-UnownedWorkspaceRecoveryPath' -or $provi
     $retry=& "$testScripts/Remove-CompletedTaskWorkspaces.ps1" -TaskId 'test-cleanup' -ConfigPath $cfg
     if($retry.Status -ne 'retained' -or -not (Test-Path "$clone/replacement") -or -not (Test-Path "$targetTask/workspace-cleanup-retained.json")){throw 'An unverified partial clone must be retained.'}
 }
-[pscustomobject]@{ Passed=$true; Checks=@('cleanup-outside-coordinator-lock','active-lease-heartbeat','transient-task-state-sharing-retry','manual-closure-knowledge-handoff','owner-authorized-reviewer-retry-gate','unrelated-answer-rejected','unowned-workspace-recovery-path'); OutputRoot=$runRoot }
+[pscustomobject]@{ Passed=$true; Checks=@('cleanup-outside-coordinator-lock','active-lease-heartbeat','transient-task-state-sharing-retry','transient-task-state-missing-retry','pr-lifecycle-snapshot-guards','manual-closure-knowledge-handoff','owner-authorized-reviewer-retry-gate','unrelated-answer-rejected','unowned-workspace-recovery-path'); OutputRoot=$runRoot }

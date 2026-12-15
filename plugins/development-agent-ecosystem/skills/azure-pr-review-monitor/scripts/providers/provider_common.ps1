@@ -32,7 +32,9 @@ function Invoke-AgentNative {
         }
         finally { $ErrorActionPreference = $previousPreference }
         if ($exitCode -ne 0) { throw "$FilePath failed with exit code $exitCode.`n$($output -join [Environment]::NewLine)" }
-        return @($output)
+        # Successful Azure CLI commands can emit warnings to stderr. Keep those
+        # records out of the JSON/patch stream, preserving diagnostics on failure.
+        return @($output | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] })
     }
     finally {
         foreach ($entry in @($savedEnvironment.GetEnumerator())) { [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value, 'Process') }
