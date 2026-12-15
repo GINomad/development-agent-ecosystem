@@ -50,6 +50,24 @@ if((Get-Content (Join-Path $published 'Catalog.md') -Raw) -notmatch '\(Catalog/k
 [IO.File]::Delete((Join-Path $published 'Catalog/kn-222222222222222222222222.md'))
 $recovered=& (Join-Path $root 'scripts/Export-ObsidianVault.ps1') -ConfigPath $configPath -IfChanged
 if($recovered.Status -ne 'published' -or -not (Test-Path -LiteralPath (Join-Path $published 'Catalog/kn-222222222222222222222222.md'))){throw 'Missing catalog note was not regenerated.'}
+# A changed card before a new session must never become its own trust anchor.
+. (Join-Path $root 'scripts/McpKnowledge.ps1')
+$probeConfig=Get-EcosystemConfig -ConfigPath $configPath
+$card=Join-Path $published "Catalog/$($entry1.id).md"
+[IO.File]::AppendAllText($card,'unexpected editable content')
+$snapshot=Get-McpVaultSnapshot -Config $probeConfig
+$boundEntry=@($snapshot.entries|Where-Object id -eq $entry1.id)[0]
+$blocked=$false
+try{Read-McpVaultRecord $snapshot $boundEntry|Out-Null}catch{$blocked=$_.Exception.Message -match 'revision changed'}
+if(-not $blocked){throw 'Edited note was accepted as an MCP source.'}
+$repaired=& (Join-Path $root 'scripts/Export-ObsidianVault.ps1') -ConfigPath $configPath -IfChanged
+if($repaired.Status -ne 'published' -or (Read-McpVaultRecord $snapshot $boundEntry).content -ne "Full knowledge for $($entry1.id)"){throw 'Card drift was not repaired.'}
+$manifest=Join-Path $published '.mcp-index.json'
+[IO.File]::AppendAllText($manifest,' ')
+$blocked=$false
+try{Get-McpVaultSnapshot -Config $probeConfig|Out-Null}catch{$blocked=$_.Exception.Message -match 'revision changed'}
+if(-not $blocked){throw 'Changed manifest was trusted.'}
+& (Join-Path $root 'scripts/Export-ObsidianVault.ps1') -ConfigPath $configPath -IfChanged|Out-Null
 $publishedAtUtc=(Get-Content (Join-Path $state 'obsidian/metrics.json') -Raw|ConvertFrom-Json).publishedAtUtc
 $current=& (Join-Path $root 'scripts/Export-ObsidianVault.ps1') -ConfigPath $configPath -IfChanged
 $checked=Get-Content (Join-Path $state 'obsidian/metrics.json') -Raw|ConvertFrom-Json

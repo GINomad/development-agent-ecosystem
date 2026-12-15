@@ -332,7 +332,7 @@ function renderKnowledge(knowledge = {}) {
 }
 
 let vaultRequest = false;
-let linkedReads = null;
+let vaultReads = null;
 async function loadVaultStatus() {
   const status = document.querySelector('#obsidianStatus');
   if (!status || vaultRequest) return;
@@ -346,10 +346,11 @@ async function loadVaultStatus() {
     status.textContent = 'All projects · ' + data.status + (published ? ' · checked ' + formatDate(data.checkedAtUtc) + ' · published ' + formatDate(data.publishedAtUtc) : '');
     if (published) {
       appendMetric(list, 'Catalog cards', formatCount(data.catalogEntries), formatCount(data.catalogVerified) + ' verified · ' + formatCount(data.catalogSourceLinks) + ' references');
+      appendMetric(list, 'Project maps', formatCount(data.projectMaps), 'Repository structure and starting points');
       appendMetric(list, 'Wiki topics', formatCount(data.wikiPages), formatCount(data.wikiSources) + ' sources · ' + formatCount(data.wikiLinks) + ' links');
       appendMetric(list, 'Pending Wiki refresh', formatCount(data.pendingWikiRefresh), 'Differences from published Wiki');
       appendMetric(list, 'Vault publications', formatCount(data.successfulRuns), 'Last export ' + formatCount(data.durationMilliseconds) + ' ms');
-      appendMetric(list, 'MCP reads with card link', linkedReads == null ? '—' : formatCount(linkedReads), 'Selected project · desktop opens are not tracked');
+      appendMetric(list, 'MCP reads from Obsidian', vaultReads == null ? '—' : formatCount(vaultReads), 'Selected project · desktop opens are not tracked');
     }
   } catch (error) { status.textContent = 'Vault status unavailable · ' + error.message; }
   finally { vaultRequest = false; }
@@ -365,7 +366,7 @@ async function loadInsights({ silent = false } = {}) {
   }
   insightsRequestInFlight = true;
   const projectId = projectPicker.value;
-  linkedReads = null;
+  vaultReads = null;
   document.querySelector('#insightsScope').textContent = `${configuredProjects.find(item => item.id === projectId)?.name || 'All projects'} · loading...`;
   const button = document.querySelector('#refreshInsights');
   if (!silent) { button.disabled = true; button.textContent = 'Refreshing...'; }
@@ -374,7 +375,7 @@ async function loadInsights({ silent = false } = {}) {
     if (projectId !== projectPicker.value) { insightsReloadPending = true; return; }
     const project = configuredProjects.find(item => item.id === projectId);
     document.querySelector('#insightsScope').textContent = `${project?.name || 'All projects'} · updated ${formatDate(result.generatedAtUtc)}`;
-    linkedReads = Number(result.analytics?.knowledgeUsage?.obsidianLinkedReads || 0);
+    vaultReads = Number(result.analytics?.knowledgeUsage?.obsidianVaultReads || 0);
     renderAnalytics(result.analytics);
     renderKnowledge(result.knowledge);
   } catch (error) {
@@ -3138,7 +3139,7 @@ document.querySelector('#approveElevatedRecovery').addEventListener('click', asy
       taskStateRevision += 1;
       selectedTaskId = null;
       renderEmptyTaskDetail();
-      linkedReads = null;
+      vaultReads = null;
       void loadTaskList();
       void loadInsights();
     });

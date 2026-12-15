@@ -39,12 +39,17 @@ try {
         }
         $executionState=[WikiRuntime.NativePower]::SetThreadExecutionState([uint32]2147483649) -ne 0
     }
+    if($policy.enabled){
+        # The headless publisher repairs missed syncs even on an already-run
+        # schedule. Bootstrap the catalog once on a fresh installation.
+        if(Test-Path -LiteralPath (Join-Path $state 'knowledge-catalog/index.json') -PathType Leaf){
+            & (Join-Path $PSScriptRoot 'Export-ObsidianVault.ps1') -Config $config -CodexHome $CodexHome -IfChanged | Out-Null
+        }else{
+            & (Join-Path $PSScriptRoot 'Update-KnowledgeCatalog.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
+        }
+    }
     $result=& (Join-Path $PSScriptRoot 'Invoke-WikiCurator.ps1') -DueOnly:$DueOnly -ConfigPath $ConfigPath -CodexHome $CodexHome
     if($result.status -notin @('succeeded','already-ran','already-running','disabled')){throw "Wiki requires attention ($($result.status))."}
-    $setting=Join-Path $state 'obsidian/enabled.json'
-    if($result.status -in @('succeeded','already-ran') -and (Test-Path -LiteralPath $setting) -and (Get-Content $setting -Raw|ConvertFrom-Json).enabled){
-        & (Join-Path $PSScriptRoot 'Export-ObsidianVault.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome -IfChanged | Out-Null
-    }
     if($weeklyFailure){throw "Weekly report failed. $weeklyFailure"}
     $result
 } finally {

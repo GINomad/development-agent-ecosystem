@@ -63,6 +63,12 @@ if (@($outcome.evidence) -contains 'knowledge-catalog-required:1.0') {
         @($_.evidence) -contains ("knowledge-outcome:$([string]$outcome.eventId)") -and
         @($_.evidence) -contains ("knowledge-update-sha256:$knowledgeHash")
     })
+    if (@($outcome.evidence) -contains 'obsidian-publication-required:1.0') {
+        $vaultBinding=@($outcome.evidence | Where-Object { $_ -match '^obsidian-catalog-sha256:[a-f0-9]{64}$' })
+        if ($vaultBinding.Count -ne 1 -or -not @($indexReceipt | Where-Object { @($_.evidence) -contains $vaultBinding[0] }).Count) {
+            return New-FinalPublicationDecision $false 'obsidian-publication-missing' $outcome $summarySha256
+        }
+    }
     if (-not $indexReceipt.Count) { return New-FinalPublicationDecision $false 'knowledge-index-publication-missing' $outcome $summarySha256 }
 }
 $reopenedAtUtc = if ($task.PSObject.Properties['reopenedAtUtc']) { ConvertTo-UtcTimestamp $task.reopenedAtUtc } else { $null }

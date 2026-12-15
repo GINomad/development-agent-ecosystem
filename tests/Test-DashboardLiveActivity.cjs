@@ -54,7 +54,7 @@ async function concurrentAnalyticsAndActivity() {
   };
   const context = vm.createContext({
     projectPicker: { value: 'alpha' }, configuredProjects: [{ id: 'beta', name: 'BETA' }],
-    linkedReads: null, loadVaultStatus: () => vaultRenders.push(context.linkedReads),
+    vaultReads: null, loadVaultStatus: () => vaultRenders.push(context.vaultReads),
     insightsRequestInFlight: false, insightsReloadPending: false,
     selectedTaskId: 'task', selectedAgentId: 'developer',
     agentLogRequestInFlight: false, agentLogController: null, agentLogRequestKey: '',
@@ -77,7 +77,7 @@ async function concurrentAnalyticsAndActivity() {
   assert.equal(pending.length, 3, 'A project switch must trigger a fresh request');
   assert.deepEqual(analyticsRenders, [], 'Old project data must not render under a new selection');
   assert.match(pending[2].url, /projectId=beta/);
-  pending[2].resolve({ analytics: { projectId: 'beta', knowledgeUsage: { obsidianLinkedReads: 4 } }, generatedAtUtc: 'now' });
+  pending[2].resolve({ analytics: { projectId: 'beta', knowledgeUsage: { obsidianVaultReads: 4 } }, generatedAtUtc: 'now' });
   await flush();
   assert.deepEqual(analyticsRenders, ['beta']);
   assert.deepEqual(vaultRenders, [4], 'Only the current project should refresh linked reads');

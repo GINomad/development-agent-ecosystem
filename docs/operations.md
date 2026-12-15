@@ -185,7 +185,7 @@ $pack = .\scripts\New-PrReviewContextPack.ps1 `
   -PullRequestId 123 `
   -SourceCommit <exact-source-commit> `
   -RelationNote 'Use the verified local requirements for this review.' `
-  -KnowledgePath '<local-project-knowledge-root>/verified-requirements.md'
+  -AutoSelectVerified
 .\scripts\Invoke-EnhancedReview.ps1 -Mode Manual -RepositoryId example-repository -PullRequestId 123 -ForceReview -VerifiedContextPath $pack.Path -ManualMaxFilesPerReview 100 -ManualMaxDiffCharacters 600000
 ```
 

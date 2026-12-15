@@ -43,6 +43,10 @@ function Envelope($Source,$Data,[bool]$Truncated=$false,[string]$Revision=$null)
 function SourceEnvelope($Source,$Data,[bool]$Truncated=$false) {
     @{source=$Source.path;revision=$Source.sha256;retrievedAtUtc=[DateTime]::UtcNow.ToString('o');truncated=$Truncated;data=$Data}
 }
+function Read-SessionKnowledge($Source) {
+    if((Get-KnowledgeProperty $Source 'provider' '') -ne 'obsidian'){throw 'Source revision changed. Renew the session for Obsidian.'}
+    Read-McpCardText $Source.path $Source.sha256 $Source.contentOffset $Source.contentLength
+}
 function Get-SourcePage($Kind,$Arguments) {
     $query=if($Arguments.PSObject.Properties['query']){[string]$Arguments.query}else{''}
     $offset=if($Arguments.PSObject.Properties['offset']){[int]$Arguments.offset}else{0}
@@ -59,12 +63,11 @@ function Get-SourcePage($Kind,$Arguments) {
         $tags=@(Get-KnowledgeProperty $Arguments 'tags' @())
         if (@($tags | Where-Object { $_ -notin @(Get-KnowledgeProperty $source 'tags' @()) }).Count) { return $false }
         if ($query) {
-            $search="$($source.id) $(Get-KnowledgeProperty $source 'title' '') $(Get-KnowledgeProperty $source 'description' '') $(@(Get-KnowledgeProperty $source 'tags' @()) -join ' ')"
+            $search="$($source.id) $(Get-KnowledgeProperty $source 'alias' '') $(Get-KnowledgeProperty $source 'title' '') $(Get-KnowledgeProperty $source 'description' '') $(@(Get-KnowledgeProperty $source 'tags' @()) -join ' ')"
             if ($search.IndexOf($query,[StringComparison]::OrdinalIgnoreCase) -lt 0) {
                 if (-not $source.PSObject.Properties['knowledgeId']) { return $false }
-                Assert-McpSourcePath -Path ([string]$source.path)
-                $record=Read-KnowledgeJson ([string]$source.path)
-                if (([string]$record.content).IndexOf($query,[StringComparison]::OrdinalIgnoreCase) -lt 0) { return $false }
+                $content=Read-SessionKnowledge $source
+                if ($content.IndexOf($query,[StringComparison]::OrdinalIgnoreCase) -lt 0) { return $false }
             }
         }
         return $true
@@ -77,23 +80,17 @@ function Get-SourcePage($Kind,$Arguments) {
     Envelope 'context-pack.json' @{items=$items;total=$matches.Count;nextOffset=$(if($offset+$items.Count -lt $matches.Count){$offset+$items.Count}else{$null})} ($offset+$items.Count -lt $matches.Count)
 }
 function Read-SourcePage($Kind,$Arguments) {
-    $source=@($session.sources|Where-Object{[string]$_.kind -eq $Kind -and [string]$_.id -ceq [string]$Arguments.name})|Select-Object -First 1
+    $source=@($session.sources|Where-Object{[string]$_.kind -eq $Kind -and ([string]$_.id -ceq [string]$Arguments.name -or ($_.PSObject.Properties['alias'] -and $_.alias -ceq [string]$Arguments.name))})|Select-Object -First 1
     if(-not $source){throw 'Source is not allowed for this role and task.'}
-    Assert-McpSourcePath -Path ([string]$source.path)
-    if((Get-Item -LiteralPath $source.path).Length -gt 4194304){throw 'Source exceeds the bounded read size; use a focused knowledge entry.'}
-    $bytes=[IO.File]::ReadAllBytes([string]$source.path)
-    $sha=[Security.Cryptography.SHA256]::Create();try{$actual=([BitConverter]::ToString($sha.ComputeHash($bytes))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}
-    if($actual -ne [string]$source.sha256){throw 'Source revision changed after session creation; refresh context or record a file fallback.'}
-    if ($source.PSObject.Properties['provenance']) {
-        foreach ($binding in @($source.provenance)) {
-            if (-not (Test-Path -LiteralPath $binding.path)) { throw 'Source revision changed: original knowledge source is missing; refresh the catalog.' }
-            Assert-McpSourcePath -Path ([string]$binding.path)
-            if ((FileSha ([string]$binding.path)) -ne [string]$binding.sha256) { throw 'Source revision changed: original knowledge source changed; refresh the catalog and session.' }
-        }
-    }
-    $decoded=[Text.Encoding]::UTF8.GetString($bytes).TrimStart([char]0xfeff)
     $record=$null
-    if ($source.PSObject.Properties['knowledgeId']) { $record=$decoded|ConvertFrom-Json; $decoded=[string]$record.content }
+    if($Kind -eq 'knowledge'){
+        $decoded=Read-SessionKnowledge $source
+        $record=$source
+    } else {
+        Assert-McpSourcePath $source.path
+        if([IO.FileInfo]::new($source.path).Length -gt 4194304){throw 'Source exceeds the bounded read size.'}
+        $decoded=(Read-McpBoundSnapshot -Path $source.path -ExpectedSha256 $source.sha256 -Label 'Source').Text.TrimStart([char]0xfeff)
+    }
     $lines=@($decoded -split '\r?\n')
     $start=if($Arguments.PSObject.Properties['startLine']){[int]$Arguments.startLine}else{1}
     $count=if($Arguments.PSObject.Properties['maxLines']){[int]$Arguments.maxLines}else{120}
@@ -104,7 +101,7 @@ function Read-SourcePage($Kind,$Arguments) {
     $data=@{id=$source.id;startLine=$start;endLine=($next-1);totalLines=$lines.Count;nextLine=$(if($next -le $lines.Count){$next}else{$null});text=($page -join [Environment]::NewLine)}
     if ($record) {
         $data.knowledge=@{}
-        foreach ($field in @('knowledgeId','projectId','title','description','applicability','category','tags','status','version','updatedAtUtc','sourceBindings','revalidation','classificationSource')) { $data.knowledge[$field]=Get-KnowledgeProperty $record $field }
+        foreach ($field in @('knowledgeId','projectId','title','description','applicability','category','tags','status','version','updatedAtUtc','sourceBindings','revalidation','classificationSource','chatEvidence')) { $data.knowledge[$field]=Get-KnowledgeProperty $record $field }
         if ($source.PSObject.Properties['obsidianUri']) { $data.knowledge.obsidianUri=[string]$source.obsidianUri }
         $data.knowledge.freshness=$source.freshness; $data.knowledge.provenance=@($source.provenance)
         $data.knowledge.updatedAtUtc=ConvertTo-KnowledgeTimestamp $record.updatedAtUtc
@@ -155,7 +152,7 @@ function ToolResult($Name,$ToolArguments) {
  if($Name -in @('read_knowledge','read_skill')){
     $kind=if($Name -eq 'read_skill'){'skill'}else{'knowledge'}
     $readDetail='Content read through the task-bound MCP server.'
-    if ($kind -eq 'knowledge' -and $value.data.ContainsKey('knowledge') -and $value.data.knowledge.ContainsKey('obsidianUri')) { $readDetail='MCP read with linked Obsidian card.' }
+    if ($kind -eq 'knowledge' -and $value.data.ContainsKey('knowledge') -and $value.data.knowledge.ContainsKey('obsidianUri')) { $readDetail='MCP read from a hash-verified Obsidian note.' }
     try{& (Join-Path $PSScriptRoot 'Write-KnowledgeAccessMetric.ps1') -TaskRoot $taskRoot -TaskId ([string]$session.taskId) -AttemptId ([string]$session.attemptId) -RunId ([string]$session.runId) -LeaseId ([string]$session.leaseId) -AgentId ([string]$session.agentId) -SourceKind $kind -AccessMode read -SourceId ([string]$value.data.id) -SourceLocation ([string]$value.source) -SourceRevision ([string]$value.revision) -DurationMs $started.ElapsedMilliseconds -EvidenceKind observed -Detail $readDetail -LockTimeoutSeconds 1|Out-Null}catch{Write-Verbose 'Knowledge usage metric could not be persisted; MCP call metrics remain authoritative.'}
  }
  WriteMetric 'succeeded' $Name $started.ElapsedMilliseconds ([Text.Encoding]::UTF8.GetByteCount($text)) $null $script:requestBytes ([string]$value.revision);@{content=@(@{type='text';text=$text});isError=$false}
