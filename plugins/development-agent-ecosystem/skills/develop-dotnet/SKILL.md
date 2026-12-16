@@ -15,6 +15,8 @@ description: Implement and review modern C# and .NET code using repository-compa
 8. Prefer readable language and framework features supported by the repository target. Do not upgrade target frameworks or packages without task evidence and approval.
 9. Add the narrowest useful unit tests for pure policy and integration tests for infrastructure boundaries. Run formatting, analyzers, build, and affected tests using repository commands.
 10. Reviewer: check behavior, cancellation, concurrency, lifetime, disposal, exception, compatibility, and test evidence before stylistic preferences.
+11. For tenant-aware or caller-aware services, do not treat a tenant string as the whole isolation boundary. Derive a stable owner from validated claims, preserve it only within the intended async operation, and clear it in `finally`. Any shared cache, `ConcurrentDictionary`, lazy task, timer, or background refresh must be partitioned by every safe identity discriminator that affects authorization or response data. Do not use secrets in keys. Test concurrent callers, failed refresh or eviction, missing owner, and context restoration where applicable.
+12. For ASP.NET Core endpoints that expose diagnostic or operational aggregates, make the user-facing query owner-scoped and authorize broader aggregate queries with an explicit policy. Keep internal owner and request metadata out of serialized DTOs. Bound memory retained by diagnostic history. In loops that fetch remote metadata, hoist invariant reads to the operation scope and test the resulting request count where a mock or fake exists.
 
 ## Official references
 
