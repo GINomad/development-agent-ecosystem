@@ -29,6 +29,11 @@ $policyFiles = @{
 foreach ($content in @($policyFiles.principles, $policyFiles.architecture, $policyFiles.patterns)) {
     if ($content -notmatch 'suitable analogous first-party code' -or $content -notmatch 'no suitable analogue') { throw 'Repository-native analogy guidance is missing a concrete analogue-or-fallback rule.' }
 }
+if ($policyFiles.principles -notmatch 'Identity-scoped state and delegated reads' -or $policyFiles.principles -notmatch 'Aggregate diagnostic and operational data' -or $policyFiles.principles -notmatch 'credential rotation or refresh failure' -or $policyFiles.principles -notmatch 'deterministic size or time policy') { throw 'Global engineering checks omit required identity isolation or aggregate-retention evidence.' }
+$dotnetSkill = Get-Content -LiteralPath (Join-Path $Root 'plugins/development-agent-ecosystem/skills/develop-dotnet/SKILL.md') -Raw -Encoding UTF8
+$reviewSkill = Get-Content -LiteralPath (Join-Path $Root 'plugins/development-agent-ecosystem/skills/review-against-requirements/SKILL.md') -Raw -Encoding UTF8
+$verifierSkill = Get-Content -LiteralPath (Join-Path $Root 'plugins/development-agent-ecosystem/skills/verify-review-findings/SKILL.md') -Raw -Encoding UTF8
+if ($dotnetSkill -notmatch 'validated claims' -or $dotnetSkill -notmatch 'request count' -or $reviewSkill -notmatch 'identity-state or aggregate-data check' -or $reviewSkill -notmatch 'in-flight keys' -or $verifierSkill -notmatch 'credential rotation' -or $verifierSkill -notmatch 'least-privileged caller') { throw 'Development, review, and verification skills do not carry the isolation checklist to the active roles.' }
 foreach ($content in @($policyFiles.analyst, $policyFiles.developer, $policyFiles.implementation)) {
     if ($content -notmatch 'apply-engineering-principles, architecture-and-pattern-selection and design-patterns' -or $content -notmatch 'direct/simple' -or $content -notmatch 'no named pattern') { throw 'Analysis and implementation guidance does not require proportional use of all three engineering skills.' }
 }

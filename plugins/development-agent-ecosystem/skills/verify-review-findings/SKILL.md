@@ -15,4 +15,6 @@ description: Independently falsify Reviewer findings, validate the complete revi
 8. Require Reviewer rework when scope, coverage, or lifecycle verification is rejected. Suppress rejected findings from human decisions; never authorize implementation.
 9. Conform to `config/schemas/review-verification.schema.json` and publish only `review-verification.json`.
 
+For any tenant-, user-, client-, or permission-aware state, independently reconstruct the identity-to-key path and try a different user, credential rotation, failed refresh, absent owner, and concurrent first-read scenario from the Reviewer. For aggregate diagnostic or operational data, independently test the least-privileged caller, the serializer surface, history bounds, and a repeated metadata lookup in one operation. Record the direct evidence and distinct falsification in the existing coverageVerification dimensions. Reject a clean review that omits an applicable check or calls it `not-applicable` without source evidence.
+
 Independently challenge architectural and pattern-selection claims, including clean reviews: test the simple alternative, actual domain constraints, and at least one failure/evolution counterexample. Record the result in existing coverageVerification dimensions; do not confirm findings merely because a named pattern is preferred.
