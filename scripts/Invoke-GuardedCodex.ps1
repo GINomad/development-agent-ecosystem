@@ -28,6 +28,20 @@ function ConvertTo-WindowsArgument {
     return $quote + $Value.Replace($quote, ('\' + $quote)) + $quote
 }
 
+# A live redirect may end halfway through a JSON record. Advance the cursor only
+# past terminated lines. The final drain still reads an unterminated last record.
+function Get-CompleteRedirectLine {
+    param([string] $Path)
+    [string]$snapshot = Get-Content -LiteralPath $Path -Encoding UTF8 -Raw
+    if ([string]::IsNullOrEmpty($snapshot)) { return }
+    [int]$completeLength = 1 + $snapshot.LastIndexOf([char]10)
+    if ($completeLength -eq 0) { return }
+    $reader = [IO.StringReader]::new($snapshot.Substring(0, $completeLength))
+    try {
+        while ($null -ne ($record = $reader.ReadLine())) { $record }
+    } finally { $reader.Dispose() }
+}
+
 function Get-FailureFingerprint {
     param([string] $Line)
     try { $event = $Line | ConvertFrom-Json } catch {
@@ -184,7 +198,7 @@ try {
             $lastHeartbeatAtUtc = [DateTime]::UtcNow
         }
         [array]$lines = @()
-        if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) { [array]$lines = @(Get-Content -LiteralPath $stdoutPath -Encoding UTF8) }
+        if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) { [array]$lines = @(Get-CompleteRedirectLine -Path $stdoutPath) }
         while ($lineIndex -lt $lines.Count) {
             $line = [string]$lines[$lineIndex++]
             Add-EcosystemUtf8Line -Path $LogPath -Line $line
@@ -210,7 +224,7 @@ try {
             }
         }
         if (-not $guardTriggered -and (Test-Path -LiteralPath $stderrPath -PathType Leaf)) {
-            $stderrLines = @(Get-Content -LiteralPath $stderrPath -Encoding UTF8)
+            $stderrLines = @(Get-CompleteRedirectLine -Path $stderrPath)
             while ($stderrLineIndex -lt $stderrLines.Count) {
                 $stderrLine = [string]$stderrLines[$stderrLineIndex++]
                 $transport = & (Join-Path $PSScriptRoot 'Get-ProviderFailureClassification.ps1') -Diagnostic $stderrLine

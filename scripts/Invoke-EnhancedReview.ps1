@@ -55,7 +55,7 @@ $comments = & (Join-Path $PSScriptRoot 'Get-ActivePullRequestComments.ps1') @com
 $monitorRoot = Resolve-EcosystemPath -Value ([string]$config.review.monitorSkillRoot) -Config $config -CodexHome $CodexHome
 $runner = Join-Path $monitorRoot 'scripts\run_pr_review_monitor.ps1'
 if (-not (Test-Path -LiteralPath $runner -PathType Leaf)) { throw "Review monitor runner was not found: $runner" }
-$forceKeys = if ([bool]$config.review.rerunWhenCommentsChange) { @($comments.ChangedPullRequestKeys) } else { @() }
+$forceKeys = if ([bool]$config.review.rerunWhenCommentsChange) { @($comments.PendingReviewKeys) } else { @() }
 $runnerParameters = @{ Mode=$Mode; DataRoot=$sync.DataRoot; DryRun=[bool]$DryRun; ForceReview=[bool]$ForceReview; ForceReviewKey=$forceKeys; PullRequestContextPath=[string]$comments.ContextPath; VerifiedContextPath=$VerifiedContextPath; PullRequestId=$PullRequestId; PendingChangesPath=[string]$comments.PendingPath; ManualMaxFilesPerReview=$ManualMaxFilesPerReview; ManualMaxDiffCharacters=$ManualMaxDiffCharacters; DiscoveryErrors=@($comments.Errors) }
 if (-not [string]::IsNullOrWhiteSpace($RepositoryId)) { $runnerParameters.RepositoryId = $RepositoryId }
 $global:LASTEXITCODE = 0
