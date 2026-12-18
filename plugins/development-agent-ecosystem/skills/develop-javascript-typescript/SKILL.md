@@ -15,6 +15,7 @@ description: Implement and review maintainable JavaScript and TypeScript using r
 8. Preserve browser, Office host, Node, bundler, and transpilation compatibility evidenced by repository configuration.
 9. Run type checking, linting, affected tests, and the actual build. Add focused tests for boundary validation, rejection paths, cancellation, and state transitions.
 10. Reviewer: prioritize correctness, race conditions, unsafe types, unhandled promises, module coupling, compatibility, and missing tests over formatting preferences.
+11. For caller-controlled sizes and loop counts, check the runtime type and `Number.isSafeInteger` plus the contract range before use. Reject non-finite numeric inputs, check derived counts before allocation or iteration, and avoid bitwise truncation as validation. Bound batch fan-out before creating promises. Verify that progress cannot stall at the numeric precision limit or monopolize the event loop.
 
 ## Official references
 

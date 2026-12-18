@@ -28,6 +28,24 @@ including clean reviews, through existing maintainability/correctness/concurrenc
 coverage. Pattern names alone do not justify a finding. Folder taxonomies follow
 evidenced repository conventions rather than a universal layered template.
 
+## Security checks for input-driven work
+
+Use `numerical-calculation-safety` for the detailed procedure and a bounded batch example.
+Use existing security and performance coverage when an input controls computation,
+allocation or fan-out. A short request can still select a large amount of work.
+
+| Stage | Evidence to record |
+| --- | --- |
+| Analysis and API design | Trace inputs, units, defaults and derived values to the work they control. Identify allowed values, the total budget and the error contract. |
+| Implementation | Show where validation precedes expensive work, how arithmetic stays in range and why iteration terminates. Cover direct calls and alternate constructors. |
+| Tests | Exercise the largest accepted case and the first rejected case. Count operations or derive a bound. Compare raw and rounded numerical results independently. |
+| Review and verification | Map each affected caller to its guard. Independently try a different path or combination that could invalidate the bound, including a clean review. |
+
+For example, a batch of 100 items with up to 50 solver steps each can invoke a
+helper 5,000 times. Include the helper's own cost in the estimate. A per-item
+limit alone does not establish that the request fits its budget. Determine limits
+from the actual contract and measured capacity. Keep product values in local skills.
+
 ## Local domain layer
 
 Each configured project uses its domainKnowledgeRoot/skills/<skill-name>/SKILL.md.

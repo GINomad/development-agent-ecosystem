@@ -4,7 +4,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $Root 'scripts/AgentEcosystem.psm1') -Force
 $config = Get-EcosystemConfig -ConfigPath (Join-Path $Root 'config/agents.json')
-$skills = @('architecture-and-pattern-selection','design-patterns','develop-angular','api-and-interface-design','domain-modeling','architecture-decision-records','data-access-and-database-design','messaging-and-reliability','testing-and-observability')
+$skills = @('architecture-and-pattern-selection','design-patterns','develop-angular','api-and-interface-design','domain-modeling','architecture-decision-records','data-access-and-database-design','messaging-and-reliability','testing-and-observability','numerical-calculation-safety')
 foreach ($id in @('requirements_analyst','developer','reviewer','review_verifier')) {
     $agent = @($config.agents | Where-Object { $_.id -eq $id })[0]
     $toml = New-AgentToml -Agent $agent -Config $config
@@ -42,6 +42,28 @@ foreach ($content in @($policyFiles.principles, $policyFiles.architecture, $poli
     if ($content -notmatch 'Open-AgentQuestion\.ps1' -or $content -notmatch 'complex-design|complex under|materially complex' -or $content -notmatch 'simple option') { throw 'Complex-design guidance must use the existing scoped human-input gate and present the simple option.' }
 }
 if ($policyFiles.principles -notmatch 'Do not require approval for a direct/simple' -or $policyFiles.reviewer -notmatch 'scoped human decision' -or $policyFiles.verifier -notmatch 'resolved `Open-AgentQuestion\.ps1` evidence') { throw 'Complex-design policy must retain simple-work autonomy and Reviewer/Verifier evidence.' }
+# Check the actual distributed skills, including independent standalone copies.
+$workChecks = [ordered]@{
+    'apply-engineering-principles' = @('Input-driven resource exhaustion', 'Bound total work and memory', 'finite stop')
+    'api-and-interface-design' = @('total request budget', 'direct library callers')
+    'develop-dotnet' = @('default(T)', 'widen before multiplying', 'derived range', 'signed minima')
+    'develop-javascript-typescript' = @('Number.isSafeInteger', 'before creating promises')
+    'testing-and-observability' = @('combined budget', 'worst accepted cost', 'independent reference')
+    'numerical-calculation-safety' = @('cumulative budget', 'signed exponent', 'higher-precision reference', 'zero call count')
+    'review-against-requirements' = @('each affected caller', 'combined worst case')
+    'verify-review-findings' = @('independently derive', 'different path or combination', 'rejection precedes costly work')
+}
+foreach ($skill in $workChecks.Keys) {
+    $directories = @('plugins/development-agent-ecosystem/skills')
+    if ($skill -ne 'review-against-requirements') { $directories += '.github/skills' }
+    foreach ($directory in $directories) {
+        $path = Join-Path $Root "$directory/$skill/SKILL.md"
+        $content = Get-Content -LiteralPath $path -Raw -Encoding UTF8
+        foreach ($check in $workChecks[$skill]) {
+            if ($content -notmatch [regex]::Escape($check)) { throw "Missing resource check '$check' in $path" }
+        }
+    }
+}
 $practiceManifest = Get-Content -LiteralPath (Join-Path $Root 'plugins/development-agent-ecosystem/practice-bundle.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 foreach ($asset in @($practiceManifest.assets)) {
     $assetPath = Join-Path $Root ([string]$asset.path)

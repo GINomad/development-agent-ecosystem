@@ -11,6 +11,8 @@ Specify input validation, authorization/tenant scoping, resource identity, error
 
 Distinguish commands accepted for asynchronous work from completed outcomes. Define polling/progress/result consistency and terminal states. Avoid chatty interfaces and silently changed serialization/null semantics.
 
+When inputs determine cost, specify units, inclusive or exclusive bounds, zero and fractional semantics, and failure behavior for each operation. Cover individual elements and the total request budget, including nested collections and derived counts. Enforce the budget at the trusted boundary before materializing or dispatching work. Check direct library callers as well as transport validation. Document any newly rejected inputs and the compatibility decision.
+
 Analyst records consumer scenarios and compatibility alternatives in the existing plan. Developer uses explicit typed boundaries. Reviewer/Verifier probe malformed inputs, stale clients, unauthorized tenants, duplicate requests and partial responses. Do not invent public APIs or versioning layers without a consumer need.
 
 
