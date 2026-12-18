@@ -19,4 +19,6 @@ For any tenant-, user-, client-, or permission-aware state, independently recons
 
 For external resource, polling, UI, asynchronous test, logging, configuration, CI, or release scope, independently try a traversal or separator input, cache expiry or duplicate lookup, the claimed producer flow without its ID, an expiry calculated before clock setup, rejection before gate release, a different selected runtime log, retired or alternate environment configuration, and policy-only CI evidence. Reject unsupported coverage claims.
 
+When the reviewed feature can capture customer data for business value, independently try capture with no grant, an expired or revoked grant, a wrong tenant or scope, and a PR, documentation, or logging-only assertion. Verify the trusted tenant origin, grant limits and path, value-free audit record, atomic mid-run stop and deletion, structure-only output, and absence of a production fake-grant path. Reject a clean review that lacks this evidence.
+
 Independently challenge architectural and pattern-selection claims, including clean reviews: test the simple alternative, actual domain constraints, and at least one failure/evolution counterexample. Record the result in existing coverageVerification dimensions; do not confirm findings merely because a named pattern is preferred.

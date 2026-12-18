@@ -37,6 +37,20 @@ if ($Emit) {
 $root=Split-Path -Parent $PSScriptRoot
 $runner=Join-Path $root 'scripts/Invoke-GuardedCodex.ps1'
 [IO.Directory]::CreateDirectory($OutputRoot) | Out-Null
+# Exercise the exact live reader with a deterministic mid-write snapshot.
+$runnerAst=[Management.Automation.Language.Parser]::ParseFile($runner,[ref]$null,[ref]$null)
+$readerAst=$runnerAst.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-CompleteRedirectLine'},$true)
+. ([scriptblock]::Create($readerAst.Extent.Text))
+$sample=Join-Path $OutputRoot 'split-record.jsonl'
+[IO.File]::WriteAllText($sample,'{"type":"item.')
+if (@(Get-CompleteRedirectLine $sample).Count) { throw 'Read an incomplete first record.' }
+[IO.File]::AppendAllText($sample,'completed"}' + "`r`n" + '{"type":"turn.')
+$records=@(Get-CompleteRedirectLine $sample)
+if ($records.Count -ne 1 -or $records[0] -cne '{"type":"item.completed"}') { throw 'Advanced past a partial record.' }
+[IO.File]::AppendAllText($sample,'failed"}' + "`n")
+$records=@(Get-CompleteRedirectLine $sample)
+if ($records.Count -ne 2 -or $records[1] -cne '{"type":"turn.failed"}') { throw 'Lost a record split across polls.' }
+
 foreach ($scenario in @('distinct','repeated','interleaved','unrelated')) {
     $guardPath=Join-Path $OutputRoot "$scenario-guard.json"
     $poll=if ($scenario -eq 'repeated') { 100 } else { 1000 }
@@ -79,4 +93,4 @@ $mcpSession.Session.allowedTools=@('get_task_state')
 $prompt=''
 . $apply
 if ($prompt) { throw 'A role without artifact tools received an artifact prompt.' }
-[pscustomobject]@{Status='passed';Checks=11;OutputRoot=$OutputRoot}
+[pscustomobject]@{Status='passed';Checks=14;OutputRoot=$OutputRoot}

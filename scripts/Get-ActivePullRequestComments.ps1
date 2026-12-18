@@ -174,12 +174,14 @@ Write-Utf8NoBom -Path $hashPath -Content ($digest + [Environment]::NewLine)
 $contextPath = Join-Path $sync.PromptRoot 'active-pr-comments.json'
 $commentStatePath = Join-Path $sync.DataRoot 'active-pr-comment-state.json'
 $pendingPath = Join-Path $sync.DataRoot 'pending-review-changes.json'
+$previousRecords = @()
 $previousPerPr = @{}
 if (Test-Path -LiteralPath $commentStatePath -PathType Leaf) {
     try {
         $previousState = Get-Content -LiteralPath $commentStatePath -Raw -Encoding UTF8 | ConvertFrom-Json
-        foreach ($item in @($previousState.pullRequests)) { $previousPerPr[[string]$item.key] = [string]$item.digest }
-    } catch { $previousPerPr = @{} }
+        $previousRecords = @($previousState.pullRequests)
+        foreach ($item in $previousRecords) { $previousPerPr[[string]$item.key] = [string]$item.digest }
+    } catch { $previousRecords = @(); $previousPerPr = @{} }
 }
 $changedKeys = @($prContexts | Where-Object { -not $previousPerPr.ContainsKey([string]$_.key) -or $previousPerPr[[string]$_.key] -ne [string]$_.digest } | ForEach-Object { [string]$_.key })
 $pendingByKey = @{}
@@ -189,8 +191,22 @@ if (Test-Path -LiteralPath $pendingPath -PathType Leaf) {
         foreach ($item in @($pendingState.items)) { $pendingByKey[[string]$item.key] = $item }
     } catch { $pendingByKey = @{} }
 }
+# Discovery can finish before the review starts. Retry only still-current work,
+# preserving the original detection time and any explicit human disposition.
+function Get-PendingCommentReviewKey {
+    param($Contexts, [hashtable] $PendingByKey)
+    foreach ($context in $Contexts) {
+        $key = [string]$context.key
+        $pending = $PendingByKey[$key]
+        if ($pending -and $pending.status -eq 'pending-ai-review' -and $pending.digest -eq $context.digest) {
+            $key
+        }
+    }
+}
+
 $currentKeys = @($prContexts | ForEach-Object { [string]$_.key })
-$selectedRepositoryIds = @($repositories | ForEach-Object { [string]$_.id })
+$failedRepositoryIds = @($errors | ForEach-Object { [string]$_.repositoryId })
+$selectedRepositoryIds = @($repositories | Where-Object { $_.id -notin $failedRepositoryIds } | ForEach-Object { [string]$_.id })
 foreach ($pendingKey in @($pendingByKey.Keys)) {
     $pendingItem = $pendingByKey[$pendingKey]
     $pendingRepositoryId = if ($pendingItem.PSObject.Properties['repositoryId']) { [string]$pendingItem.repositoryId } else { ($pendingKey -split '/', 3)[1] }
@@ -199,6 +215,7 @@ foreach ($pendingKey in @($pendingByKey.Keys)) {
 foreach ($context in $prContexts) {
     if ([string]$context.key -notin $changedKeys) { continue }
     $prior = $pendingByKey[[string]$context.key]
+    if ($prior -and $prior.digest -eq $context.digest) { continue }
     $pendingByKey[[string]$context.key] = [pscustomobject][ordered]@{
         key = [string]$context.key
         repositoryId = [string]$context.repositoryId
@@ -212,9 +229,17 @@ foreach ($context in $prContexts) {
 }
 $contextDocument = [ordered]@{ generatedAtUtc=[DateTime]::UtcNow.ToString('o'); pullRequests=@($prContexts) }
 $commentState = [ordered]@{ generatedAtUtc=[DateTime]::UtcNow.ToString('o'); pullRequests=@($prContexts | ForEach-Object { [ordered]@{ key=$_.key; digest=$_.digest; sourceCommit=$_.sourceCommit } }) }
+# A failed or scoped poll cannot establish that an unseen PR closed. Keep its
+# last digest so a later successful scan does not invent a comment change.
+foreach ($prior in $previousRecords) {
+    $repositoryIdFromKey = ([string]$prior.key -split '/', 3)[1]
+    if ($repositoryIdFromKey -notin $selectedRepositoryIds -and $prior.key -notin $currentKeys) {
+        $commentState.pullRequests += $prior
+    }
+}
 $pendingDocument = [ordered]@{ updatedAtUtc=[DateTime]::UtcNow.ToString('o'); items=@($pendingByKey.Values | Sort-Object key) }
 Write-Utf8NoBom -Path $contextPath -Content (($contextDocument | ConvertTo-Json -Depth 12) + [Environment]::NewLine)
 Write-Utf8NoBom -Path $commentStatePath -Content (($commentState | ConvertTo-Json -Depth 8) + [Environment]::NewLine)
 Write-Utf8NoBom -Path $pendingPath -Content (($pendingDocument | ConvertTo-Json -Depth 8) + [Environment]::NewLine)
-[pscustomobject]@{ Path=$path; ContextPath=$contextPath; PendingPath=$pendingPath; Digest=$digest; Changed=($changedKeys.Count -gt 0); ChangedPullRequestKeys=@($changedKeys); PullRequestCount=$prCount; CommentCount=$commentCount; Errors=@($errors) }
+[pscustomobject]@{ Path=$path; ContextPath=$contextPath; PendingPath=$pendingPath; Digest=$digest; Changed=($changedKeys.Count -gt 0); ChangedPullRequestKeys=@($changedKeys); PendingReviewKeys=@(Get-PendingCommentReviewKey -Contexts $prContexts -PendingByKey $pendingByKey); PullRequestCount=$prCount; CommentCount=$commentCount; Errors=@($errors) }
 
