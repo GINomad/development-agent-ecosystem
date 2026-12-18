@@ -59,7 +59,7 @@ foreach ($text in @($standalonePolicyAgents.analyst, $standalonePolicyAgents.imp
 foreach ($text in @($standalonePolicyAgents.reviewer, $standalonePolicyAgents.verifier)) {
     if (-not $text.Contains('Open-AgentQuestion.ps1') -or -not $text.Contains('scoped human decision') -or -not $text.Contains('direct/simple work')) { throw 'Standalone Reviewer/Verifier policy is missing complex-design decision evidence.' }
 }
-$skills = @('apply-engineering-principles','develop-dotnet','develop-javascript-typescript','develop-react','verify-review-findings','architecture-and-pattern-selection','design-patterns','develop-angular','api-and-interface-design','domain-modeling','architecture-decision-records','data-access-and-database-design','messaging-and-reliability','testing-and-observability')
+$skills = @('apply-engineering-principles','develop-dotnet','develop-javascript-typescript','develop-react','verify-review-findings','architecture-and-pattern-selection','design-patterns','develop-angular','api-and-interface-design','domain-modeling','architecture-decision-records','data-access-and-database-design','messaging-and-reliability','testing-and-observability','numerical-calculation-safety')
 if (@(Get-ChildItem (Join-Path $Root '.github/skills') -Directory).Count -ne $skills.Count) { throw 'Unexpected portable skill count.' }
 foreach ($skill in $skills) {
     $text = Get-Content (Join-Path $Root ".github/skills/$skill/SKILL.md") -Raw

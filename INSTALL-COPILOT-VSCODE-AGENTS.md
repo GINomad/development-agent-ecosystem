@@ -41,6 +41,7 @@ Treat the directory containing this document as `SOURCE_ROOT`. Read the source f
 - `.github/skills/data-access-and-database-design/SKILL.md`
 - `.github/skills/messaging-and-reliability/SKILL.md`
 - `.github/skills/testing-and-observability/SKILL.md`
+- `.github/skills/numerical-calculation-safety/SKILL.md`
 - `.github/skills/verify-review-findings/SKILL.md`
 - `.github/copilot-instructions.md` (managed routing block)
 

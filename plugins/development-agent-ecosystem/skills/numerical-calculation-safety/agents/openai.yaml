@@ -1,0 +1,4 @@
+interface:
+  display_name: "Numerical Calculation Safety"
+  short_description: "Bound numerical work and check precision and rounding"
+  default_prompt: "Use $numerical-calculation-safety to check input bounds, worst-case work and numerical compatibility."
