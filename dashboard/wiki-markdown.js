@@ -44,10 +44,17 @@ globalThis.WikiMarkdown = (() => {
     }
     for (const raw of lines) {
       const line = raw.trim().replace(/;$/, ''); if (!line || line.startsWith('%%')) continue;
-      const segments = line.split(/\s*-->\s*/);
+      // Older Wiki editions attached versioned evidence to arrow labels.
+      // Treat the label as text only. No directives, HTML, handlers or styles.
+      const labels = [];
+      const plain = line.replace(/-->\s*\|"([^"<>|\n]{1,280})"\|/g, (_,label) => {
+        labels.push(label); return '-->';
+      });
+      const segments = plain.split(/\s*-->\s*/);
+      if (labels.length && segments.length !== 2) return null;
       if (segments.length > 1) {
         const ids = segments.map(readNode); if (ids.some(id => !id)) return null;
-        for (let i = 1; i < ids.length; i++) edges.push({ from: ids[i - 1], to: ids[i] });
+        for (let i = 1; i < ids.length; i++) edges.push({ from: ids[i - 1], to: ids[i], label: labels[0] || '' });
       } else if (!readNode(line)) return null;
       if (nodes.size > 60 || edges.length > 120) return null;
     }
@@ -64,7 +71,7 @@ globalThis.WikiMarkdown = (() => {
     for (let pass = 0; pass < graph.nodes.length; pass++) { changed = false; for (const edge of graph.edges) if (layers.get(edge.to) <= layers.get(edge.from)) { layers.set(edge.to, layers.get(edge.from) + 1); changed = true; } if (!changed) break; }
     if (changed) graph.nodes.forEach((item, i) => layers.set(item.id, i));
     const rows = new Map(); for (const item of graph.nodes) { const level = layers.get(item.id); if (!rows.has(level)) rows.set(level, []); rows.get(level).push(item); }
-    const width = Math.max(300, ...[...rows.values()].map(items => items.length * 250)), height = rows.size * 110 + 30;
+    const width = Math.max(300, ...[...rows.values()].map(items => items.length * 190)), height = rows.size * 110 + 30;
     [...rows].sort((a, b) => a[0] - b[0]).forEach(([, items], row) => items.forEach((item, i) => positions.set(item.id, { x: width * (i + .5) / items.length, y: row * 110 + 25 })));
     const figure = node('figure'); figure.className = 'wiki-flowchart'; const svg = svgNode('svg', { viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': 'Knowledge relationship diagram. A text description and source are available below.' });
     for (const edge of graph.edges) {
@@ -72,11 +79,11 @@ globalThis.WikiMarkdown = (() => {
       svg.append(svgNode('path', { d: `M ${a.x} ${a.y + 62} C ${a.x} ${bend}, ${b.x} ${bend}, ${b.x} ${end}` }), svgNode('polygon', { points: `${b.x - 4},${end - 6} ${b.x + 4},${end - 6} ${b.x},${end}` }));
     }
     for (const item of graph.nodes) {
-      const pos = positions.get(item.id); svg.append(svgNode('rect', { x: pos.x - 110, y: pos.y, width: 220, height: 62, rx: 8 }));
-      const words = item.label.match(/.{1,28}(?:\s|$)|.{1,28}/g) || [item.label]; const textNode = svgNode('text', { x: pos.x, y: pos.y + 20, 'text-anchor': 'middle' });
+      const pos = positions.get(item.id); svg.append(svgNode('rect', { x: pos.x - 88, y: pos.y, width: 176, height: 62, rx: 8 }));
+      const words = item.label.match(/.{1,20}(?:\s|$)|.{1,20}/g) || [item.label]; const textNode = svgNode('text', { x: pos.x, y: pos.y + 36 - 8 * (Math.min(words.length,3) - 1), 'text-anchor': 'middle' });
       words.slice(0, 3).forEach((word, i) => textNode.append(svgNode('tspan', { x: pos.x, dy: i ? 16 : 0 }, word.trim()))); svg.append(textNode);
     }
-    figure.append(svg); const description = graph.edges.map(edge => `${graph.nodes.find(item => item.id === edge.from).label} → ${graph.nodes.find(item => item.id === edge.to).label}`).join('; ');
+    figure.append(svg); const description = graph.edges.map(edge => `${graph.nodes.find(item => item.id === edge.from).label} → ${graph.nodes.find(item => item.id === edge.to).label}${edge.label ? ' (' + edge.label + ')' : ''}`).join('; ');
     figure.append(node('figcaption', description || graph.nodes.map(item => item.label).join('; ')));
     const details = node('details'); details.append(node('summary', 'Diagram source')); const pre = node('pre'); pre.append(node('code', text)); details.append(pre); figure.append(details); target.append(figure); return true;
   }

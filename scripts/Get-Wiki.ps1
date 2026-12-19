@@ -17,8 +17,26 @@ if(-not(Test-Path -LiteralPath $indexPath)){return [pscustomobject]@{enabled=$tr
 $index=Get-Content $indexPath -Raw -Encoding UTF8|ConvertFrom-Json
 $allowed=@($config.projects|Where-Object enabled|ForEach-Object{[string]$_.id})+@('global')
 if($ProjectId -and $ProjectId -notin $allowed){throw 'Project is not enabled or does not exist.'}
+. (Join-Path $PSScriptRoot 'WikiGuides.ps1')
+$guides=Get-WikiGuides $root $index
+if($guides -and -not $MediaId){
+    $configuredProjects=@($guides.projects | Where-Object { $_.id -in $allowed })
+    foreach($project in $configuredProjects){
+        $project.aliases=@($project.aliases | Where-Object { $_ -in $allowed })
+        if($ProjectId -in $project.aliases){$ProjectId=$project.id}
+    }
+    $index.pages=@($guides.pages | Where-Object { @($_.sourceProjects | Where-Object { $_ -notin $allowed }).Count -eq 0 })
+}
 $pages=@($index.pages|Where-Object{[string]$_.projectId -in $allowed -and (-not $ProjectId -or [string]$_.projectId -eq $ProjectId)})
-if(-not$MediaId){foreach($summary in $pages){
+if($guides -and -not $MediaId){
+    $editionPages=@($index.pages | Where-Object { $_.projectId -in $allowed })
+    if($Id){
+        $match=@($pages|Where-Object{$_.id -ceq $Id -or $Id -cin $_.oldIds})
+        if($match.Count -ne 1){throw 'Wiki page was not found in the selected project.'}
+        $selected=$match[0]
+    }
+}
+if(-not $guides -and -not$MediaId){foreach($summary in $pages){
     $location=Resolve-WikiPageLocation -Path ([string]$summary.path) -Category ([string]$summary.category) -Title ([string]$summary.title) -ProjectId ([string]$summary.projectId)
     $summary.path=$location.path;$summary.category=$location.category
 }}
@@ -49,9 +67,14 @@ function Test-PublishedTopic([string]$Name, [string]$RunId) {
         $settings=Get-Content -LiteralPath (Join-Path $mirror 'enabled.json') -Raw -Encoding UTF8 | ConvertFrom-Json
         if (-not $settings.enabled) { return $false }
         $info=Get-Content -LiteralPath (Join-Path $mirror 'metrics.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-        return ($info.wikiRun -ceq $RunId -and $info.status -ne 'failed' -and
+        return ($info.wikiRun -ceq $RunId -and (-not $guides -or ($info.PSObject.Properties['edition'] -and $info.edition -ceq $guides.edition)) -and $info.status -ne 'failed' -and
             (Test-Path -LiteralPath (Join-Path $mirror "Agent Knowledge/Published/Topics/$Name.md") -PathType Leaf))
     } catch { return $false }
 }
+if($guides -and $Id){
+    $page=Read-WikiGuide $guides $selected
+    $page.related=@($page.related | Where-Object { $_.id -in $editionPages.id })
+    return [pscustomobject]@{schemaVersion=$index.schemaVersion;generatedAtUtc=$index.generatedAtUtc;runId=$index.runId;edition=$guides.edition;run=$run;schedule=$index.schedule;projects=$configuredProjects;categories=@($pages|ForEach-Object category|Sort-Object -Unique);obsidianAvailable=(Test-PublishedTopic $page.id $index.runId);page=$page;coverage=$index.coverage}
+}
 if($Id){$summary=@($pages|Where-Object{[string]$_.id -eq $Id}|Select-Object -First 1);if(-not $summary.Count){throw 'Wiki page was not found in the selected project.'};$safe=(([string]$summary[0].id -replace '[^A-Za-z0-9._-]','-').Trim('-')).ToLowerInvariant();$pagePath=Join-Path $current ('pages/'+$safe+'.json');if(-not(Test-Path -LiteralPath $pagePath)){throw 'Wiki page content is missing.'};$page=Get-Content $pagePath -Raw -Encoding UTF8|ConvertFrom-Json;$page.path=$summary[0].path;$page.category=$summary[0].category;return [pscustomobject]@{schemaVersion=$index.schemaVersion;generatedAtUtc=$index.generatedAtUtc;runId=$index.runId;run=$run;schedule=$index.schedule;projects=$configuredProjects;categories=@($pages|ForEach-Object category|Sort-Object -Unique);obsidianAvailable=(Test-PublishedTopic $safe $index.runId);page=$page;coverage=$index.coverage}}
-[pscustomobject]@{schemaVersion=$index.schemaVersion;generatedAtUtc=$index.generatedAtUtc;runId=$index.runId;run=$run;schedule=$index.schedule;projects=$configuredProjects;categories=@($pages|ForEach-Object category|Sort-Object -Unique);pages=$pages;coverage=$index.coverage}
+[pscustomobject]@{edition=$(if($guides){$guides.edition});schemaVersion=$index.schemaVersion;generatedAtUtc=$index.generatedAtUtc;runId=$index.runId;run=$run;schedule=$index.schedule;projects=$configuredProjects;categories=@($pages|ForEach-Object category|Sort-Object -Unique);pages=$pages;coverage=$index.coverage}

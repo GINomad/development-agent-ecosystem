@@ -9,7 +9,7 @@ function ReadJ($Path){Get-Content -LiteralPath $Path -Raw|ConvertFrom-Json}
 function Assert($Condition,[string]$Message){if(-not$Condition){throw $Message}}
 try{
     $repo=Join-Path $run 'repo';[IO.Directory]::CreateDirectory($repo)|Out-Null
-    foreach($d in 'config','scripts','prompts','knowledge','plugins'){Copy-Item -LiteralPath (Join-Path $root $d) -Destination (Join-Path $repo $d) -Recurse -Force}
+    foreach($d in 'config','scripts','prompts','knowledge','plugins','dashboard'){Copy-Item -LiteralPath (Join-Path $root $d) -Destination (Join-Path $repo $d) -Recurse -Force}
     $cfg=ReadJ (Join-Path $repo 'config/agents.json');$cfg.runtime.stateRoot=Join-Path $run 'state'
     $cp=Join-Path $run 'agents.json';J $cp $cfg
     $cat=Join-Path $cfg.runtime.stateRoot 'knowledge-catalog';$wiki=Join-Path $cfg.runtime.stateRoot 'wiki'
@@ -52,6 +52,10 @@ param([string]$WorkingDirectory,[string[]]$Arguments,[string]$Prompt)
 Set-StrictMode -Version Latest;$ErrorActionPreference='Stop'
 function J($p,$v){[IO.Directory]::CreateDirectory((Split-Path -Parent $p))|Out-Null;[IO.File]::WriteAllText($p,(ConvertTo-Json -InputObject $v -Depth 80))}
 $m=Get-Content (Join-Path $WorkingDirectory 'input/manifest.json') -Raw|ConvertFrom-Json
+foreach($entry in $m.entries){
+    $file=Join-Path $WorkingDirectory ('input/'+$entry.recordPath)
+    if((Test-Path -LiteralPath $file) -and (Get-FileHash -LiteralPath $file).Hash -ne $entry.recordSha256){throw 'Stage received different record bytes.'}
+}
 $calls=@(if(Test-Path $env:WIKI_INC_CALLS){Get-Content $env:WIKI_INC_CALLS -Raw|ConvertFrom-Json})
 $calls+=@([pscustomobject]@{phase=$m.phase;root=$WorkingDirectory});J $env:WIKI_INC_CALLS $calls
 if($env:WIKI_INC_FORBID_MODEL){throw 'Unexpected model call for unchanged corpus.'}
@@ -77,7 +81,10 @@ else{
     if($env:WIKI_INC_FAIL_PAGE){return [pscustomobject]@{guardTriggered=$false;exitCode=9}}
     $id=$m.feature.featureId+'-documentation';$md='This capability supports users through a documented business workflow. Actors perform ordered operations under explicit business rules, evidence states, constraints and failure handling. Open questions remain visible and all claims retain immutable citations. '
     $md+=(@($m.entries|ForEach-Object{'[{0} v{1}]'-f$_.id,$_.version})+@($m.artifacts|ForEach-Object{'[{0} sha256:{1}]'-f$_.artifactId,$_.sha256}))-join' '
-    J (Join-Path $out ('pages/'+$id+'.json')) @{id=$id;projectId=$m.feature.projectId;title=$m.feature.title;path=$m.feature.path;category='Business';summary='Fixture';markdown=$md;sourceIds=@($m.entries|ForEach-Object id);artifactIds=@($m.artifacts|ForEach-Object artifactId);media=@()}
+    $cite=[regex]::Match($md,'\[[^\]]+\]').Value
+    $fence=([string][char]96)*3
+    $md+="`n`n## User flow`n1. Open the request. $cite`n2. Review the result. $cite`n`n${fence}mermaid`nflowchart TD`nA[Open] --> B[Review]`n$fence`n`n## Exceptions`nNo further behaviour established. $cite`n`n## Sources`n- $cite"
+    J (Join-Path $out ('pages/'+$id+'.json')) @{documentKind='workflow';id=$id;projectId=$m.feature.projectId;title=$m.feature.title;path=$m.feature.path;category='Business';summary='Fixture';markdown=$md;sourceIds=@($m.entries|ForEach-Object id);artifactIds=@($m.artifacts|ForEach-Object artifactId);media=@()}
     J (Join-Path $out 'coverage.json') @{assignments=@($m.entries|ForEach-Object{@{id=$_.id;pageId=$id}});unclassified=@()}
 }
 [pscustomobject]@{guardTriggered=$false;exitCode=0}

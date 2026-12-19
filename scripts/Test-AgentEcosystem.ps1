@@ -3196,7 +3196,7 @@ if ($PSVersionTable.PSVersion.Major -ge 7) {
     }
 }
 & (Join-Path $root 'tests/Test-WikiSchedule.ps1') -OutputRoot $OutputRoot | Out-Null
-& node --test (Join-Path $root 'tests/dashboard-wiki.test.cjs') | Out-Null
+& node --test (Join-Path $root 'tests/dashboard-wiki.test.cjs') (Join-Path $root 'tests/wiki-guides.test.cjs') | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Wiki reader behavioral tests failed.' }
 Add-Check -Name 'project-wiki' -Detail 'Wiki scope, immutable source references, generation contracts, safe Markdown, tables and diagrams'
 
