@@ -52,6 +52,9 @@ param([string]$WorkingDirectory,[string[]]$Arguments,[string]$Prompt)
 Set-StrictMode -Version Latest;$ErrorActionPreference='Stop'
 function J($p,$v){[IO.Directory]::CreateDirectory((Split-Path -Parent $p))|Out-Null;[IO.File]::WriteAllText($p,(ConvertTo-Json -InputObject $v -Depth 80))}
 $m=Get-Content (Join-Path $WorkingDirectory 'input/manifest.json') -Raw|ConvertFrom-Json
+if($m.phase -eq 'feature-discovery' -or $m.phase -eq 'feature-page'){
+    if($Prompt -notmatch 'Obsidian snapshot' -or $Prompt -notmatch 'Skip interactive MCP calls'){throw 'Wiki phase lost the host-supplied Obsidian boundary.'}
+}
 foreach($entry in $m.entries){
     $file=Join-Path $WorkingDirectory ('input/'+$entry.recordPath)
     if((Test-Path -LiteralPath $file) -and (Get-FileHash -LiteralPath $file).Hash -ne $entry.recordSha256){throw 'Stage received different record bytes.'}

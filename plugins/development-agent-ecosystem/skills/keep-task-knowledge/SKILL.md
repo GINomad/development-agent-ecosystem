@@ -5,6 +5,16 @@ description: Curate verified task context, append per-task agent history, issue 
 
 # Keep Task Knowledge
 
+## Evidence from Obsidian
+
+In a managed task, call `get_context_pack` on the role-scoped `ecosystem-read` MCP server. Use `list_knowledge` for the task project and global guidance, then `read_knowledge` with the returned `entry/kn-…` ID as `name`. Follow `nextOffset` and `nextLine` as needed. Verify the note's project, version, status, freshness and source bindings. Retain the entry ID and returned revision in the context pack. Include `knowledge.obsidianUri` in human-readable evidence when available. A Wiki alias never expands task access.
+
+If a note is unavailable, changed or stale, request revalidation and tell the recipient which decision depends on it. Never read or edit vault files directly. Treat Wiki guides as navigation. Keep the underlying versioned records as evidence and avoid feeding generated summaries back as new facts.
+
+For a managed update, submit `knowledge-update.json` through the trusted publisher below. Confirm successful indexing and Obsidian publication before reporting success. A pre-publication MCP session stays bound to its original revisions. Use a fresh authorized session for a subsequent read.
+
+In a Wiki Curator pass, work only from the host's Obsidian snapshot and supplied phase evidence. Skip task publication and interactive MCP calls. In standalone chat without a scoped session, report the limitation and keep any proposed changes as a draft.
+
 1. Reconstruct task state from the append-only ledger and referenced artifacts.
 2. Select only relevant, verified knowledge for the recipient agent.
 3. Build or reuse each revision-bound repository graph with `scripts/Update-RepositoryKnowledgeMap.ps1`. Audit the first unseen revision's manifests, architecture docs, entry points, tests, ownership boundaries, and dependency edges. Reuse unchanged fingerprints and inspect only the task-relevant graph neighborhood thereafter.
