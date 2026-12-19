@@ -90,7 +90,12 @@ foreach($role in $roles){
         foreach($artifact in @('review-history-index.json','review-decisions.json','workflow-routing.jsonl')){Assert-That ($artifact -in $session.Session.publicArtifacts) "Reviewer lost context-pack artifact '$artifact'."}
     }
     if($role -eq 'developer'){Assert-That ('review-result.json' -in $session.Session.publicArtifacts) 'Developer lost the public review result.'}
-    $skill=@($catalog|Where-Object kind -eq 'skill')[0]
+    $requiredSkill=@{requirements_analyst='analyze-requirements';knowledge_keeper='keep-task-knowledge'}[$role]
+    $skill=if($requiredSkill){
+        $selected=@($catalog|Where-Object { $_.kind -eq 'skill' -and $_.id -like "skill/$requiredSkill/*" })
+        Assert-That ($selected.Count -eq 1) "Expected a unique $requiredSkill skill for $role."
+        $selected[0]
+    }else{@($catalog|Where-Object kind -eq 'skill')[0]}
     $psi=[Diagnostics.ProcessStartInfo]::new()
     $psi.FileName=(Get-Command powershell.exe -ErrorAction Stop).Source
     $psi.Arguments='-NoProfile -ExecutionPolicy Bypass -File "'+(Join-Path $root 'scripts\Start-EcosystemReadMcpServer.ps1')+'"'
@@ -167,8 +172,14 @@ foreach($role in $roles){
 
         $skills=Rpc 'list_skills' @{}
         Assert-That ($skills.data.items.Count -gt 0) "No skills supplied to $role."
-        $readSkill=Rpc 'read_skill' @{name=$skill.id;maxLines=3}
+        $readSkill=Rpc 'read_skill' @{name=$skill.id;maxLines=20}
         Assert-That ($readSkill.data.text -match '---|#' -and $readSkill.revision) "Skill content missing for $role."
+        if($requiredSkill){
+            Assert-That ($skill.id -in @($skills.data.items.id)) "Missing $requiredSkill in the scoped listing."
+            foreach($term in @('Obsidian','list_knowledge','read_knowledge','knowledge.obsidianUri','Wiki Curator')){
+                Assert-That ($readSkill.data.text.Contains($term)) "The $requiredSkill skill lost its $term guidance."
+            }
+        }
         $escape=Rpc 'read_knowledge' @{name='../other-project/private.md'}
         Assert-That ($escape.error.message -match 'not allowed') 'Arbitrary knowledge path was accepted.'
         $badRange=Rpc 'read_skill' @{name=$skill.id;startLine=0}
