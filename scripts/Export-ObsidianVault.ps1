@@ -121,6 +121,27 @@ try {
         if($index.runId -ne $run -or (Get-FileHash -LiteralPath $checkpoint).Hash -ne $index.sourceCheckpointSha256){throw 'Wiki checkpoint mismatch.'}
         $snapshot=Read-Document $checkpoint
     }
+    . (Join-Path $PSScriptRoot 'WikiGuides.ps1')
+    $guides=$null
+    $edition=''
+    $planFile=Join-Path $wiki 'reading-plan.json'
+    $displayNames=@{}
+    if(-not $catalogOnly -and (Test-Path -LiteralPath $planFile -PathType Leaf)){
+        $build=& node (Join-Path $PSScriptRoot 'Build-WikiGuides.cjs') $wiki $planFile
+        if($LASTEXITCODE -ne 0){throw 'Wiki guide compilation failed.'}
+        $guides=Get-WikiGuides $wiki $index
+        if(-not $guides){throw 'No matching guide edition.'}
+        $edition=$guides.edition
+        $index.pages=$guides.pages
+        foreach($project in $guides.projects){
+            $displayNames[$project.id]=$project.name
+            foreach($alias in $project.aliases){$displayNames[$alias]=$project.name}
+        }
+    }
+    function Display-Project([string]$Id){
+        if($displayNames.ContainsKey($Id)){return $displayNames[$Id]}
+        return $Id
+    }
     function Test-CurrentPublication {
         try {
             $info=Read-PreviousMetrics
@@ -143,7 +164,7 @@ try {
         $previous=Read-Document $marker
         if($previous.owner -ne 'development-agent-ecosystem'){throw 'Unmanaged vault folder.'}
         if(($previous.catalogHash -and -not $catalogHash) -or ($previous.run -and $catalogOnly)){throw 'A previously published source is unavailable. Preserving the vault.'}
-        if($IfChanged -and $previous.PSObject.Properties['format'] -and $previous.format -eq 4 -and $previous.run -eq $run -and $previous.catalogHash -eq $catalogHash -and (Test-CurrentPublication) -and (Test-Path -LiteralPath (Join-Path $target 'Home.md'))){
+        if($IfChanged -and $previous.PSObject.Properties['format'] -and $previous.format -eq 5 -and $previous.edition -eq $edition -and $previous.run -eq $run -and $previous.catalogHash -eq $catalogHash -and (Test-CurrentPublication) -and (Test-Path -LiteralPath (Join-Path $target 'Home.md'))){
             Save-CheckMetrics -Status 'current'
             return [pscustomobject]@{Status='current';Vault=$vault;Run=$run;CatalogHash=$catalogHash}
         }
@@ -212,7 +233,10 @@ try {
         }
         if(-not $bindingKeys.Count){$body+='- No linked source is recorded. Treat this entry as unverified until provenance is added.'}
         $tags=@($entry.tags | ForEach-Object { Label ([string]$_) })
-        if($tags.Count){$body+=@('','## Tags',($tags|ForEach-Object {"- $_"}))}
+        if($tags.Count){
+            $body+=@('','## Tags')
+            foreach($tag in $tags){$body+="- $tag"}
+        }
         $card=Join-Path $stage "Catalog/$id.md"
         $suffix=ConvertTo-SafeNote ($body -join [Environment]::NewLine)
         [IO.File]::WriteAllText($card,($prefix+$knowledge+[Environment]::NewLine+$suffix),[Text.UTF8Encoding]::new($false))
@@ -233,27 +257,61 @@ try {
     $toc=@('# Agent Knowledge','',"Published · $($index.generatedAtUtc)",'','The published Wiki and full current knowledge catalog are available here. Catalog notes show their validation status and source links. Keep personal notes in Personal.','', '[Catalog summary](Catalog.md)','[Review queue](Review.md)','')
     $lastProject=''
     $links=0
-    foreach($page in @($index.pages | Sort-Object projectId,title)){
+    $lastCategory=''
+    foreach($page in @($index.pages | Sort-Object projectId,category,title)){
         $name=[string]$page.id
-        if($name -notmatch '^[a-z0-9_-]+$' -or -not $known.ContainsKey("pages/$name.json")){throw "Unknown page $name"}
+        if($name -notmatch '^[a-z0-9_-]+$' -or (-not $guides -and -not $known.ContainsKey("pages/$name.json"))){throw "Unknown page $name"}
         $file=Join-Path $gen "pages/$name.json"
-        $doc=Read-Document $file
+        $doc=if($guides){Read-WikiGuide $guides $page}else{Read-Document $file}
         if($doc.id -ne $name -or $doc.projectId -ne $page.projectId){throw 'Wiki index and page disagree.'}
-        if($page.projectId -ne $lastProject){$lastProject=$page.projectId;$toc+=@('',"## $(Label $lastProject)",'')}
+        if($page.projectId -ne $lastProject){$lastProject=$page.projectId;$toc+=@('',"## $(Label (Display-Project $lastProject))",'');$lastCategory=''}
+        if($guides -and $lastCategory -ne $page.category){$lastCategory=$page.category;$toc+=@('',"### $(Label $lastCategory)",'')}
         $toc+="- [$(Label $doc.title)](Topics/$name.md)"
         $note=@('---',"project: $(Quote-Property $doc.projectId)","aliases: [$(Quote-Property $doc.title)]","generation: $(Quote-Property $run)",'---',$doc.markdown,'','## Evidence','')
+        if($guides){
+            $names=@($doc.title)+@($doc.aliases)
+            $note[2]='aliases: '+(ConvertTo-Json -InputObject $names -Compress)
+            $note[3]+=[Environment]::NewLine+'tags: '+(ConvertTo-Json -InputObject @($doc.tags | ForEach-Object { $_ -replace '[^a-zA-Z0-9_-]','-' }) -Compress)
+            $note=$note[0..5]
+            if($doc.related.Count){$note+=@('','## Related guides','')}
+            foreach($other in $doc.related){$note+="- [$(Label $other.title)]($($other.id).md)"}
+            $chapterStart=$note.Count
+            foreach($chapter in $doc.chapters){
+                $note+=@('',"## $(Label $chapter.title)",'','> [!info]- Details and evidence')
+                $note+=($chapter.detail -replace '(?m)^','> ')
+            }
+            $note+=@('','## Evidence','')
+        }
         $outdated=$false
+        $introCurrent=$guides -and $doc.curated
+        $evidenceStart=$note.Count
         foreach($ref in $doc.sources){
             $record=$sources[$ref.id]
             if(-not $record -or $record.fingerprint -ne $ref.fingerprint){throw 'Wiki evidence mismatch.'}
             $live=$catalog[$ref.id]
-            if(-not $live -or $live.fingerprint -ne $ref.fingerprint -or $live.freshness -eq 'source-missing'){$outdated=$true}
+            if(-not $live -or $live.fingerprint -ne $ref.fingerprint -or $live.freshness -eq 'source-missing'){
+                $outdated=$true
+                if($introCurrent -and $doc.markdown.Contains("[$($ref.id) v")){$introCurrent=$false}
+            }
             if($live){$note+="- [$(Label $live.title)](../Catalog/$($live.id).md) · $($live.status) / $($live.freshness)"}
             else{$note+="- Archived source · $($ref.id)"}
             $links++
         }
         if($outdated){
-            $note[5]="# $(Label $doc.title)"+[Environment]::NewLine+'> [!warning] Pending Wiki refresh. Use the current catalog links below.'
+            if($guides){
+                $note=@($note[0..($chapterStart-1)])+@('','## Evidence','')+@($note[$evidenceStart..($note.Count-1)])
+            }
+            $notice='> [!warning] Pending Wiki refresh. Use the current catalog links below.'
+            $note[5]=if($introCurrent){$notice+[Environment]::NewLine+[Environment]::NewLine+$doc.markdown}else{"# $(Label $doc.title)"+[Environment]::NewLine+$notice}
+        }
+        if($guides){
+            # Only link to a heading if its chapter survived the freshness check.
+            foreach($old in $page.oldIds){
+                if($old -cnotmatch '^[a-z0-9_-]+$'){throw 'Invalid old Wiki bookmark.'}
+                $section=@($doc.chapters|Where-Object id -eq $old)
+                $anchor=if(-not $outdated -and $section.Count){'#'+[uri]::EscapeDataString((Label $section[0].title))}else{''}
+                Save-Note (Join-Path $stage "Topics/$old.md") "[Open $(Label $doc.title)]($name.md$anchor)"
+            }
         }
         if(-not @($doc.sources).Count){$note+='Chat evidence only. Check the original discussion before reuse.'}
         foreach($chat in @($doc.artifacts | Group-Object threadId)){
@@ -262,7 +320,7 @@ try {
         if(@($doc.artifacts).Count){
             $note+=@('', '> [!info]- Confirm a specific source in a task comment', '> Read the source before confirming. Copy only the matching line.')
             foreach($artifact in $doc.artifacts){
-                if($artifact.artifactId -notmatch '^chat-[a-f0-9]{24}$' -or $artifact.threadId -notmatch '^[a-f0-9-]{36}$' -or $artifact.projectId -ne $doc.projectId){continue}
+                if($artifact.artifactId -notmatch '^chat-[a-f0-9]{24}$' -or $artifact.threadId -notmatch '^[a-f0-9-]{36}$' -or ($artifact.projectId -ne $doc.projectId -and (-not $guides -or $artifact.projectId -notin $page.sourceProjects))){continue}
                 $label=(Label $artifact.title) -replace '[`*#]',' '
                 $note+=@('>',"> **$label** · $($artifact.capturedAt)",("> "+[char]96+"Confirm knowledge: codex://threads/$($artifact.threadId) $($artifact.artifactId)"+[char]96))
             }
@@ -273,22 +331,24 @@ try {
             $sourceFile=Join-Path $gen $media.relativePath
             if((Get-FileHash -LiteralPath $sourceFile).Hash -ne $media.sha256){throw 'Wiki media checksum mismatch.'}
             Copy-Item -LiteralPath $sourceFile -Destination (Join-Path $stage "Media/$filename")
-            $note+=@('',"![Screenshot](../Media/$filename)")
+            $caption=Label (Get-PropertyValue $media 'caption' 'Screenshot')
+            $note+=@('',"![Screenshot](../Media/$filename)",$caption)
         }
         Save-Note (Join-Path $stage "Topics/$name.md") ($note -join [Environment]::NewLine)
     }
     $pending=@($catalog.Keys | Where-Object { -not $sources.ContainsKey($_) -or $sources[$_].fingerprint -ne $catalog[$_].fingerprint })
     $catalogToc=@('# Knowledge Catalog','',"Entries · $catalogNotes", "Verified · $catalogVerified", "Source links · $catalogSourceLinks", "Pending Wiki refresh · $($pending.Count)",'','Every current catalog entry is represented here. The status and freshness fields describe whether the entry may be used as verified knowledge.','')
     $catalogProject=''
-    foreach($entry in @($catalog.Values | Sort-Object projectId,title,id)){
-        if($entry.projectId -ne $catalogProject){$catalogProject=$entry.projectId;$catalogToc+=@('',"## $(Label ([string]$catalogProject))",'')}
+    foreach($entry in @($catalog.Values | Sort-Object @{Expression={Display-Project $_.projectId}},title)){
+        $name=Display-Project $entry.projectId
+        if($name -ne $catalogProject){$catalogProject=$name;$catalogToc+=@('',"## $(Label ([string]$catalogProject))",'')}
         $catalogToc+="- [$(Label ([string]$entry.title))](Catalog/$([string]$entry.id).md) · $($entry.status) / $($entry.freshness)"
     }
     Save-Note (Join-Path $stage 'Home.md') ($toc -join [Environment]::NewLine)
     Save-Note (Join-Path $stage 'Catalog.md') ($catalogToc -join [Environment]::NewLine)
     Save-Note (Join-Path $stage 'Review.md') ((@('# Review queue','',"Changes pending Wiki refresh · $($pending.Count)") + @($pending | Sort-Object | ForEach-Object {"- $(Label $catalog[$_].title)"}) + @('','## Review or source check required','') + $attention.ToArray()) -join [Environment]::NewLine)
     $duration=[int]([DateTime]::UtcNow-$startedAtUtc).TotalMilliseconds
-    $result=[ordered]@{format=4;owner='development-agent-ecosystem';run=$run;catalogHash=$catalogHash;pages=$index.pages.Count;sources=$sources.Count;links=$links;catalogEntries=$catalogNotes;catalogVerified=$catalogVerified;catalogSourceLinks=$catalogSourceLinks;pending=$pending.Count}
+    $result=[ordered]@{format=5;edition=$edition;owner='development-agent-ecosystem';run=$run;catalogHash=$catalogHash;pages=$index.pages.Count;sources=$sources.Count;links=$links;catalogEntries=$catalogNotes;catalogVerified=$catalogVerified;catalogSourceLinks=$catalogSourceLinks;pending=$pending.Count}
     if((-not $catalogOnly -and (-not $index.pages.Count -or (Read-Document $pointer).runId -ne $run))){throw 'Wiki publication changed during export.'}
     if($catalogHash -and (Get-FileHash -LiteralPath $catalogPath).Hash -ne $catalogHash){throw 'Knowledge catalog changed during export.'}
     [IO.File]::WriteAllText((Join-Path $stage '.ecosystem.json'),($result|ConvertTo-Json))
@@ -305,7 +365,7 @@ try {
     try{[IO.Directory]::Move($stage,$target)}
     catch{if(Test-Path -LiteralPath $backup){[IO.Directory]::Move($backup,$target)};throw}
     $completedAtUtc=[DateTime]::UtcNow.ToString('o')
-    Save-Metrics ([ordered]@{format=1;status='published';mcpIndexHash=$mcpIndexHash;projectMaps=@($catalog.Values|Where-Object kind -eq 'project-map').Count;checkedAtUtc=$completedAtUtc;publishedAtUtc=$completedAtUtc;durationMilliseconds=$duration;vault=$vault;wikiRun=$run;wikiGeneratedAtUtc=$index.generatedAtUtc;wikiPages=$index.pages.Count;wikiSources=$sources.Count;wikiLinks=$links;catalogEntries=$catalogNotes;catalogVerified=$catalogVerified;catalogSourceLinks=$catalogSourceLinks;pendingWikiRefresh=$pending.Count;catalogHash=$catalogHash;catalogGeneratedAtUtc=$catalogTimestamp;freshness='current';successfulRuns=(Get-PreviousSuccessfulRuns)+1;errors=@()})
+    Save-Metrics ([ordered]@{format=1;status='published';mcpIndexHash=$mcpIndexHash;projectMaps=@($catalog.Values|Where-Object kind -eq 'project-map').Count;checkedAtUtc=$completedAtUtc;publishedAtUtc=$completedAtUtc;durationMilliseconds=$duration;vault=$vault;edition=$edition;wikiRun=$run;wikiGeneratedAtUtc=$index.generatedAtUtc;wikiPages=$index.pages.Count;wikiSources=$sources.Count;wikiLinks=$links;catalogEntries=$catalogNotes;catalogVerified=$catalogVerified;catalogSourceLinks=$catalogSourceLinks;pendingWikiRefresh=$pending.Count;catalogHash=$catalogHash;catalogGeneratedAtUtc=$catalogTimestamp;freshness='current';successfulRuns=(Get-PreviousSuccessfulRuns)+1;errors=@()})
     [pscustomobject]@{Status='published';Vault=$vault;Summary=$result;CatalogHash=$catalogHash}
 } catch {
     try { Save-CheckMetrics -Status 'failed' -Errors @([string]$_.Exception.Message) } catch { }

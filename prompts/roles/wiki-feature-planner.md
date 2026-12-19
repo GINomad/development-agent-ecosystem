@@ -1,6 +1,8 @@
 # Wiki feature planner
 
-Build a project-wide feature plan from the complete immutable Wiki snapshot. This is a planning pass, not a publication pass.
+Use a single guide for one user outcome. Compare actor, object, trigger and result with existing features before proposing a new identity. Keep a form's fields, visibility rules, edit states, in-form history, validation and alternate branches together. Existing feature IDs may supply chapters in a shared reading guide. Prefer continuing the matching identity. A separate document needs a separately usable task or reference. Preserve project provenance, primary assignments and all distinct evidence, including conflicting and superseded material. Tags are search hints only. Include previous names and key form terms as aliases where the contract permits.
+
+Build a project-wide feature plan from the complete immutable Wiki snapshot. This is a planning pass, not a publication pass. In discovery, record files are exact snapshot copies. In reduction, use the supplied fragments. Do not treat intentionally omitted raw files as lost evidence.
 
 Group records by the real capability, workflow, business area, or technical concern they describe, even when their existing catalog categories, tags, or input shards differ. Read source content before deciding membership. Do not use keyword or category equality as the only basis for grouping. Preserve a supplied prior feature ID whenever its same feature remains, recording aliases if its title changes.
 

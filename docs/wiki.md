@@ -4,6 +4,30 @@ The Knowledge library has two complementary views. **Knowledge entries** shows o
 
 Open [Wiki](http://127.0.0.1:43127/wiki) from the dashboard or the Knowledge library. Choose a project, expand its topic tree, or search page titles, paths, and summaries. The selected document has a table of contents, readable tables, and diagrams where the sources establish relationships. The layout adapts to large screens and phones.
 
+## Reading guides
+
+The curator describes one task per guide. A documented workflow has numbered actions, responses, a small diagram and field rules. Cite each transition in the text. Place conditions in nodes, for example `A[Choose mode] --> B[Manual]`. The host requires a documentKind on each generated page, checks form tables, numbered actions, exceptions, reference boundaries, evidence gaps and Mermaid blocks with the dashboard parser. Keep missing transitions as open questions.
+
+An optional private `reading-plan.json` in the configured Wiki output root combines existing documents into guides. This lets a project preserve stable evidence assignments and links during a taxonomy change. Put the canonical page first in each members list. Only declare project aliases for verified renames or equivalent sources. The original source and chat project IDs remain unchanged. Keep this file and the generated content outside Git.
+
+```json
+{
+  "version": 1,
+  "projects": [{"id":"product","name":"Product","aliases":["legacy"]}],
+  "guides": [{
+    "title":"Review an account",
+    "category":"Business/Accounts",
+    "members":["account-overview","account-history"],
+    "tags":["Accounts","Review"],
+    "aliases":["Find account history"]
+  }]
+}
+```
+
+For an editorial overview, supply a Markdown `lead` with exact versioned Knowledge or immutable chat citations, plus `workflow: true` for guides requiring steps and a diagram. A reference that no longer resolves withholds the introduction and presents the source sections for review. The previous names remain searchable and old page IDs open the matching guide. Technical notes and history are expandable. A maximum of three display tags leaves the full catalog metadata intact.
+
+Preview selected areas into a new private directory with `node scripts/Build-WikiGuides.cjs <wiki-root> <plan-file> <preview-directory> Accounts`. Omit the area arguments to check all pages. The preview has its own pointer. Verify links, source coverage, scenarios and mobile readability before installing the plan. Run `scripts/Export-ObsidianVault.ps1 -ConfigPath <local-config> -IfChanged` to build the full edition and mirror it. The regular curator and scheduled sync call this same exporter. It checks the source checkpoint, publishes only complete editions, and rebuilds when the source generation, renderer, compiler or plan changes. Exported bookmarks live in Topics. The source generation and incremental baseline remain untouched.
+
 ## Documentation structure
 
 The curator chooses meaningful topics from the evidence. Typical paths include:
