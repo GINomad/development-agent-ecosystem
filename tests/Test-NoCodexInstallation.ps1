@@ -21,7 +21,7 @@ $config.knowledge.technicalRoot=Join-Path $OutputRoot 'knowledge\global'
 foreach($project in @($config.projects)){$project.domainKnowledgeRoot=Join-Path $OutputRoot ('knowledge\projects\'+[string]$project.id)}
 Write-Utf8NoBom -Path $testConfigPath -Content (($config|ConvertTo-Json -Depth 100)+[Environment]::NewLine)
 
-$result=& (Join-Path $root 'scripts\Install-AgentEcosystem.ps1') -ConfigPath $testConfigPath -CodexHome $testCodexHome -ValidationOutputRoot (Join-Path $OutputRoot 'validation') -SkipPlugin -SkipObsidian
+$result=& (Join-Path $root 'scripts\Install-AgentEcosystem.ps1') -ConfigPath $testConfigPath -CodexHome $testCodexHome -ValidationOutputRoot (Join-Path $OutputRoot 'validation') -SkipPlugin -SkipObsidian -SkipDashboard
 if(-not [bool]$result.Installed -or $result.AgentInstallRoot -or $result.Plugin -or @($result.RegisteredMcp).Count -or -not [bool]$result.Tests.Passed){throw 'No-Codex installation did not complete through its provider-aware validation path.'}
 if(Test-Path -LiteralPath $config.runtime.agentInstallRoot){throw 'No-Codex installation unexpectedly generated Codex agent definitions.'}
 

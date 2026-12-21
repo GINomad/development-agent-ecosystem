@@ -44,7 +44,7 @@ function SourceEnvelope($Source,$Data,[bool]$Truncated=$false) {
     @{source=$Source.path;revision=$Source.sha256;retrievedAtUtc=[DateTime]::UtcNow.ToString('o');truncated=$Truncated;data=$Data}
 }
 function Read-SessionKnowledge($Source) {
-    if((Get-KnowledgeProperty $Source 'provider' '') -ne 'obsidian'){throw 'Source revision changed. Renew the session for Obsidian.'}
+    if((Get-KnowledgeProperty $Source 'provider' '') -notin @('obsidian','folders')){throw 'Source revision changed. Renew the session for the selected knowledge library.'}
     Read-McpCardText $Source.path $Source.sha256 $Source.contentOffset $Source.contentLength
 }
 function Get-SourcePage($Kind,$Arguments) {
@@ -103,6 +103,8 @@ function Read-SourcePage($Kind,$Arguments) {
         $data.knowledge=@{}
         foreach ($field in @('knowledgeId','projectId','title','description','applicability','category','tags','status','version','updatedAtUtc','sourceBindings','revalidation','classificationSource','chatEvidence')) { $data.knowledge[$field]=Get-KnowledgeProperty $record $field }
         if ($source.PSObject.Properties['obsidianUri']) { $data.knowledge.obsidianUri=[string]$source.obsidianUri }
+        if ($source.PSObject.Properties['sourceUri']) { $data.knowledge.sourceUri=[string]$source.sourceUri }
+        $data.knowledge.storageMode=$source.provider
         $data.knowledge.freshness=$source.freshness; $data.knowledge.provenance=@($source.provenance)
         $data.knowledge.updatedAtUtc=ConvertTo-KnowledgeTimestamp $record.updatedAtUtc
     }
@@ -152,6 +154,7 @@ function ToolResult($Name,$ToolArguments) {
  if($Name -in @('read_knowledge','read_skill')){
     $kind=if($Name -eq 'read_skill'){'skill'}else{'knowledge'}
     $readDetail='Content read through the task-bound MCP server.'
+    if ($kind -eq 'knowledge' -and $value.data.ContainsKey('knowledge') -and $value.data.knowledge.storageMode -eq 'folders') { $readDetail='MCP read from a hash-verified local Markdown file.' }
     if ($kind -eq 'knowledge' -and $value.data.ContainsKey('knowledge') -and $value.data.knowledge.ContainsKey('obsidianUri')) { $readDetail='MCP read from a hash-verified Obsidian note.' }
     try{& (Join-Path $PSScriptRoot 'Write-KnowledgeAccessMetric.ps1') -TaskRoot $taskRoot -TaskId ([string]$session.taskId) -AttemptId ([string]$session.attemptId) -RunId ([string]$session.runId) -LeaseId ([string]$session.leaseId) -AgentId ([string]$session.agentId) -SourceKind $kind -AccessMode read -SourceId ([string]$value.data.id) -SourceLocation ([string]$value.source) -SourceRevision ([string]$value.revision) -DurationMs $started.ElapsedMilliseconds -EvidenceKind observed -Detail $readDetail -LockTimeoutSeconds 1|Out-Null}catch{Write-Verbose 'Knowledge usage metric could not be persisted; MCP call metrics remain authoritative.'}
  }

@@ -1,6 +1,6 @@
 [CmdletBinding(SupportsShouldProcess)]
 param(
-    [Parameter(Mandatory)][ValidateSet('codex','copilot','claude')][string] $Provider,
+    [Parameter(Mandatory)][ValidateSet('codex','copilot','claude','gemini')][string] $Provider,
     [string] $DestinationRoot,
     [switch] $Preview,
     [string] $ConfigPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'config\agents.json'),
@@ -17,6 +17,7 @@ if(-not $DestinationRoot){
         'codex'{Get-DefaultCodexHome -Override $CodexHome}
         'copilot'{Join-Path ([string]$env:USERPROFILE) '.copilot'}
         'claude'{Join-Path ([string]$env:USERPROFILE) '.claude'}
+        'gemini'{Join-Path ([string]$env:USERPROFILE) '.gemini'}
     }
 }
 $DestinationRoot=[IO.Path]::GetFullPath($DestinationRoot)
@@ -77,6 +78,20 @@ switch($Provider){
             Write-ManagedText -Path $target -Content $content
         }
         foreach($skill in @($portableSkills)+@('analyze-requirements')){Copy-ManagedTree -Source (Join-Path $root ('plugins\development-agent-ecosystem\skills\'+$skill)) -Destination (Join-Path $DestinationRoot ('skills\'+$skill))}
+    }
+    'gemini'{
+        foreach($skill in $portableSkills){
+            Copy-ManagedTree -Source (Join-Path $root ('.github/skills/'+$skill)) -Destination (Join-Path $DestinationRoot ('skills/'+$skill))
+        }
+        # Standalone roles are skills here. Do not edit the user's GEMINI.md or invent MCP access.
+        foreach($file in Get-ChildItem (Join-Path $root '.github/agents') -Filter '*.agent.md' -File){
+            $name=$file.Name -replace '\.agent\.md$',''
+            $body=[IO.File]::ReadAllText($file.FullName) -replace '(?s)^---\r?\n.*?\r?\n---\r?\n',''
+            $body=$body.Replace('standalone GitHub Copilot agent-only mode in VS Code','standalone Gemini CLI skill mode')
+            $text=@('---',("name: "+$name),("description: Use the "+($name.Replace('-',' '))+" role when requested in a standalone development conversation."),'---','',
+                'Use the current Gemini CLI tools and repository permissions. Ask for missing context. Never claim access to managed automation, private knowledge or an unavailable tool.','',$body) -join [Environment]::NewLine
+            Write-ManagedText -Path (Join-Path $DestinationRoot ('skills/'+$name+'/SKILL.md')) -Content $text
+        }
     }
     'copilot'{
         Copy-ManagedTree -Source (Join-Path $root '.github\agents') -Destination (Join-Path $DestinationRoot 'agents')

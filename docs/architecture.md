@@ -1,5 +1,28 @@
 # Architecture and responsibilities
 
+## Starting a task and finding knowledge
+
+```mermaid
+flowchart TD
+  A[Message] --> B{Work request?}
+  B -->|Question| C[Search published knowledge over MCP]
+  C --> D{Configured library}
+  D --> E[Obsidian]
+  D --> F[Local Markdown folders]
+  B -->|Task| G[Current instruction, then project preference, then default]
+  G --> H{Chosen mode}
+  H -->|Ask| I[Offer both options]
+  I --> H
+  H -->|Chat| J[Work in this conversation]
+  H -->|Ecosystem| K[Resume existing task or join queue]
+  K --> L[Five parallel tasks by default]
+  L --> M[Review and permitted delivery]
+  M --> N[Watch exact branch and commit on configured CI]
+  O[Git host] --> P[Independent assigned review monitor]
+```
+
+See [CI and review adapters](monitor-adapters.md) for the API contracts.
+
 The editable vector overview is available below and as a standalone file: [ecosystem-architecture.svg](assets/ecosystem-architecture.svg).
 
 ![Development Agent Ecosystem architecture](assets/ecosystem-architecture.svg)

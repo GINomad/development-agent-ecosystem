@@ -18,3 +18,13 @@
 
 # Local health validation artifacts contain runtime state and never form source.
 /.health-validation-*/
+
+# Private sources and skills belong in the local project library.
+/knowledge/managed/ps-excel-agent/
+**/skills/ps-excel-*/
+**/skills/ps-integration-*/
+**/skills/strive-*/
+**/skills/planning-space-*/
+**/skills/lss-*/
+**/skills/verify-insurance-*/
+**/skills/verify-loan-*/

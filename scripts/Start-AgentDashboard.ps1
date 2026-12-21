@@ -427,7 +427,9 @@ try {
                     continue
                 }
                 if ($request.HttpMethod -eq 'GET' -and $path -eq '/api/obsidian') {
-                    $vaultInfo=& (Join-Path $PSScriptRoot 'Get-ObsidianStatus.ps1') -StateRoot $stateRoot
+                    $vaultInfo=& (Join-Path $PSScriptRoot 'Get-ObsidianStatus.ps1') -StateRoot $stateRoot -StorageMode $config.knowledge.storageMode
+                    if($vaultInfo -is [Collections.IDictionary]){$vaultInfo.storageMode=$config.knowledge.storageMode}
+                    else{$vaultInfo|Add-Member -NotePropertyName storageMode -NotePropertyValue $config.knowledge.storageMode}
                     Send-Json -Response $response -Value $vaultInfo
                     continue
                 }

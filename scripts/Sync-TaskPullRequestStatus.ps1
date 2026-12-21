@@ -22,7 +22,7 @@ function ConvertTo-PullRequestList {
 $config = Get-EcosystemConfig -ConfigPath $ConfigPath -CodexHome $CodexHome
 if (-not [bool]$config.pipeline.pullRequests.enabled) { return [pscustomobject]@{ Status='disabled'; TaskId=$TaskId } }
 $repository = @($config.repositories | Where-Object { [string]$_.id -eq $RepositoryId -and [bool]$_.enabled }) | Select-Object -First 1
-if (-not $repository -or [string]$repository.provider -ne 'azure-devops') { throw "Enabled Azure repository '$RepositoryId' was not found." }
+if (-not $repository -or $repository.provider -notin @('azure-devops','github','gitlab','json-feed')) { throw "Enabled remote repository '$RepositoryId' was not found." }
 $taskRoot = Join-Path (Get-EcosystemStateRoot -Config $config -CodexHome $CodexHome) "tasks\$TaskId"
 $taskPath = Join-Path $taskRoot 'task.json'
 $task = Read-TaskStateWithRetry -Path $taskPath -MissingMessage "Task '$TaskId' was not found."
@@ -79,6 +79,30 @@ if ($PullRequestsJsonPath) {
     $parsedPullRequests = Get-Content -LiteralPath $PullRequestsJsonPath -Raw -Encoding UTF8 | ConvertFrom-Json
     $pullRequests = @(ConvertTo-PullRequestList -Value $parsedPullRequests)
 }
+elseif($repository.provider -ne 'azure-devops'){
+    $adapterRoot=Join-Path (Split-Path -Parent $PSScriptRoot) 'plugins/development-agent-ecosystem/skills/azure-pr-review-monitor/scripts'
+    . (Join-Path $adapterRoot 'agent_config.ps1')
+    . (Join-Path $adapterRoot 'providers/provider_dispatch.ps1')
+    $profile=Get-AgentCredentialProfile -Config $config -Repository $repository
+    $short=$sourceRef.Substring(11)
+    $expected=if($pipeline){$pipeline.commit}elseif($delivery){$delivery.commit}else{throw 'Missing delivery revision.'}
+    if($repository.provider -eq 'github'){
+        $descriptor=Get-RepositoryDescriptor -Url $repository.url
+        $list=Invoke-GitHubJson -Profile $profile -Arguments @('pr','list','--repo',(Get-GitHubRepositorySpec $descriptor),'--state','all','--head',$short,'--limit','100','--json','number,title,state,url,headRefName,headRefOid,isCrossRepository,createdAt')
+        $rows=@(foreach($row in $list){
+            if($row.isCrossRepository){continue}
+            [pscustomobject]@{sourceBranch=$row.headRefName;sourceCommit=$row.headRefOid;id=$row.number;title=$row.title;url=$row.url;status=$row.state;createdAtUtc=$row.createdAt}
+        })
+    }else{
+        $rows=@(Get-ReviewAdapterPage $repository $profile 1 0 $short)
+    }
+    $pullRequests=@(foreach($row in $rows){
+        if($row.sourceBranch -cne $short -or $row.sourceCommit -ine $expected -or ($row.PSObject.Properties['fork'] -and $row.fork)){continue}
+        if(([uri]$row.url).Scheme -ne 'https' -or ([uri]$row.url).Authority -ine ([uri]$repository.url).Authority -or ([uri]$row.url).UserInfo){throw 'Invalid pull request link.'}
+        $state=switch($row.status){'open'{'active'} 'merged'{'completed'} 'closed'{'abandoned'} default{throw 'Unknown pull request state.'}}
+        [pscustomobject]@{sourceRefName=$sourceRef;pullRequestId=[int]$row.id;status=$state;title=$row.title;url=$row.url;creationDate=$row.createdAtUtc}
+    })
+}
 else {
     $credential = @($config.credentialProfiles | Where-Object { [string]$_.id -eq [string]$repository.credentialProfile }) | Select-Object -First 1
     $azPath = [string]$credential.cliPath
@@ -114,7 +138,7 @@ $result = [ordered]@{
 $resultPath = Join-Path $taskRoot 'pull-request-status.json'
 $previousStatus = $null
 if (Test-Path -LiteralPath $resultPath -PathType Leaf) { try { $previousStatus = [string](Get-Content -LiteralPath $resultPath -Raw -Encoding UTF8 | ConvertFrom-Json).status } catch {} }
-# The Azure call may outlive the task run. Never hold the task lock across
+# The remote call may outlive the task run. Never hold the task lock across
 # network I/O or role dispatch. Check the same snapshot inside each mutation.
 $published = Invoke-EcosystemFileLock -LockPath (Join-Path $taskRoot 'task-state.lock') -TimeoutSeconds 30 -Action {
     $current = Read-TaskStateWithRetry -Path $taskPath
@@ -128,7 +152,7 @@ if ($previousStatus -ne $status) {
 }
 
 if ($status -in @($config.pipeline.pullRequests.completedStatuses)) {
-    $reason = "Azure pull request $($result.pullRequestId) completed for $branch."
+    $reason = "Remote pull request $($result.pullRequestId) completed for $branch."
     $closure = & (Join-Path $PSScriptRoot 'Request-TaskClosure.ps1') -TaskId $TaskId -Reason $reason -Kind pr-completed -ExpectedTaskState $task -ConfigPath $ConfigPath -CodexHome $CodexHome
     if ($closure.Status -eq 'task-changed') { return $closure }
     if (-not $DoNotStartKnowledgeUpdate) {

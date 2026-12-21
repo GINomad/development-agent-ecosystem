@@ -38,8 +38,8 @@
         "required": ["id", "provider", "mode"],
         "properties": {
           "id": { "type": "string", "minLength": 1 },
-          "provider": { "enum": ["azure-devops", "github"] },
-          "mode": { "enum": ["azure-cli", "gh-cli", "environment"] },
+          "provider": { "enum": ["azure-devops", "github", "gitlab", "json-feed"] },
+          "mode": { "enum": ["azure-cli", "gh-cli", "environment", "none"] },
           "cliPath": { "type": "string" },
           "environmentVariable": { "type": "string" }
         }
@@ -53,7 +53,8 @@
         "properties": {
           "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
           "enabled": { "type": "boolean" },
-          "provider": { "enum": ["azure-devops", "github"] },
+          "provider": { "enum": ["azure-devops", "github", "gitlab", "json-feed"] },
+          "reviewApiUrl": { "type": "string" },
           "url": { "type": "string", "format": "uri" },
           "reviewer": { "type": "string", "minLength": 1 },
           "credentialProfile": { "type": "string", "minLength": 1 },

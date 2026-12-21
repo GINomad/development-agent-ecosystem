@@ -5,7 +5,7 @@ param(
     [Parameter(Mandatory)][string] $RepositoryName,
     [Parameter(Mandatory)][int] $PullRequestId,
     [Parameter(Mandatory)][string] $SourceCommit,
-    [ValidateSet('azure-devops','github')][string] $Provider = 'azure-devops',
+    [ValidateSet('azure-devops','github','gitlab','json-feed')][string] $Provider = 'azure-devops',
     [string] $RepositoryConfigId,
     [string] $RepositoryUrl,
     [string] $PullRequestUrl,

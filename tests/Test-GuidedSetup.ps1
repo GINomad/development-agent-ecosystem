@@ -6,10 +6,32 @@ $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $run=Join-Path $OutputRoot ('first-project-'+[guid]::NewGuid().ToString('N').Substring(0,8))
 [void][IO.Directory]::CreateDirectory($run)
+# The Windows Git hooks run under Windows PowerShell, not the current pwsh process.
+if($IsWindows){
+    $fixture=Join-Path $run 'privacy'
+    git init --quiet $fixture
+    if($LASTEXITCODE){throw 'Cannot prepare the local publication test.'}
+    $tools=Join-Path $fixture 'scripts'
+    [void][IO.Directory]::CreateDirectory($tools)
+    $boundary=Join-Path $tools 'Test-PublicationBoundary.ps1'
+    Copy-Item -LiteralPath (Join-Path $root 'scripts/Test-PublicationBoundary.ps1') -Destination $boundary
+    $windowsShell=Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
+    & $windowsShell -NoProfile -ExecutionPolicy Bypass -File $boundary | Out-Null
+    if($LASTEXITCODE){throw 'The Git hook rejected a clean index.'}
+    $private=Join-Path $fixture 'knowledge/managed/projects/sample'
+    [void][IO.Directory]::CreateDirectory($private)
+    [IO.File]::WriteAllText((Join-Path $private 'SKILL.md'),'synthetic')
+    git -C $fixture add --force -- knowledge/managed/projects/sample/SKILL.md
+    if($LASTEXITCODE){throw 'Cannot stage the publication fixture.'}
+    $rejected=@(& $windowsShell -NoProfile -ExecutionPolicy Bypass -File $boundary 2>&1)
+    if(-not $LASTEXITCODE -or ($rejected -join ' ') -notmatch 'private project/runtime'){throw 'Git hook failed to reject a private skill.'}
+}
 $path=Join-Path $run 'instance.json'
 $homePath=Join-Path $run 'profile'
 $config=Get-Content (Join-Path $root 'config/agents.json') -Raw|ConvertFrom-Json
 $config.runtime.stateRoot=Join-Path $run 'state'
+if($config.workflow.workspaceScheduling.maxActiveTasks -ne 5 -or $config.knowledge.storageMode -ne 'obsidian'){throw 'Unexpected setup defaults.'}
+$config.knowledge.storageMode='folders'
 $config.knowledge.wiki.enabled=$false
 $config.review.monitorEnabled=$false
 $config.knowledge.seedSources=@()
@@ -46,7 +68,25 @@ $null=& (Join-Path $root 'scripts/Import-InitialKnowledge.ps1') @inputs -Project
 $null=& (Join-Path $root 'scripts/Update-KnowledgeCatalog.ps1') @inputs
 $map=& (Join-Path $root 'scripts/Invoke-EcosystemChat.ps1') -Tool get_overview -ConfigPath $path|ConvertFrom-Json
 if('library' -notin $map.projects.projectId -or 'planning-space' -in $map.projects.projectId){throw 'New project mapped to a template project.'}
-foreach($provider in 'claude','copilot','codex'){
+if($map.storageMode -ne 'folders' -or (Test-Path (Join-Path $config.runtime.stateRoot 'obsidian'))){throw 'Folder mode used the wrong store.'}
+$route=Join-Path $root 'scripts/Set-ChatExecutionMode.ps1'
+if((& $route @inputs).Mode -ne 'ask'){throw 'Missing first-run question.'}
+$null=& $route @inputs -Mode ecosystem
+$null=& $route @inputs -ProjectId library -Mode chat
+if((& $route @inputs -ProjectId library).Mode -ne 'chat' -or (& $route @inputs).Mode -ne 'ecosystem'){throw 'Unexpected routing precedence.'}
+if((& $route @inputs -ProjectId library -Mode inherit).Mode -ne 'ecosystem'){throw 'Failed to reset preference.'}
+$null=& $route @inputs -Mode ask
+$installer=Join-Path $root 'scripts/Install-ChatRouting.ps1'
+$null=& $installer @inputs
+if(-not (& $installer @inputs).Current){throw 'Chat routing not idempotent.'}
+# Exercise the exact comparison used by setup without touching operator remotes.
+$plain=Get-SetupRemoteIdentity -Url 'https://example.test/team/app'
+if((Get-SetupRemoteIdentity -Url 'https://user@example.test/team/app.git') -cne $plain -or
+   (Get-SetupRemoteIdentity -Url 'https://example.test/team/other') -ceq $plain -or
+   (Get-SetupRemoteIdentity -Url 'https://example.test:9443/team/app') -ceq $plain){throw 'Remote identity mismatch.'}
+$preview=& (Join-Path $root 'scripts/Initialize-SetupEnvironment.ps1') -Client gemini -Standalone
+if($preview.Client -ne 'gemini' -or 'gemini' -notin $preview.Packages.Executable -or 'codex' -in $preview.Packages.Executable){throw 'Incorrect host dependency selection.'}
+foreach($provider in 'claude','copilot','codex','gemini'){
     $destination=Join-Path $run $provider
     $install=Join-Path $root 'scripts/Install-ChatOnlyAgents.ps1'
     $preview=& $install @inputs -Provider $provider -DestinationRoot $destination -Preview

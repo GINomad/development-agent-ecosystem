@@ -1,12 +1,15 @@
 #Requires -Version 7.0
 [CmdletBinding()]
-param([string]$OutputRoot=(Join-Path ([IO.Path]::GetTempPath()) ('obsidian-catalog-'+[guid]::NewGuid().ToString('N'))))
+param([string]$OutputRoot=(Join-Path ([IO.Path]::GetTempPath()) ('obsidian-catalog-'+[guid]::NewGuid().ToString('N'))),
+    [ValidateSet('folders','obsidian')][string]$StorageMode='obsidian')
 $OutputRoot=Join-Path $OutputRoot ('vault-'+[guid]::NewGuid().ToString('N').Substring(0,8))
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $config=Get-Content (Join-Path $root 'config/agents.json') -Raw|ConvertFrom-Json -Depth 100
 $config.runtime.stateRoot=Join-Path $OutputRoot 'state'
+$config.knowledge.storageMode=$StorageMode
+$area=if($StorageMode -eq 'folders'){'knowledge-files'}else{'obsidian'}
 $config.knowledge.wiki.outputRoot=Join-Path $OutputRoot 'wiki'
 $configPath=Join-Path $OutputRoot 'agents.json'
 [IO.Directory]::CreateDirectory($OutputRoot)|Out-Null
@@ -41,11 +44,11 @@ foreach($entry in @($entry1,$entry2)){
 Write-Json (Join-Path $state 'knowledge-catalog/index.json') @{schemaVersion='1.0';generatedAtUtc='2026-12-14T00:00:00Z';entries=@($entry1,$entry2);categories=@();tags=@();coverage=@{}}
 $result=& (Join-Path $root 'scripts/Export-ObsidianVault.ps1') -ConfigPath $configPath
 if($result.Status -ne 'published'){throw 'Catalog export did not publish.'}
-$published=Join-Path $state 'obsidian/Agent Knowledge/Published'
+$published=Join-Path $state "$area/Agent Knowledge/Published"
 $catalogOnly=Get-Content (Join-Path $published 'Catalog/kn-222222222222222222222222.md') -Raw
 if($catalogOnly -notmatch '## Tags\r?\n- pending\r?\n- second' -or $catalogOnly.Contains('System.Object[]')){throw 'Multiple tags must export as separate Markdown list items.'}
 if($catalogOnly -notmatch 'Full knowledge' -or $catalogOnly -notmatch 'proposed / unreviewed' -or $catalogOnly -notmatch 'src/two.cs'){throw 'Catalog-only knowledge was not exported with status, content and provenance.'}
-$metrics=Get-Content (Join-Path $state 'obsidian/metrics.json') -Raw|ConvertFrom-Json
+$metrics=Get-Content (Join-Path $state "$area/metrics.json") -Raw|ConvertFrom-Json
 if($metrics.status -ne 'published' -or $metrics.catalogEntries -ne 2 -or $metrics.catalogVerified -ne 1 -or $metrics.catalogSourceLinks -lt 2){throw 'Catalog metrics are incomplete.'}
 if((Get-Content (Join-Path $published 'Catalog.md') -Raw) -notmatch 'Catalog-only'){throw 'Catalog summary is incomplete.'}
 if((Get-Content (Join-Path $published 'Catalog.md') -Raw) -notmatch '\(Catalog/kn-222222222222222222222222\.md\)'){throw 'Catalog summary links must resolve from Published.'}
@@ -70,9 +73,9 @@ $blocked=$false
 try{Get-McpVaultSnapshot -Config $probeConfig|Out-Null}catch{$blocked=$_.Exception.Message -match 'revision changed'}
 if(-not $blocked){throw 'Changed manifest was trusted.'}
 & (Join-Path $root 'scripts/Export-ObsidianVault.ps1') -ConfigPath $configPath -IfChanged|Out-Null
-$publishedAtUtc=(Get-Content (Join-Path $state 'obsidian/metrics.json') -Raw|ConvertFrom-Json).publishedAtUtc
+$publishedAtUtc=(Get-Content (Join-Path $state "$area/metrics.json") -Raw|ConvertFrom-Json).publishedAtUtc
 $current=& (Join-Path $root 'scripts/Export-ObsidianVault.ps1') -ConfigPath $configPath -IfChanged
-$checked=Get-Content (Join-Path $state 'obsidian/metrics.json') -Raw|ConvertFrom-Json
+$checked=Get-Content (Join-Path $state "$area/metrics.json") -Raw|ConvertFrom-Json
 if($current.Status -ne 'current' -or -not $checked.checkedAtUtc -or $checked.publishedAtUtc -ne $publishedAtUtc -or $checked.successfulRuns -lt 2){throw 'Current check did not preserve publication metrics.'}
 $freshRoot=Join-Path $OutputRoot 'fresh'
 [IO.Directory]::CreateDirectory((Join-Path $freshRoot 'state'))|Out-Null
@@ -83,7 +86,7 @@ $freshConfig.knowledge.wiki.outputRoot=Join-Path $freshRoot 'no-wiki'
 $freshConfigPath=Join-Path $freshRoot 'agents.json'
 [IO.File]::WriteAllText($freshConfigPath,($freshConfig|ConvertTo-Json -Depth 100),[Text.UTF8Encoding]::new($false))
 $catalogOnly=& (Join-Path $root 'scripts/Export-ObsidianVault.ps1') -ConfigPath $freshConfigPath -IfChanged
-if($catalogOnly.Status -ne 'published' -or -not (Test-Path -LiteralPath (Join-Path $freshRoot 'state/obsidian/Agent Knowledge/Published/Catalog/kn-222222222222222222222222.md'))){throw 'Catalog-only first installation did not export knowledge.'}
+if($catalogOnly.Status -ne 'published' -or -not (Test-Path -LiteralPath (Join-Path $freshRoot "state/$area/Agent Knowledge/Published/Catalog/kn-222222222222222222222222.md"))){throw 'Catalog-only first installation did not export knowledge.'}
 # A historical bookmark targets a chapter only while the chapter is published.
 $page.sources=@($source)
 Write-Json $pagePath $page
@@ -105,6 +108,11 @@ $export=Join-Path $root 'scripts/Export-ObsidianVault.ps1'
 $bookmark=Join-Path $published 'Topics/old.md'
 if((Get-Content $bookmark -Raw) -notmatch 'sample\.md#Earlier%20details\)'){throw 'Expected bookmark to current chapter.'}
 & (Join-Path $PSScriptRoot 'Test-ChatKnowledge.ps1') -ConfigPath $configPath -Published $published
+. (Join-Path $root 'scripts/PrReviewKnowledge.ps1')
+$probeConfig=Get-EcosystemConfig -ConfigPath $configPath
+$selection=Get-PrReviewKnowledge -Config $probeConfig -RepositoryId 'github-strive-lss-replit-v2'
+$proof=Read-PrReviewKnowledge $selection 'entry/kn-111111111111111111111111'
+if($proof.Source.kind -ne ('mcp-'+$StorageMode) -or ($StorageMode -eq 'folders' -and $proof.Source.sourceUri -notlike 'file:///*')){throw 'Wrong reviewer publication.'}
 $entry1.freshness='source-missing'
 Write-Json (Join-Path $state 'knowledge-catalog/index.json') @{schemaVersion='1.0';generatedAtUtc='2026-12-14T01:00:00Z';entries=@($entry1,$entry2);categories=@();tags=@();coverage=@{}}
 & $export -ConfigPath $configPath -IfChanged|Out-Null

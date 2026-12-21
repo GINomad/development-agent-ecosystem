@@ -6,11 +6,12 @@ param(
     [switch] $MigrateScheduledTasks,
     [switch] $SkipPlugin,
     [switch] $SkipObsidian,
+    [switch] $SkipDashboard,
     [switch] $ConfirmMcpRegistration,
     [switch] $EnableChatKnowledge,
     [switch] $InteractiveProviderSetup,
     [switch] $ChatOnly,
-    [ValidateSet('codex','copilot','claude')][string] $ChatProvider = 'codex',
+    [ValidateSet('codex','copilot','claude','gemini')][string] $ChatProvider = 'codex',
     [string] $ChatInstallRoot,
     [string] $ValidationOutputRoot
 )
@@ -25,7 +26,11 @@ if($ChatOnly){
     if($EnableChatKnowledge){throw 'Use the full installation for the published knowledge library.'}
     $parameters=@{Provider=$ChatProvider;ConfigPath=$ConfigPath;CodexHome=$CodexHome}
     if($ChatInstallRoot){$parameters.DestinationRoot=$ChatInstallRoot}
-    return & (Join-Path $PSScriptRoot 'Install-ChatOnlyAgents.ps1') @parameters
+    $standalone=& (Join-Path $PSScriptRoot 'Install-ChatOnlyAgents.ps1') @parameters
+    $check=& (Join-Path $PSScriptRoot 'Test-DeveloperSetup.ps1') -ChatOnly -ChatProvider $ChatProvider -ChatInstallRoot $ChatInstallRoot -ConfigPath $ConfigPath -CodexHome $CodexHome
+    $standalone|Add-Member -NotePropertyName Diagnostics -NotePropertyValue $check
+    $standalone|Add-Member -NotePropertyName Ready -NotePropertyValue $check.Passed
+    return $standalone
 }
 
 $pipelinePolicySetup = & (Join-Path $PSScriptRoot 'Get-PipelinePolicySetup.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome
@@ -97,9 +102,11 @@ if($codexSelected -or $EnableChatKnowledge){
 }
 $validationParameters=@{ConfigPath=$ConfigPath;CodexHome=$CodexHome}
 if($ValidationOutputRoot){$validationParameters.OutputRoot=$ValidationOutputRoot}
-$tests = @(& (Join-Path $PSScriptRoot 'Test-AgentEcosystem.ps1') @validationParameters)
+$tests = @(& (Join-Path $PSScriptRoot 'Invoke-SetupDiagnostics.ps1') @validationParameters -Regression)
 if ($tests.Count -ne 1 -or -not [bool]$tests[0].Passed) { throw 'Complete ecosystem validation did not return exactly one Passed=true result.' }
 $tests = $tests[0]
+$guards=& (Join-Path $PSScriptRoot 'Install-PublicationGuards.ps1')
+if(-not $guards.Enabled){throw 'Missing publication protection.'}
 
 $pluginResult = $null
 if ((-not $SkipPlugin -and $codexSelected) -or $EnableChatKnowledge) {
@@ -136,8 +143,12 @@ if($EnableChatKnowledge){
     if($registeredMcp.PSObject.Properties['servers']){$registeredMcp=$registeredMcp.servers}
     if(-not @($registeredMcp|Where-Object {$_.name -eq 'ecosystem-chat' -and $_.enabled}).Count){throw 'Missing chat registration.'}
 }
+$routing=$null
+if($codexSelected -or $EnableChatKnowledge){
+    $routing=& (Join-Path $PSScriptRoot 'Install-ChatRouting.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome
+}
 $obsidian = $null
-if (-not $SkipObsidian) {
+if (-not $SkipObsidian -and $config.knowledge.storageMode -eq 'obsidian') {
     $obsidian = & (Join-Path $PSScriptRoot 'Install-Obsidian.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome
 }
 $scheduleResult = $null
@@ -145,8 +156,32 @@ if ($MigrateScheduledTasks) {
     $scheduleResult = & (Join-Path $PSScriptRoot 'Install-EcosystemScheduledTasks.ps1') -Action Install -ConfigPath $ConfigPath -CodexHome $CodexHome
 }
 
+$dashboard=$null
+if(-not $SkipDashboard){
+    $dashboard=& (Join-Path $PSScriptRoot 'Confirm-SetupDashboard.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome -StartIfMissing
+}
+$selfTest=& (Join-Path $PSScriptRoot 'Invoke-SetupDiagnostics.ps1') @validationParameters
+$checks=@{ConfigPath=$ConfigPath;CodexHome=$CodexHome;CheckDashboard=(-not $SkipDashboard);CheckChatKnowledge=[bool]$EnableChatKnowledge
+    CheckSchedules=[bool]$MigrateScheduledTasks;CheckObsidian=($null -ne $obsidian);SkipPlugin=[bool]$SkipPlugin}
+$report=& (Join-Path $PSScriptRoot 'Test-DeveloperSetup.ps1') @checks
+if(-not $report.Passed){
+    $failed=@($report.Checks|Where-Object Status -eq 'FAIL'|ForEach-Object Check)
+    if('Published library' -in $failed){$catalog=& (Join-Path $PSScriptRoot 'Update-KnowledgeCatalog.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome}
+    if('Review Monitor' -in $failed -and $config.review.monitorEnabled){$review=& (Join-Path $PSScriptRoot 'Sync-ReviewMonitorConfig.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome}
+    if('Codex definitions' -in $failed -and $codexSelected){$agents=& (Join-Path $PSScriptRoot 'Sync-AgentDefinitions.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome -Install}
+    $report=& (Join-Path $PSScriptRoot 'Test-DeveloperSetup.ps1') @checks
+}
+$ready=$tests.Passed -and $tests.CleanedUp -and $selfTest.Passed -and $selfTest.CleanedUp -and $report.Passed
 [pscustomobject]@{
     Installed = $true
+    Ready = $ready
+    Message = if($ready){'Ready for use. Local diagnostics passed and test data was removed.'}else{'Setup requires attention. Review the failed checks before use.'}
+    Diagnostics = $report
+    Dashboard = $dashboard
+    PublicationGuards = $guards
+    SelfTest = $selfTest
+    StorageMode = $config.knowledge.storageMode
+    ChatRouting = $routing
     RepositoryRoot = $root
     AgentInstallRoot = $agents.OutputDirectory
     Knowledge = $knowledge

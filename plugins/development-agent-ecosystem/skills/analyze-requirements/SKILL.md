@@ -5,7 +5,9 @@ description: Analyze development requirements and assess whether an idea merits 
 
 # Analyze Requirements
 
-## Evidence from Obsidian
+## Evidence from Obsidian or local folders
+
+For `knowledge.storageMode=folders`, use the same read-only MCP protocol and version checks. Cite `knowledge.sourceUri` or the returned `sourceUri` for the published Markdown file. Skip Obsidian desktop links. The same access limits apply.
 
 In a managed analysis, start with `get_context_pack` on the role-scoped `ecosystem-read` MCP server. Use `list_knowledge` for the task project and relevant global standards. Search by business terms, category and tags. Follow `nextOffset`. Pass the exact returned `entry/kn-…` ID as `name` to `read_knowledge` and follow `nextLine` as needed. A project alias in the Wiki does not change task access.
 

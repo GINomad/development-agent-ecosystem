@@ -1,0 +1,3 @@
+#!/bin/sh
+# Reject private project material even when it was explicitly force-added.
+exec powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(git rev-parse --show-toplevel)/scripts/Test-PublicationBoundary.ps1"

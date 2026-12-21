@@ -462,7 +462,7 @@ Primary workspace: $([IO.Path]::GetFullPath($Workspace))
 Active working directory: $agentWorkingDirectory$(if ($ecosystemWorkingDirectorySelected) { ' (automatically selected for ecosystem maintenance)' } else { '' })
 All target workspaces: $($workspacePaths -join '; ')
 Repository config IDs: $($RepositoryIds -join ', ')
-Global coding standards (apply to every repository): use ecosystem-read MCP list_knowledge and read_knowledge for the published Obsidian standards. Never open shared knowledge files directly, including during recovery.
+Global coding standards (apply to every repository): use ecosystem-read MCP list_knowledge and read_knowledge for the published Obsidian or local folder standards. Never open shared knowledge files directly, including during recovery.
 Additional user instruction: $UserInstruction
 Execution mode: $executionMode ($workflowSandboxMode)
 Provider route: $($providerRoute.provider); $($providerRoute.tier) -> $($providerRoute.model) with $($providerRoute.reasoningEffort) reasoning (decision $($providerRoute.decisionId))

@@ -8,6 +8,25 @@ function Get-KnowledgeProperty($Object, [string] $Name, $Default = $null) {
     return $Default
 }
 
+function Get-KnowledgeStorage($Config,[string]$StateRoot) {
+    $mode=Get-KnowledgeProperty $Config.knowledge 'storageMode' 'obsidian'
+    if($mode -cnotin @('obsidian','folders')){throw 'Unsupported knowledge storage mode.'}
+    $area=if($mode -eq 'folders'){'knowledge-files'}else{'obsidian'}
+    $directory=Join-Path $StateRoot $area
+    [pscustomobject]@{storageMode=$mode;root=$directory;vault=(Join-Path $directory 'Agent Knowledge')}
+}
+
+function Set-PublishedKnowledgeLink($Card,$Storage,[string]$RelativePath,[switch]$RelativeOnly){
+    if($RelativePath -cnotmatch '^(Topics|Catalog)/[a-z0-9_-]+\.md$'){throw 'Invalid published note ID.'}
+    $path='Published/'+$RelativePath
+    if($Storage.storageMode -eq 'folders'){
+        $Card.sourceUri=if($RelativeOnly){$path}else{([uri][IO.Path]::GetFullPath((Join-Path $Storage.vault $path))).AbsoluteUri}
+    }else{
+        $Card.obsidianUri='obsidian://open?vault=Agent%20Knowledge&file='+[uri]::EscapeDataString($path)
+        $Card.sourceUri=$Card.obsidianUri
+    }
+}
+
 function Get-KnowledgeHash([string] $Text) {
     $hash = [Security.Cryptography.SHA256]::Create()
     try { return ([BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($Text)))).Replace('-', '').ToLowerInvariant() }

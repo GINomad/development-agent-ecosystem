@@ -1,7 +1,7 @@
 {
   "name": "development-agent-ecosystem",
-  "version": "0.2.10",
-  "description": "Evidence-first multi-agent workflow for requirements, knowledge, implementation, independent review verification, and Azure pipelines.",
+  "version": "0.2.11",
+  "description": "Evidence-first multi-agent workflow for requirements, knowledge, implementation, independent review verification, and CI/CD monitoring.",
   "author": {
     "name": "PlanningSpace Engineering"
   },

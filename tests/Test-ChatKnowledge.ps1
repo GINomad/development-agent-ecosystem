@@ -51,6 +51,11 @@ try{
     if($hit.status -ne 'proposed' -or $hit.projectId -ne 'lss'){throw 'Lost source status or scope.'}
     $read=@{name=$hit.name;projectId='lss'}
     $first=Invoke-ChatTest read_knowledge $read
+    foreach($card in @($first,$page)){
+        if($map.storageMode -eq 'folders'){
+            if($card.sourceUri -notlike 'file:*' -or $card.PSObject.Properties['obsidianUri'] -or -not (Test-Path -LiteralPath ([uri]$card.sourceUri).LocalPath)){throw 'Invalid local folder link.'}
+        }elseif($card.sourceUri -notlike 'obsidian://*' -or $card.obsidianUri -ne $card.sourceUri){throw 'Invalid Obsidian link.'}
+    }
     $more=$read+@{offset=$first.nextOffset}
     Invoke-ChatTest read_knowledge $more -Reject
     Invoke-ChatTest read_knowledge ($more+@{revision=('0'*64)}) -Reject

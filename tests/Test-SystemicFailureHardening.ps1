@@ -31,14 +31,14 @@ $githubPipelineConfigPath = Join-Path $OutputRoot 'github-pipeline-agents.json'
 $githubPipelineRejected = $false
 try { Get-EcosystemConfig -ConfigPath $githubPipelineConfigPath | Out-Null }
 catch { $githubPipelineRejected = $_.Exception.Message -match "Pipeline configuration for 'github-strive-lss-replit-v2' requires an azure-devops repository" }
-Assert-True $githubPipelineRejected 'Azure-only pipeline monitoring accepted a configured GitHub repository.'
+Assert-True $githubPipelineRejected 'A GitHub repository was accepted without explicit CI configuration.'
 $githubDeliveryRejected = $false
 try {
     & (Join-Path $root 'scripts\Invoke-ReviewedBranchDelivery.ps1') -TaskId ('github-delivery-' + [guid]::NewGuid().ToString('N')) -RepositoryId github-strive-lss-replit-v2 -PrepareOnly -ConfigPath $fixtureConfigPath | Out-Null
 }
 catch {
     $githubDeliveryRejected = $_.Exception.Message -match "Reviewed-branch delivery does not support provider 'github'" -and
-        $_.Exception.Message -match 'exact-SHA post-push monitoring is available only for Azure DevOps'
+        $_.Exception.Message -match 'without an exact-SHA post-push monitor'
 }
 Assert-True $githubDeliveryRejected 'GitHub delivery was not rejected before it could pass Azure-specific review or push processing.'
 $taskId = 'systemic-hardening-' + [guid]::NewGuid().ToString('N').Substring(0,12)

@@ -190,7 +190,7 @@
       <text x="135" y="1552" class="card-title">Clone + lease coordinator</text>
       <text x="135" y="1595" class="copy">Full clone per task/repository</text>
       <text x="135" y="1628" class="copy">One exact controller lease per task</text>
-      <text x="135" y="1659" class="small">2 active by default · durable FIFO</text>
+      <text x="135" y="1659" class="small">5 active by default · durable FIFO</text>
     </g>
     <g data-card="health">
       <rect x="620" y="1510" width="500" height="235" rx="26" fill="#173039" stroke="#4a8175" stroke-width="2"/>

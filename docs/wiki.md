@@ -1,5 +1,7 @@
 # Project Wiki
 
+Both `obsidian` and `folders` use the same host-supplied snapshot. The curator works from cited records, then publishes one guide per feature with form behavior, flow diagrams and evidence. Ordinary chats link to the current guide in the selected store.
+
 The Knowledge library has two complementary views. **Knowledge entries** shows original versioned evidence and its history. **Wiki documentation** brings that evidence together into pages for people: business capabilities, processes, architecture, decisions, standards, technical debt, and open questions.
 
 Open [Wiki](http://127.0.0.1:43127/wiki) from the dashboard or the Knowledge library. Choose a project, expand its topic tree, or search page titles, paths, and summaries. The selected document has a table of contents, readable tables, and diagrams where the sources establish relationships. The layout adapts to large screens and phones.

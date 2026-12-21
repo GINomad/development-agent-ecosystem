@@ -342,7 +342,13 @@ async function loadVaultStatus() {
     const data = await api('/api/obsidian');
     list.replaceChildren();
     const published = Boolean(data.publishedAtUtc);
-    for (const id of ['#obsidianHome', '#obsidianCatalog']) document.querySelector(id).classList.toggle('hidden', !published);
+    const folders = data.storageMode === 'folders';
+    const panel = document.querySelector('#obsidianWorkspace');
+    if (panel) {
+      panel.querySelector('h3').textContent = folders ? 'Local folders · Agent Knowledge' : 'Obsidian · Agent Knowledge';
+      panel.setAttribute('aria-label', folders ? 'Local folder sync' : 'Obsidian sync');
+    }
+    for (const id of ['#obsidianHome', '#obsidianCatalog']) document.querySelector(id).classList.toggle('hidden', !published || folders);
     status.textContent = 'All projects · ' + data.status + (published ? ' · checked ' + formatDate(data.checkedAtUtc) + ' · published ' + formatDate(data.publishedAtUtc) : '');
     if (published) {
       appendMetric(list, 'Catalog cards', formatCount(data.catalogEntries), formatCount(data.catalogVerified) + ' verified · ' + formatCount(data.catalogSourceLinks) + ' references');

@@ -97,6 +97,28 @@ foreach ($repository in $repositories) {
                 }
             }
         }
+        elseif ($repository.provider -eq 'gitlab') {
+            for($page=1;$page -le 50;$page++){
+                $notes=Invoke-ReviewAdapterRead $repository $profile "/merge_requests/$($pr.pullRequestId)/notes?per_page=100&page=$page"
+                foreach($note in $notes){
+                    if($note.system){continue}
+                    $records.Add([pscustomobject][ordered]@{
+                        kind='gitlab-note';id=[string]$note.id;author=[string]$note.author.username
+                        publishedAt=[string]$note.created_at;updatedAt=[string]$note.updated_at;filePath='';content=[string]$note.body
+                    })
+                }
+                if(@($notes).Count -lt 100){break}
+                if($page -eq 50){throw 'Incomplete GitLab comment history.'}
+            }
+        }
+        elseif ($repository.provider -eq 'json-feed') {
+            foreach($note in @($pr.comments)){
+                $records.Add([pscustomobject][ordered]@{
+                    kind='review-note';id=[string]$note.id;author=[string]$note.author
+                    publishedAt=[string]$note.createdAtUtc;updatedAt=[string]$note.updatedAtUtc;filePath='';content=[string]$note.body
+                })
+            }
+        }
         elseif ($repository.provider -eq 'github') {
             $descriptor = Get-RepositoryDescriptor -Url ([string]$repository.url)
             $spec = [string]$descriptor.fullName

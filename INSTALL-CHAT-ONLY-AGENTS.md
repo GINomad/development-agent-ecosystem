@@ -4,6 +4,10 @@ The standalone profile installs eight development agents, the portable engineeri
 
 Start with [the first-project tour](docs/getting-started.md) if you need help choosing a host or connecting existing repositories. For ordinary chat access to the published ecosystem library, scheduled reviews or Wiki generation choose [the full setup](SETUP_WITH_LLM.md). A standalone pack only installs files.
 
+## Gemini CLI
+
+Choose `-Provider gemini`. Installation puts 15 portable skills and eight standalone role instructions in `~/.gemini/skills/` as user skills. Existing `GEMINI.md` settings remain untouched. Review the [Gemini skill discovery rules](https://geminicli.com/docs/cli/using-agent-skills/). These instructions do not start scheduled jobs or supply managed agent credentials.
+
 ## File-based installation
 
 Preview the exact destinations first, then repeat without `-Preview`:
@@ -12,6 +16,7 @@ Preview the exact destinations first, then repeat without `-Preview`:
 .\scripts\Install-ChatOnlyAgents.ps1 -Provider codex -Preview
 .\scripts\Install-ChatOnlyAgents.ps1 -Provider copilot -Preview
 .\scripts\Install-ChatOnlyAgents.ps1 -Provider claude -Preview
+.\scripts\Install-ChatOnlyAgents.ps1 -Provider gemini -Preview
 ```
 
 Use `-DestinationRoot` for project scope. Without it, the script targets the current user's `.codex`, `.copilot`, or `.claude` directory. Existing identical files are preserved; a differing file is reported as a conflict and is never overwritten.

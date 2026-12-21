@@ -1,7 +1,7 @@
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$StateRoot)
+param([Parameter(Mandatory)][string]$StateRoot,[ValidateSet('folders','obsidian')][string]$StorageMode='obsidian')
 $ErrorActionPreference='Stop'
-$homeRoot=Join-Path $StateRoot 'obsidian'
+$homeRoot=Join-Path $StateRoot $(if($StorageMode -eq 'folders'){'knowledge-files'}else{'obsidian'})
 $settings=Join-Path $homeRoot 'enabled.json'
 $metricsPath=Join-Path $homeRoot 'metrics.json'
 try {

@@ -157,7 +157,7 @@
     },
     "workspaceScheduling": {
       "enabled": true,
-      "maxActiveTasks": 2,
+      "maxActiveTasks": 5,
       "queueWhenBusy": true,
       "lockTimeoutSeconds": 30,
       "leaseHeartbeatSeconds": 30,
@@ -928,6 +928,7 @@
     }
   ],
   "knowledge": {
+    "storageMode": "obsidian",
     "seedSources": [
       {
         "id": "ps-excel-agent-initial",
@@ -1355,7 +1356,7 @@
       "id": "pipeline_monitor",
       "provider": "claude",
       "name": "development_pipeline_monitor",
-      "description": "Exact-branch and exact-commit Azure pipeline monitor with guarded build queueing and failure-log extraction.",
+      "description": "Monitors exact branches and commits across CI/CD providers with guarded Azure build queueing and failure logs.",
       "responsibilities": [
         "Push only a clean reviewed task branch after passing independent exact-SHA review verification under configured authorization and monitor exact-commit builds.",
         "Queue only allowlisted build definitions, classify bounded failure logs, and route code or test remediation to Developer.",

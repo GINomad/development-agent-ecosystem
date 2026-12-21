@@ -1,5 +1,7 @@
 # Development Agent Ecosystem
 
+Use the [guided installer](SETUP_WITH_LLM.md) to choose Obsidian or local Markdown folders, configure [CI/CD and assigned reviews](docs/monitor-adapters.md), and check the first project. In a full Codex chat, paste a task URL or describe a problem to choose where to work. Say “always use this chat” or “always use the ecosystem” to save a preference.
+
 Start with the [illustrated first-project tour](docs/getting-started.md). Open this checkout in your assistant and ask it to follow [the guided installation prompt](SETUP_WITH_LLM.md). It will identify the host, ask for a project name and clone links, offer optional services, then verify the installation. For an existing installation, see [diagnostics and updates](docs/installation.md#verify-the-installation).
 
 Shared engineering/architecture skills and local-only project domain knowledge:
@@ -89,7 +91,7 @@ Start distinct work items from separate terminals, or create both from the dashb
 .\scripts\Start-DevelopmentWorkflow.ps1 -Mode manual -TaskSelector 1839567 -RepositoryId azure-planningspace-ps-excel-agent
 ```
 
-With the default capacity of two, both tasks are admitted. Additional tasks remain in the durable FIFO queue until a lease is released. Use the dashboard task selector to switch between them and verify each task's run ID, lease ID, clone path, branch, base SHA, status, agents, and timeline. Physical clone directory segments use Windows-safe keys; the task manifests and dashboard retain the full task and repository IDs. See the [parallel task runbook](docs/operations.md#parallel-task-runbook) for lifecycle and recovery details.
+The default capacity is five independent tasks. The sixth and later tasks remain in the durable FIFO queue until a lease is released. Use the dashboard task selector to switch between them and verify each task's run ID, lease ID, clone path, branch, base SHA, status, agents, and timeline. Physical clone directory segments use Windows-safe keys; the task manifests and dashboard retain the full task and repository IDs. See the [parallel task runbook](docs/operations.md#parallel-task-runbook) for lifecycle and recovery details.
 
 ## Common commands
 
