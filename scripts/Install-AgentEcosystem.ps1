@@ -150,7 +150,7 @@ if ((-not $SkipPlugin -and $codexSelected) -or ($EnableChatKnowledge -and -not $
         & $codexCliPath plugin marketplace add $root --json | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'Unable to add the local personal plugin marketplace.' }
     }
-    $pluginList = & $codexCliPath plugin list --json | ConvertFrom-Json
+    $pluginList = & $codexCliPath plugin list --marketplace personal --json | ConvertFrom-Json
     if($LASTEXITCODE){throw 'Unable to inspect installed plugins.'}
     $installedPlugin = @($pluginList.installed | Where-Object { $_.pluginId -eq 'development-agent-ecosystem@personal' }) | Select-Object -First 1
     $sourcePlugin = Get-Content -LiteralPath (Join-Path $root 'plugins/development-agent-ecosystem/.codex-plugin/plugin.json') -Raw | ConvertFrom-Json
@@ -160,7 +160,7 @@ if ((-not $SkipPlugin -and $codexSelected) -or ($EnableChatKnowledge -and -not $
     else {
         & $codexCliPath plugin add 'development-agent-ecosystem@personal' --json | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'Unable to install development-agent-ecosystem plugin.' }
-        $pluginResult=(& $codexCliPath plugin list --json | ConvertFrom-Json).installed | Where-Object pluginId -eq 'development-agent-ecosystem@personal' | Select-Object -First 1
+        $pluginResult=(& $codexCliPath plugin list --marketplace personal --json | ConvertFrom-Json).installed | Where-Object pluginId -eq 'development-agent-ecosystem@personal' | Select-Object -First 1
     }
     if(-not $pluginResult -or -not $pluginResult.enabled -or $pluginResult.version -ne $sourcePlugin.version){throw 'Expected enabled ecosystem plugin version is unavailable.'}
 }
