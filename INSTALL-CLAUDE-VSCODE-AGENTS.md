@@ -1,12 +1,14 @@
 # Install the standalone ecosystem agents in Claude Code for VS Code
 
+First confirm that the target is Claude Code in VS Code and that the developer wants a file-only installation. Explain the standalone limits. Ask for the project display name and credential-free clone links when project context is wanted and none exists. Confirm the grouping before creating any private notes. Use [the guided setup](SETUP_WITH_LLM.md) for a full runtime. With file-only permissions, finish by checking the written files against the source, the visible agent picker and a simple read-only question. Report any unverified capability.
+
 This file is an installer prompt for a restricted workstation where Claude Code is available only through VS Code and PowerShell scripts cannot run. It also provisions a private, project-isolated knowledge base under the user's Claude directory, outside every product repository.
 
 It installs an **agent-only compatibility profile**. It does not install or emulate the dashboard, the PowerShell trusted host, task ledgers, workspace leases, scheduled continuation, automatic recovery, automatic push, or pipeline queueing. Those features require the full ecosystem runtime.
 
 ## How to run this installer
 
-1. Clone or open the `claude` branch of this repository in VS Code.
+1. Clone or open the supplied checkout of this repository in VS Code.
 2. Open Claude Code in VS Code.
 3. Start a fresh Claude conversation from the repository root.
 4. Send this exact request:

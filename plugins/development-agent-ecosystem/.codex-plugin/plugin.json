@@ -1,6 +1,6 @@
 {
   "name": "development-agent-ecosystem",
-  "version": "0.2.9",
+  "version": "0.2.10",
   "description": "Evidence-first multi-agent workflow for requirements, knowledge, implementation, independent review verification, and Azure pipelines.",
   "author": {
     "name": "PlanningSpace Engineering"
@@ -26,10 +26,9 @@
       "Write"
     ],
     "defaultPrompt": [
-      "Analyze an assigned task without assumptions.",
-      "Implement only the approved task scope.",
-      "Review code with a complete coverage matrix and stable finding lifecycle.",
-      "Independently verify review claims before rework decisions or delivery."
+      "Which projects and feature guides can I explore? Show me the supporting sources.",
+      "Analyze an assigned task and identify any decisions needed before implementation.",
+      "Review the change and independently verify the findings before delivery."
     ]
   }
 }

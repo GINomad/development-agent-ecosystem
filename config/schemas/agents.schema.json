@@ -947,6 +947,10 @@
         "mcp"
       ],
       "properties": {
+        "monitorEnabled": {
+          "type": "boolean",
+          "description": "Enable scheduled PR discovery and reviews. Existing installations default to true."
+        },
         "excludeSelfAuthored": {
           "type": "boolean"
         },

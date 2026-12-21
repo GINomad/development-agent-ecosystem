@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="3400" height="2200" viewBox="0 0 3400 2200" role="img" aria-labelledby="title desc" text-rendering="geometricPrecision">
+<svg xmlns="http://www.w3.org/2000/svg" width="3400" height="2500" viewBox="0 0 3400 2500" role="img" aria-labelledby="title desc" text-rendering="geometricPrecision">
   <title id="title">Development Agent Ecosystem repository architecture</title>
-  <desc id="desc">Large-scale repository architecture showing canonical configuration, prompts and skills, runtime compilation, eight standard agents plus host-compatible profiles, separate Reviewer and Review Verifier roles, review coverage and lifecycle artifacts, isolated task clones, and external Azure state.</desc>
+  <desc id="desc">Large-scale repository architecture showing canonical configuration, prompts and skills, runtime compilation, eight workflow roles, a background Wiki Curator and host-compatible profiles, separate Reviewer and Review Verifier roles, review coverage and lifecycle artifacts, isolated task clones, and external Azure state.</desc>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#071019"/>
@@ -57,12 +57,12 @@
     </style>
   </defs>
 
-  <rect width="3400" height="2200" fill="url(#bg)"/>
+  <rect width="3400" height="2500" fill="url(#bg)"/>
   <circle cx="190" cy="100" r="430" fill="#38d8a2" opacity="0.052"/>
   <circle cx="3150" cy="120" r="520" fill="#7d94ff" opacity="0.06"/>
   <text x="90" y="100" class="lane">REPOSITORY COMPOSITION · COMPILED ROLES · RUNTIME STATE</text>
   <text x="90" y="180" class="title">Development Agent Ecosystem</text>
-  <text x="90" y="232" class="subtitle">One canonical JSON model compiles eight isolated roles and drives task-local artifacts, full repository clones, review verification, and Azure delivery.</text>
+  <text x="90" y="232" class="subtitle">Private settings connect project checkouts, eight task roles, a background Wiki Curator and optional PR monitoring.</text>
 
   <!-- Spacious lane backgrounds -->
   <rect x="55" y="300" width="665" height="1805" rx="34" fill="#0c1722" stroke="#243544" stroke-width="2"/>
@@ -71,7 +71,7 @@
   <rect x="2670" y="300" width="675" height="1805" rx="34" fill="#121526" stroke="#3b3753" stroke-width="2"/>
   <text x="95" y="355" class="lane">01 · REPOSITORY SOURCES</text>
   <text x="800" y="355" class="lane">02 · RUNTIME AND COMPILATION</text>
-  <text x="1590" y="355" class="lane">03 · EIGHT CUSTOM AGENTS</text>
+  <text x="1590" y="355" class="lane">03 · TASK WORKFLOW ROLES</text>
   <text x="2710" y="355" class="lane">04 · EXTERNAL AND LOCAL STATE</text>
 
   <!-- Repository sources -->
@@ -80,9 +80,9 @@
       <rect x="100" y="400" width="575" height="225" rx="25" fill="url(#source)" stroke="#34725f" stroke-width="2"/>
       <rect x="475" y="420" width="165" height="34" rx="11" class="extend"/>
       <text x="493" y="443" class="extend-text">+ REPOSITORIES</text>
-      <text x="145" y="470" class="mono">config/agents.json</text>
+      <text x="145" y="470" class="mono">config/agents.local.json</text>
       <text x="145" y="518" class="copy">Single canonical source of truth</text>
-      <text x="145" y="554" class="small">8 roles · execution modes · ownership</text>
+      <text x="145" y="554" class="small">8 task roles · 1 Wiki Curator</text>
       <text x="145" y="583" class="small">Clone capacity · health · delivery allowlists</text>
       <text x="145" y="612" class="small">Review coverage and exact verifier gate</text>
     </g>
@@ -138,7 +138,7 @@
       <text x="850" y="470" class="mono">AgentEcosystem.psm1</text>
       <text x="850" y="518" class="copy">Load · expand paths · validate semantics</text>
       <text x="850" y="554" class="small">Reject unsafe ownership, secrets, or missing files</text>
-      <text x="850" y="583" class="small">Require eight roles and ordered continuation</text>
+      <text x="850" y="583" class="small">Validate roles and ordered continuation</text>
       <text x="850" y="612" class="small">Enforce scheduler and delivery boundaries</text>
     </g>
     <g data-card="compile">
@@ -147,7 +147,7 @@
       <text x="1224" y="718" class="extend-text">+ COMPILE STEPS</text>
       <text x="850" y="745" class="mono">Sync-AgentDefinitions.ps1</text>
       <text x="850" y="793" class="copy">Compose canonical prompts and enabled skills</text>
-      <text x="850" y="829" class="small">8 standard custom-agent TOML definitions</text>
+      <text x="850" y="829" class="small">9 configured role definitions</text>
       <text x="850" y="858" class="small">8 host-compatible profiles when required</text>
       <text x="850" y="887" class="small">Generated files are derived, never canonical</text>
     </g>
@@ -256,7 +256,7 @@
     <g data-card="compiled-agents">
       <rect x="1600" y="1550" width="980" height="145" rx="25" fill="#192b47" stroke="#57759f" stroke-width="2"/>
       <text x="1645" y="1602" class="mono">${CODEX_HOME}/agents/*.toml</text>
-      <text x="1645" y="1642" class="copy">Eight standard + eight host-compatible definitions</text>
+      <text x="1645" y="1642" class="copy">Nine standard roles plus compatibility profiles</text>
       <text x="1645" y="1672" class="small">Canonical prompts, skills, sandbox, model route, and required artifacts</text>
     </g>
     <g data-card="task-artifacts">
@@ -283,7 +283,7 @@
       <rect x="2720" y="670" width="575" height="235" rx="25" fill="url(#external)" stroke="#6a5689" stroke-width="2"/>
       <text x="2765" y="725" class="card-title">Pull requests</text>
       <text x="2765" y="773" class="copy">Revisions · threads · task PR status</text>
-      <text x="2765" y="809" class="small">ps-excel-agent · ps-bicep · ps-app-delfi</text>
+      <text x="2765" y="809" class="small">One reference checkout per repository</text>
       <text x="2765" y="838" class="small">Per-PR fingerprints and review reports</text>
       <text x="2765" y="867" class="small">Publication remains approval-gated</text>
     </g>
@@ -366,4 +366,28 @@
   <line x1="3000" y1="2010" x2="3090" y2="2010" class="edge-violet"/>
   <text x="3110" y="2017" class="small">artifact or external adapter</text>
   <g id="mcp-resilience"><rect x="40" y="2092" width="620" height="62" rx="12" fill="#10263c" stroke="#4ea7d8"/><text x="60" y="2130" fill="#d9f2ff" font-size="20">config: role server/tool allowlist</text><path d="M660 2123H760" class="edge"/><rect x="760" y="2092" width="520" height="62" rx="12" fill="#10263c" stroke="#4ea7d8"/><text x="780" y="2130" fill="#d9f2ff" font-size="20">signed task/run/lease session</text><path d="M1280 2123H1380" class="edge"/><rect x="1380" y="2092" width="520" height="62" rx="12" fill="#10263c" stroke="#4ea7d8"/><text x="1400" y="2130" fill="#d9f2ff" font-size="20">local MCP + Azure adapter</text><path d="M1900 2123H2000" class="edge-dashed"/><rect x="2000" y="2092" width="450" height="62" rx="12" fill="#3c1d2a" stroke="#e8899a"/><text x="2020" y="2130" fill="#ffd8df" font-size="20">open → classic context</text><path d="M2450 2123H2550" class="edge"/><rect x="2550" y="2092" width="720" height="62" rx="12" fill="#153b2d" stroke="#7fd5a6"/><text x="2570" y="2130" fill="#d8ffe8" font-size="20">Health Check → half-open → canary → close</text></g>
+  <g id="knowledge-routes" transform="translate(0 2200)" font-family="Segoe UI, sans-serif">
+    <text x="90" y="36" font-size="27" font-weight="700" fill="#ecf6ff">What a full installation adds</text>
+    <g transform="translate(85 68)">
+      <rect width="1050" height="192" fill="#122538" stroke="#61e8ba" stroke-width="2" rx="18"/>
+      <text x="30" y="44" font-size="30" font-weight="700" fill="#61e8ba">User profile</text>
+      <text x="30" y="89" font-size="26" font-weight="400" fill="#deebf7">Install-ChatKnowledge.ps1</text>
+      <text x="30" y="128" font-size="26" font-weight="400" fill="#deebf7">AGENTS.md and chat MCP</text>
+      <text x="30" y="165" font-size="26" font-weight="400" fill="#deebf7">Read published notes</text>
+    </g>
+    <g transform="translate(1162 68)">
+      <rect width="1050" height="192" fill="#122538" stroke="#70caff" stroke-width="2" rx="18"/>
+      <text x="30" y="44" font-size="30" font-weight="700" fill="#70caff">Private configuration</text>
+      <text x="30" y="89" font-size="26" font-weight="400" fill="#deebf7">agents.local.json</text>
+      <text x="30" y="128" font-size="26" font-weight="400" fill="#deebf7">Project IDs and checkouts</text>
+      <text x="30" y="165" font-size="26" font-weight="400" fill="#deebf7">Domain skills stay local</text>
+    </g>
+    <g transform="translate(2238 68)">
+      <rect width="1050" height="192" fill="#122538" stroke="#b5a2ff" stroke-width="2" rx="18"/>
+      <text x="30" y="44" font-size="30" font-weight="700" fill="#b5a2ff">Optional services</text>
+      <text x="30" y="89" font-size="26" font-weight="400" fill="#deebf7">Wiki Curator and PR Monitor</text>
+      <text x="30" y="128" font-size="26" font-weight="400" fill="#deebf7">Role skills and MCP evidence</text>
+      <text x="30" y="165" font-size="26" font-weight="400" fill="#deebf7">Separate schedule switches</text>
+    </g>
+  </g>
 </svg>

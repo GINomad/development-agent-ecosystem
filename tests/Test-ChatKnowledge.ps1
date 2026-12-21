@@ -30,6 +30,9 @@ function Invoke-ChatTest([string]$Tool,$Data,[switch]$Reject){
     if(-not $Reject){$result.content[0].text|ConvertFrom-Json}
 }
 try{
+    # Codex probes discovery before falling back to initialize. A duplicate
+    # response here would be consumed as the initialize reply.
+    if((Invoke-ChatRpc 'server/discover' @{}).error.code -ne -32601){throw 'Discovery fallback failed.'}
     $init=Invoke-ChatRpc 'initialize' @{protocolVersion='2025-06-18'}
     if($init.result.serverInfo.name -ne 'ecosystem-chat'){throw 'Unexpected server.'}
     $process.StandardInput.WriteLine('{"jsonrpc":"2.0","method":"notifications/initialized"}')

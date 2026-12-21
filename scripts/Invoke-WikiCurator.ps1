@@ -98,11 +98,13 @@ try{
     $promptSha=Get-EcosystemFileSha256 -Path $rolePath
     $plannerPath=Join-Path $PSScriptRoot '../prompts/roles/wiki-feature-planner.md'
     $plannerPrompt=Get-Content -LiteralPath $plannerPath -Raw -Encoding UTF8
-    $requirementsSkillPath=Join-Path $PSScriptRoot '../plugins/development-agent-ecosystem/skills/analyze-requirements/SKILL.md'
-    if(-not(Test-Path -LiteralPath $requirementsSkillPath)){throw 'Wiki feature planning requires the pinned requirements-analysis skill.'}
-    $requirementsSkill=Get-Content -LiteralPath $requirementsSkillPath -Raw -Encoding UTF8
+    $sharedSkills=@(Get-McpSharedRoleSkills -Config $config -AgentId wiki_curator -CodexHome $CodexHome)
+    $analysis=@($sharedSkills|Where-Object Name -eq 'analyze-requirements')
+    if($analysis.Count -ne 1 -or 'keep-task-knowledge' -notin $sharedSkills.Name){throw 'Wiki requires analysis and knowledge skills.'}
+    $requirementsSkillPath=$analysis[0].Path
+    $requirementsSkill=$analysis[0].Text
     $plannerSha=Get-EcosystemFileSha256 -Path $plannerPath
-    $requirementsSkillSha=Get-EcosystemFileSha256 -Path $requirementsSkillPath
+    $requirementsSkillSha=$analysis[0].Sha256
     $cli=Resolve-CodexCliPath
     if(-not$cli){throw 'Codex CLI was not found.'}
     $sandbox=[string](Get-WikiProperty $policy 'windowsSandboxImplementation' 'configured')
@@ -200,7 +202,8 @@ try{
     $delta=if($baseline){Compare-WikiSourceCheckpoint $baseline.sources $sourceCheckpoint}else{$null}
     $incrementalPromptPath=Join-Path $PSScriptRoot '../prompts/roles/wiki-incremental-planner.md'
     $incrementalPrompt=Get-Content -LiteralPath $incrementalPromptPath -Raw -Encoding UTF8
-    $writerCacheContract=$promptSha+$model+$effort;$planningCacheContract=$plannerSha+$requirementsSkillSha+$model+$effort
+    $writerCacheContract=$promptSha+$model+$effort+($sharedSkills.Sha256 -join '')
+    $planningCacheContract=$plannerSha+$requirementsSkillSha+$model+$effort
     # Planning does not depend on the writer role.  Preserve an already chosen
     # namespace across every compatible resume, including a schema-3 snapshot
     # migrated from the historical composite contract.
@@ -219,6 +222,14 @@ try{
         # the user's interactive knowledge server, even on an incremental run.
         foreach($argument in @('--config','mcp_servers.ecosystem-chat.command="pwsh"','--config','mcp_servers.ecosystem-chat.enabled=false')){$wikiArguments.Add($argument)}
         $effectivePrompt=$prompt
+        if($phase -in @('feature-map','feature-page')){
+            $skillDir=Join-Path $working 'input/skills'
+            [IO.Directory]::CreateDirectory($skillDir)|Out-Null
+            foreach($skill in $sharedSkills){
+                [IO.File]::WriteAllBytes((Join-Path $skillDir ($skill.Name+'.md')),$skill.Bytes)
+            }
+            $effectivePrompt+="`nThe host supplied role skills in input/skills. Apply their background Wiki guidance to the supplied evidence only. Keep the current phase and output contract. Do not start tasks or make interactive MCP calls."
+        }
         if($useElevatedFallback){$effectivePrompt+="`n`nApproved OS-policy compatibility instructions:`n"+$compatibilityPrompt+"`nWiki scope remains documentation-only: read only supplied input evidence and write only this stage's output. Do not change knowledge records, products, ecosystem source, configuration, security controls, or unrelated files. External services and messages require separate authorization."}
         if($phase-eq'feature-map'){
             $effectivePrompt+="`n`nCURRENT EXECUTION PHASE: feature-map. The shared writer-role instructions for final pages and coverage apply only to feature-page, not to this internal mapping stage. Write and verify only output/notes.json, a valid JSON object of concise cited evidence notes, at most 64 KiB. Do not create output/pages or output/coverage.json in this phase. Read only this shard's manifest.entries and manifest.artifacts. The feature plan names the complete feature; IDs outside the current shard belong to other shards and must not be reported as unavailable, omitted, or unclassified. Preserve evidence states, chronology, contradictions, questions and exact citations in the notes. Finish only after output/notes.json exists and parses as JSON."

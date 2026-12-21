@@ -13,13 +13,15 @@ $testConfigPath=Join-Path $OutputRoot 'agents.json'
 $testCodexHome=Join-Path $OutputRoot 'empty-codex-home'
 $config=Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8|ConvertFrom-Json
 foreach($agent in @($config.agents)){$agent.provider='copilot'}
+$config.knowledge.wiki.enabled=$false
+$config.review.monitorEnabled=$false
 $config.runtime.stateRoot=Join-Path $OutputRoot 'state'
 $config.runtime.agentInstallRoot=Join-Path $OutputRoot 'must-not-be-created\agents'
 $config.knowledge.technicalRoot=Join-Path $OutputRoot 'knowledge\global'
 foreach($project in @($config.projects)){$project.domainKnowledgeRoot=Join-Path $OutputRoot ('knowledge\projects\'+[string]$project.id)}
 Write-Utf8NoBom -Path $testConfigPath -Content (($config|ConvertTo-Json -Depth 100)+[Environment]::NewLine)
 
-$result=& (Join-Path $root 'scripts\Install-AgentEcosystem.ps1') -ConfigPath $testConfigPath -CodexHome $testCodexHome -ValidationOutputRoot (Join-Path $OutputRoot 'validation') -SkipPlugin
+$result=& (Join-Path $root 'scripts\Install-AgentEcosystem.ps1') -ConfigPath $testConfigPath -CodexHome $testCodexHome -ValidationOutputRoot (Join-Path $OutputRoot 'validation') -SkipPlugin -SkipObsidian
 if(-not [bool]$result.Installed -or $result.AgentInstallRoot -or $result.Plugin -or @($result.RegisteredMcp).Count -or -not [bool]$result.Tests.Passed){throw 'No-Codex installation did not complete through its provider-aware validation path.'}
 if(Test-Path -LiteralPath $config.runtime.agentInstallRoot){throw 'No-Codex installation unexpectedly generated Codex agent definitions.'}
 

@@ -18,6 +18,9 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'AgentEcosystem.psm1') -Force
 $config = Get-EcosystemConfig -ConfigPath $ConfigPath -CodexHome $CodexHome
+if(-not $config.review.monitorEnabled -and $Mode -in @('Poll','Daily')){
+    return [pscustomobject]@{Status='disabled';Mode=$Mode;Reason='review.monitorEnabled'}
+}
 $stateRoot = Get-EcosystemStateRoot -Config $config -CodexHome $CodexHome
 $statusPath = Join-Path $stateRoot ('health\scheduled-review-' + $Mode.ToLowerInvariant() + '.json')
 $historyPath = Join-Path $stateRoot 'health\scheduled-review-history.jsonl'

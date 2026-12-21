@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1020" viewBox="0 0 1200 1020" role="img" aria-labelledby="title description">
+  <title id="title">Your first project</title>
+  <desc id="description">Choose a host and installation profile, connect the project's repositories, choose optional services and verify the result.</desc>
+  <style>text{font-family:"Segoe UI",Arial,sans-serif}.step{font-size:23px;font-weight:650}.heading{font-size:31px;font-weight:650;fill:#162f48}.sub{font-size:24px;font-weight:650}.copy{font-size:22px;fill:#243950}</style>
+  <rect width="1200" height="1020" rx="32" fill="#f9faf8"/>
+  <text x="60" y="74" font-size="46" font-weight="700" fill="#142b44">Your first project</text>
+  <text x="61" y="118" font-size="25" fill="#486070">From a repository link to a question you can verify</text>
+  <g transform="translate(0 161)">
+    <path d="M92 60V225" stroke="#abd3ce" stroke-width="4"/>
+    <circle cx="92" cy="38" r="31" fill="#14685f"/>
+    <text class="step" x="92" y="46" text-anchor="middle" fill="#ffffff">01</text>
+    <text class="heading" x="147" y="47">Choose your environment</text>
+    <g transform="translate(147 68)">
+      <rect width="484" height="126" rx="17" fill="#e1f3eb"/>
+      <text class="sub" x="23" y="36" fill="#095d4b">Complete workflow</text>
+      <text class="copy" x="23" y="73">Windows · PowerShell 7</text>
+      <text class="copy" x="23" y="103">Dashboard and services</text>
+    </g>
+    <g transform="translate(655 68)">
+      <rect width="484" height="126" rx="17" fill="#e7edf9"/>
+      <text class="sub" x="23" y="36" fill="#284d87">Standalone agents</text>
+      <text class="copy" x="23" y="73">Codex · Claude · Copilot</text>
+      <text class="copy" x="23" y="103">Terminal or editor setup</text>
+    </g>
+  </g>
+  <g transform="translate(0 365)">
+    <path d="M92 60V225" stroke="#abd3ce" stroke-width="4"/>
+    <circle cx="92" cy="38" r="31" fill="#14685f"/>
+    <text class="step" x="92" y="46" text-anchor="middle" fill="#ffffff">02</text>
+    <text class="heading" x="147" y="47">Connect a project</text>
+    <g transform="translate(147 68)">
+      <rect width="484" height="126" rx="17" fill="#e1f3eb"/>
+      <text class="sub" x="23" y="36" fill="#095d4b">Name the product</text>
+      <text class="copy" x="23" y="73">Give it one stable ID</text>
+      <text class="copy" x="23" y="103">Choose private storage</text>
+    </g>
+    <g transform="translate(655 68)">
+      <rect width="484" height="126" rx="17" fill="#e7edf9"/>
+      <text class="sub" x="23" y="36" fill="#284d87">Add repository links</text>
+      <text class="copy" x="23" y="73">Confirm owner and branch</text>
+      <text class="copy" x="23" y="103">Check access and location</text>
+    </g>
+  </g>
+  <g transform="translate(0 569)">
+    <path d="M92 60V225" stroke="#abd3ce" stroke-width="4"/>
+    <circle cx="92" cy="38" r="31" fill="#14685f"/>
+    <text class="step" x="92" y="46" text-anchor="middle" fill="#ffffff">03</text>
+    <text class="heading" x="147" y="47">Choose what runs</text>
+    <g transform="translate(147 68)">
+      <rect width="484" height="126" rx="17" fill="#e1f3eb"/>
+      <text class="sub" x="23" y="36" fill="#095d4b">Read knowledge</text>
+      <text class="copy" x="23" y="73">Ordinary chat and Obsidian</text>
+      <text class="copy" x="23" y="103">Choose each separately</text>
+    </g>
+    <g transform="translate(655 68)">
+      <rect width="484" height="126" rx="17" fill="#e7edf9"/>
+      <text class="sub" x="23" y="36" fill="#284d87">Schedule services</text>
+      <text class="copy" x="23" y="73">Wiki Curator · PR Monitor</text>
+      <text class="copy" x="23" y="103">Enable each independently</text>
+    </g>
+  </g>
+  <g transform="translate(0 773)">
+    <circle cx="92" cy="38" r="31" fill="#14685f"/>
+    <text class="step" x="92" y="46" text-anchor="middle" fill="#ffffff">04</text>
+    <text class="heading" x="147" y="47">Check the result</text>
+    <g transform="translate(147 68)">
+      <rect width="484" height="126" rx="17" fill="#e1f3eb"/>
+      <text class="sub" x="23" y="36" fill="#095d4b">Ask a feature question</text>
+      <text class="copy" x="23" y="73">Follow the Wiki guide</text>
+      <text class="copy" x="23" y="103">Check the source version</text>
+    </g>
+    <g transform="translate(655 68)">
+      <rect width="484" height="126" rx="17" fill="#e7edf9"/>
+      <text class="sub" x="23" y="36" fill="#284d87">Run diagnostics</text>
+      <text class="copy" x="23" y="73">Check each selected option</text>
+      <text class="copy" x="23" y="103">Keep a list of open items</text>
+    </g>
+  </g>
+</svg>

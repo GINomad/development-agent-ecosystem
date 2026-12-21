@@ -53,6 +53,11 @@ Set-StrictMode -Version Latest;$ErrorActionPreference='Stop'
 if($Arguments -notcontains 'mcp_servers.ecosystem-chat.enabled=false'){throw 'Interactive chat MCP was not disabled for the background Wiki run.'}
 function J($p,$v){[IO.Directory]::CreateDirectory((Split-Path -Parent $p))|Out-Null;[IO.File]::WriteAllText($p,(ConvertTo-Json -InputObject $v -Depth 80))}
 $m=Get-Content (Join-Path $WorkingDirectory 'input/manifest.json') -Raw|ConvertFrom-Json
+if($m.phase -eq 'feature-page'){
+    foreach($skill in 'analyze-requirements','keep-task-knowledge','architecture-and-pattern-selection'){
+        if(-not (Test-Path -LiteralPath (Join-Path $WorkingDirectory "input/skills/$skill.md"))){throw "Writer skill missing $skill"}
+    }
+}
 if($m.phase -eq 'feature-discovery' -or $m.phase -eq 'feature-page'){
     if($Prompt -notmatch 'Obsidian snapshot' -or $Prompt -notmatch 'Skip interactive MCP calls'){throw 'Wiki phase lost the host-supplied Obsidian boundary.'}
 }

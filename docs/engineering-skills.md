@@ -46,6 +46,12 @@ helper 5,000 times. Include the helper's own cost in the estimate. A per-item
 limit alone does not establish that the request fits its budget. Determine limits
 from the actual contract and measured capacity. Keep product values in local skills.
 
+## Chat discovery and background readers
+
+The plugin includes `find-project-knowledge`, `analyze-requirements` and `keep-task-knowledge` for ordinary project conversations. The chat server lists skills, roles and published topics. It does not export private skill text. The Wiki host supplies shared analysis, knowledge and architecture guidance. Review Monitor resolves the configured reviewer's shared skills and pairs them with Obsidian evidence scoped to each repository and commit. The installer checks the selected services separately.
+
+Keep project-specific instructions under the private project root. Only eligible task roles receive the skills for their assigned project. The common plugin, portable editor skills and cross-project background jobs must stay independent of these local instructions.
+
 ## Local domain layer
 
 Each configured project uses its domainKnowledgeRoot/skills/<skill-name>/SKILL.md.

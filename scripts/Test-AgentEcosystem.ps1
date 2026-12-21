@@ -37,6 +37,20 @@ function Add-Check {
     param([string] $Name, [string] $Detail)
     $checks.Add([pscustomobject]@{ Name=$Name; Status='passed'; Detail=$Detail })
 }
+# Validate the selected instance first. The regression scenarios below depend on
+# specific synthetic Azure IDs, projects and pipeline definitions in the example.
+# Never require an operator to add these fictional repositories to a real project.
+$instanceConfigPath=$ConfigPath
+$instanceConfig=$config
+$template=Join-Path $root 'config/agents.json'
+if($instanceConfigPath -ne $template){
+    $probe=& (Join-Path $root 'scripts/Test-McpServerHealth.ps1') -ConfigPath $instanceConfigPath -CodexHome $CodexHome
+    if(-not $probe.Healthy){throw 'Instance MCP probe failed.'}
+    $ConfigPath=Join-Path $OutputRoot 'regression-example.json'
+    Copy-Item -LiteralPath $template -Destination $ConfigPath
+    $config=Get-EcosystemConfig -ConfigPath $ConfigPath -CodexHome $CodexHome
+    Add-Check -Name 'instance-configuration' -Detail 'Selected configuration and local MCP probe passed. Synthetic scenarios use the tracked example.'
+}
 $atomicWriteFixture = Join-Path $OutputRoot ('atomic-write-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $atomicWriteFixture -Force | Out-Null
 if ($null -eq ('AtomicWriteTestHelper' -as [type])) {
@@ -2951,11 +2965,18 @@ Add-Check -Name 'skill-frontmatter' -Detail "$($skillFiles.Count) skills"
 $setupPromptPath = Join-Path $root 'SETUP_WITH_LLM.md'
 if (-not (Test-Path -LiteralPath $setupPromptPath -PathType Leaf)) { throw 'The interactive LLM setup prompt is missing.' }
 $setupPrompt = Get-Content -LiteralPath $setupPromptPath -Raw -Encoding UTF8
+foreach($setupStep in @('Host and target','What should we call','clone links','agents.local.json','-EnableChatKnowledge','Test-DeveloperSetup.ps1','Final diagnostic report')){
+    if(-not $setupPrompt.Contains($setupStep)){throw "Missing onboarding step $setupStep"}
+}
 foreach ($requiredSetupContract in @('Mandatory reading','Interview protocol','Projects and repositories: define a stable ecosystem project ID','Get-PipelinePolicySetup.ps1','disabled','observe-only','guarded-delivery','Never infer whether a definition is a build or deployment','Never ask the developer to paste passwords','az devops login','redacted summary','Start-DevelopmentWorkflow.ps1 -PrepareOnly','separate confirmation before running `scripts/Install-AgentEcosystem.ps1`')) {
     if ($setupPrompt -notmatch [regex]::Escape($requiredSetupContract)) { throw "The interactive LLM setup prompt is missing contract text: $requiredSetupContract" }
 }
 Add-Check -Name 'llm-guided-installation' -Detail 'The branch contains a provider-aware interactive setup interview with secret handling, preview, validation, prepare-only smoke, and separate installation approval'
 
+$regressionConfig=$config
+$regressionConfigPath=$ConfigPath
+$config=$instanceConfig
+$ConfigPath=$instanceConfigPath
 $agentOutput = Join-Path $OutputRoot 'agents'
 if($codexSelected){
     & (Join-Path $PSScriptRoot 'Sync-AgentDefinitions.ps1') -ConfigPath $ConfigPath -OutputDirectory $agentOutput -CodexHome $CodexHome | Out-Null
@@ -2988,6 +3009,8 @@ if($codexSelected){
     Add-Check -Name 'host-compatible-agent-compilation' -Detail 'Skipped Codex host-compatible profiles because no role is assigned to Codex'
 }
 
+$config=$regressionConfig
+$ConfigPath=$regressionConfigPath
 $planningSpaceProject = @($config.projects | Where-Object id -eq 'planning-space') | Select-Object -First 1
 $manifestPath = Join-Path (Resolve-EcosystemPath -Value ([string]$planningSpaceProject.domainKnowledgeRoot) -Config $config -CodexHome $CodexHome) '.knowledge-import.json'
 $configuredSeeds = @($config.knowledge.seedSources | Where-Object { $_.projectId -eq $planningSpaceProject.id })
@@ -3190,7 +3213,7 @@ Add-Check -Name 'wiki-incremental-refresh' -Detail 'Version/hash delta, unchange
 & (Join-Path $root 'tests/Test-WikiChatArtifacts.ps1') | Out-Null
 & (Join-Path $root 'tests/Test-WikiMedia.ps1') -ConfigPath $ConfigPath | Out-Null
 if ($PSVersionTable.PSVersion.Major -ge 7) {
-    foreach ($case in @('BackgroundServices','KnowledgeChatEvidence','ChatKnowledgeConfirmationE2E','WorkflowRecoveryDecember','ObsidianCatalog')) {
+    foreach ($case in @('BackgroundServices','KnowledgeChatEvidence','ChatKnowledgeConfirmationE2E','WorkflowRecoveryDecember','ObsidianCatalog','GuidedSetup')) {
         & (Join-Path $root "tests/Test-$case.ps1") -OutputRoot $OutputRoot | Out-Null
         Add-Check -Name $case -Detail 'Isolated regression suite passed'
     }

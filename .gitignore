@@ -6,6 +6,7 @@
 # Private project knowledge, domain skills and generated task evidence stay local.
 /knowledge/managed/projects/
 /knowledge/local/
+/work/*-knowledge.md
 /artifacts/
 /implementation-plan.json
 

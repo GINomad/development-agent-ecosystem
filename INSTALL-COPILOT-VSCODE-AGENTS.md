@@ -1,6 +1,8 @@
 # Install the standalone ecosystem agents in GitHub Copilot for VS Code
 
-This is the Copilot equivalent of the standalone Claude installer on branch `claude` (reference commit `62ed7cd`). The `copilot` branch starts from `main`. It contains eight native `.agent.md` profiles and five portable skills, including a standalone review-verification skill.
+First confirm that the target is GitHub Copilot in VS Code and that the developer wants a file-only installation. Explain the standalone limits. Ask for the project display name and credential-free clone links when project context is wanted and none exists. Confirm the grouping before creating any private notes. Use [the guided setup](SETUP_WITH_LLM.md) for a full runtime. With file-only permissions, finish by checking the written files against the source, the visible agent picker and a simple read-only question. Report any unverified capability.
+
+This checkout includes eight native `.agent.md` profiles and the portable skills, including a standalone review-verification skill.
 
 The installer uses file operations only. It does not install the PowerShell host, dashboard, schedules, automatic recovery, automatic push, or build queueing. The existing Codex runtime remains a separate installation path.
 

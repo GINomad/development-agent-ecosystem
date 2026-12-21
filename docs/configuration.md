@@ -1,5 +1,13 @@
 # Configuration
 
+## First installation and upgrades
+
+The tracked `config/agents.json` is a public example. Store the complete private configuration in ignored `config/agents.local.json`. The loader uses the private file in place of the example. It does not merge them. Preserve your local project IDs, repository bindings, private skills, credential profile names, schedules and publication paths during upgrades. See [guided installation](../SETUP_WITH_LLM.md).
+
+Choose `knowledge.wiki.enabled` and `review.monitorEnabled` independently. Existing installations without the review field retain scheduled review. A new developer should be asked about both before enabling either. Changing a switch affects the next host invocation. Apply approved scheduler changes to reconcile the registered job settings. With scheduled monitoring off, explicit manual PR review remains available. Leave `review.mcp.mode` disabled. The host supplies verified, scoped evidence directly through its MCP reader.
+
+Ordinary chat integration belongs to a Codex user profile. `-EnableChatKnowledge` adds a read-only server and a marked instruction block. It is independent of task server allowlists and the Obsidian desktop application. See [all options](installation.md#optional-components).
+
 ## Wiki documentation
 
 `knowledge.wiki` configures the standalone `wiki_curator` background role, private output root, maximum guarded run time, and weekly publication schedule. The default is Friday at `18:00` in `Europe/Kyiv`; the runner converts the current UTC instant into that zone rather than assuming the host's local offset. `enabled: false` disables generation. `powershellExecutable` is optional: when present it must resolve to an existing executable and is used only by the Wiki scheduled action; omitted means the existing Windows PowerShell host remains the default for all actions. Use `scripts/Install-WikiSchedule.ps1` to preview or install only this task without changing existing delivery schedules. See [Project Wiki](wiki.md) for reading, classification, source references, manual updates, and recovery.

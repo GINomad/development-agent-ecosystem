@@ -12,9 +12,9 @@ The repository-level diagram shows how source-controlled configuration, prompts,
 
 | Repository area | Role in the system |
 |---|---|
-| `config/agents.json` | Canonical agents, repositories, workspaces, credential strategy, modes, pipeline ownership/definition policy, health policy, knowledge paths, and approval gates |
+| `config/agents.json` and ignored `config/agents.local.json` | Example and private instance settings for agents, repositories, workspaces, credential strategy, modes, pipeline ownership/definition policy, health policy, knowledge paths, and approval gates |
 | `prompts/common` | Evidence, task-protocol, and approval rules shared across roles |
-| `prompts/roles` | Role-specific behavior for Orchestrator, Keeper, Analyst, Developer, Reviewer, independent Review Verifier, Pipeline Monitor, and Health Check Agent |
+| `prompts/roles` | Role-specific behavior for Orchestrator, Keeper, Analyst, Developer, Reviewer, independent Review Verifier, Pipeline Monitor, Health Check Agent and background Wiki Curator |
 | `plugins/development-agent-ecosystem/skills` | Workflow and health-diagnostics skills plus vendored Azure PR and pipeline monitors |
 | `scripts/AgentEcosystem.psm1` | JSON loading, semantic validation, path expansion, and TOML generation primitives |
 | `scripts/Start-DevelopmentWorkflow.ps1` | Fresh-config startup, multi-repository workspace selection, task creation/resume, knowledge import, and Orchestrator launch |
@@ -54,6 +54,29 @@ The repository-level diagram shows how source-controlled configuration, prompts,
 
 ### Extension points shown on the diagram
 
+## Who can read project knowledge
+
+```mermaid
+flowchart TD
+    K[Knowledge Keeper] --> I[Validated catalog]
+    I --> P[Published Obsidian records]
+    P --> H[Host checks receipt and file hashes]
+    H --> C[Ordinary chat · ecosystem-chat]
+    C --> Q[Project map, guide and source version]
+    H --> T[Managed task · ecosystem-read]
+    T --> A[Task, role and repository scope]
+    H --> W[Wiki Curator · pinned input]
+    W --> G[Feature guides and diagrams]
+    G --> C
+    H --> R[Review Monitor · eligible records]
+    R --> V[Local report for the reviewed commit]
+    S[Shared role skills] --> W
+    S --> R
+    D[Private project skills] --> A
+```
+
+The ordinary chat server has five read tools. It sees published material for enabled projects. A managed task keeps its own session. The background hosts select skills and evidence through their local MCP readers before invoking a model. Personal notes are outside these readers. Review Monitor and Wiki Curator can be enabled independently in [setup](installation.md#optional-components).
+
 ## Wiki curation boundary
 
 ```mermaid
@@ -67,7 +90,7 @@ flowchart LR
     Reader --> Sources[Exact original entry versions]
 ```
 
-The Wiki Curator is a ninth configured role outside the task delivery chain. It pins the complete catalog, configured project chat evidence, role prompts and requirements-analysis skill. Bounded discovery shards read full evidence; a project reducer consolidates them into a semantic feature plan across existing categories. Small features produce one document directly; large features map evidence into cited notes and reduce them into one narrative document. Shards remain internal. Feature IDs are namespaced by project and the previous feature map provides continuity. Each stage cache binds its complete immutable input, prompts, skill and model contract and verifies output hashes and validation before reuse.
+The Wiki Curator is a ninth configured role outside the task delivery chain. It pins the complete catalog, configured project chat evidence, role prompts and the shared curator skills. Bounded discovery shards read full evidence; a project reducer consolidates them into a semantic feature plan across existing categories. Small features produce one document directly; large features map evidence into cited notes and reduce them into one narrative document. Shards remain internal. Feature IDs are namespaced by project and the previous feature map provides continuity. Each stage cache binds its complete immutable input, prompts, skill and model contract and verifies output hashes and validation before reuse.
 
 Knowledge coverage and chat artifact coverage are independent. Pages retain exact Knowledge versions/fingerprints and hash-bound chat evidence; selected screenshot files must be content-addressed and signature-checked. The authenticated media endpoint serves only images referenced by published pages. Text explains the feature before supplemental tables, diagrams and screenshots. A failed, interrupted, or overlapping run leaves the previous atomically published Wiki available.
 

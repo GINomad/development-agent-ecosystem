@@ -450,6 +450,7 @@
     }
   },
   "review": {
+    "monitorEnabled": true,
     "excludeSelfAuthored": false,
     "includeActivePrComments": true,
     "rerunWhenCommentsChange": true,

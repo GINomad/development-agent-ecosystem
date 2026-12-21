@@ -1,5 +1,13 @@
 # Operations and rollback
 
+## Installation and service diagnostics
+
+Use [the setup report](installation.md#verify-the-installation) after installation or an upgrade. Check the returned list before starting a live task. If a chat cannot find project knowledge, check the selected profile, the installed plugin and the enabled `ecosystem-chat` registration. Run `./scripts/Invoke-EcosystemChat.ps1 -Tool get_overview`. A changed receipt requires a fresh publication. An empty library needs its first verified source. A chat opened before installation may need a new conversation for native discovery.
+
+For the background services inspect `knowledge.wiki.enabled`, `review.monitorEnabled` and the scheduled task settings. Check the latest successful Wiki generation, the publication receipt, the PR discovery timestamp and provider errors separately. The host passes shared role skills and verified sources to both jobs. Interactive MCP access remains disabled for scheduled review. Never use an ordinary chat server to repair a failed task session.
+
+To undo a setup, restore private settings from the user's backup. Reconcile scheduled jobs with the approved preview or use the rollback steps below. Remove the ordinary chat server and only its managed user instruction block as described in [Wiki operations](wiki.md#project-questions-in-ordinary-codex-chats). Preserve personal notes and local skills. Removing a registration leaves the published library intact.
+
 ## Daily use
 
 Start the main dashboard:
@@ -128,7 +136,7 @@ Every failed agent handoff includes a structured failure artifact with the agent
 
 `Invoke-GuardedCodex.ps1` supervises the workflow and Health recovery runners. The same normalized failure signature may occur at most three times in one run. Waiting, changing shells, or re-emitting the same native-process error does not reset the counter. At the third occurrence the supervisor terminates the child process, marks the task failed, persists the execution-guard and agent-failure artifacts, and routes those artifacts to Health Check Agent. This prevents an agent from entering an execution or wait loop.
 
-When the evidence contains `CreateProcessWithLogonW 1260`, Health Check verifies or recompiles all eight suffixed host-compatible agents. Each derived definition keeps its normal prompts and skills, adds the OS-policy compatibility rules, and changes only the Codex sandbox mode. Health Check marks the task `interrupted` at `os_policy_compatibility_ready`; the standing policy selects the compatible profile on the next targeted resume, while the explicit **Resume workflow elevated** action remains available in the dashboard. The dashboard starts this workflow in a tracked in-process runspace rather than a nested `powershell.exe -EncodedCommand`, then Codex launches directly. This changes Codex process isolation, not CrowdStrike, AppLocker, WDAC, repository permissions, or approval gates.
+When the evidence contains `CreateProcessWithLogonW 1260`, Health Check verifies or recompiles all configured suffixed host-compatible agents. Each derived definition keeps its normal prompts and skills, adds the OS-policy compatibility rules, and changes only the Codex sandbox mode. Health Check marks the task `interrupted` at `os_policy_compatibility_ready`; the standing policy selects the compatible profile on the next targeted resume, while the explicit **Resume workflow elevated** action remains available in the dashboard. The dashboard starts this workflow in a tracked in-process runspace rather than a nested `powershell.exe -EncodedCommand`, then Codex launches directly. This changes Codex process isolation, not CrowdStrike, AppLocker, WDAC, repository permissions, or approval gates.
 
 Health recovery runs in three bounded phases:
 

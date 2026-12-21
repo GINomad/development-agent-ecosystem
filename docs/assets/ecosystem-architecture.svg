@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="3200" height="2050" viewBox="0 0 3200 2050" role="img" aria-labelledby="title desc" text-rendering="geometricPrecision">
+<svg xmlns="http://www.w3.org/2000/svg" width="3200" height="2350" viewBox="0 0 3200 2350" role="img" aria-labelledby="title desc" text-rendering="geometricPrecision">
   <title id="title">Development Agent Ecosystem architecture</title>
   <desc id="desc">Large-scale architecture showing isolated task clones, the host-driven agent chain, separate Reviewer and Review Verifier invocations, the review coverage matrix, finding lifecycle history, exact review hash binding, human decisions, and verified pipeline delivery.</desc>
   <defs>
@@ -51,14 +51,14 @@
     </style>
   </defs>
 
-  <rect width="3200" height="2050" fill="url(#background)"/>
+  <rect width="3200" height="2350" fill="url(#background)"/>
   <circle cx="260" cy="130" r="430" fill="#35dda7" opacity="0.055"/>
   <circle cx="2920" cy="120" r="510" fill="#7894ff" opacity="0.06"/>
   <path d="M0 1560C620 1360 1020 1690 1630 1490C2200 1305 2680 1460 3200 1240V2050H0Z" fill="#111d2d" opacity="0.62"/>
 
   <text x="100" y="100" class="eyebrow">EVIDENCE-FIRST · TASK-ISOLATED · INDEPENDENTLY VERIFIED</text>
   <text x="100" y="180" class="title">Development Agent Ecosystem</text>
-  <text x="100" y="232" class="subtitle">Eight autonomous roles, one controller chain per task, full repository clones, explicit review coverage, lifecycle history, and exact-SHA delivery gates.</text>
+  <text x="100" y="232" class="subtitle">Eight workflow roles share one task chain. Wiki Curator and PR monitoring run separately. Ordinary chat reads published knowledge.</text>
 
   <!-- Inputs -->
   <g filter="url(#shadow)">
@@ -264,8 +264,6 @@
   <g>
     <rect x="548" y="405" width="94" height="34" rx="11" class="label-bg"/>
     <text x="595" y="428" text-anchor="middle" class="label">route</text>
-    <rect x="1080" y="810" width="115" height="34" rx="11" class="label-bg"/>
-    <text x="1138" y="833" text-anchor="middle" class="label">ready scope</text>
     <rect x="1578" y="810" width="98" height="34" rx="11" class="label-bg"/>
     <text x="1627" y="833" text-anchor="middle" class="label">evidence</text>
     <rect x="2078" y="810" width="96" height="34" rx="11" class="label-bg"/>
@@ -283,5 +281,29 @@
   <text x="2250" y="1967" class="small">review evidence, decision, or audit binding</text>
   <line x1="2680" y1="1905" x2="2770" y2="1905" class="edge-dashed"/>
   <text x="2790" y="1912" class="small">bounded rework or remediation loop</text>
-  <g id="mcp-resilience"><rect x="40" y="1940" width="540" height="62" rx="12" fill="#10263c" stroke="#4ea7d8"/><text x="60" y="1977" fill="#d9f2ff" font-size="20">role allowlist + signed session</text><path d="M580 1971H690" class="edge"/><rect x="690" y="1940" width="500" height="62" rx="12" fill="#10263c" stroke="#4ea7d8"/><text x="710" y="1977" fill="#d9f2ff" font-size="20">ecosystem-read / Azure read path</text><path d="M1190 1971H1300" class="edge"/><rect x="1300" y="1940" width="430" height="62" rx="12" fill="#10263c" stroke="#4ea7d8"/><text x="1320" y="1977" fill="#d9f2ff" font-size="20">revision-stamped evidence</text><path d="M1730 1971H1840" class="edge-dashed"/><rect x="1840" y="1940" width="500" height="62" rx="12" fill="#3c1d2a" stroke="#e8899a"/><text x="1860" y="1977" fill="#ffd8df" font-size="20">failure → classic retry</text><path d="M2340 1971H2450" class="edge"/><rect x="2450" y="1940" width="550" height="62" rx="12" fill="#153b2d" stroke="#7fd5a6"/><text x="2470" y="1977" fill="#d8ffe8" font-size="20">async repair → half-open canary → closed</text></g>
+  <g id="mcp-resilience" transform="translate(0 48)"><rect x="40" y="1940" width="540" height="62" rx="12" fill="#10263c" stroke="#4ea7d8"/><text x="60" y="1977" fill="#d9f2ff" font-size="20">role allowlist + signed session</text><path d="M580 1971H690" class="edge"/><rect x="690" y="1940" width="500" height="62" rx="12" fill="#10263c" stroke="#4ea7d8"/><text x="710" y="1977" fill="#d9f2ff" font-size="20">ecosystem-read / Azure read path</text><path d="M1190 1971H1300" class="edge"/><rect x="1300" y="1940" width="430" height="62" rx="12" fill="#10263c" stroke="#4ea7d8"/><text x="1320" y="1977" fill="#d9f2ff" font-size="20">revision-stamped evidence</text><path d="M1730 1971H1840" class="edge-dashed"/><rect x="1840" y="1940" width="500" height="62" rx="12" fill="#3c1d2a" stroke="#e8899a"/><text x="1860" y="1977" fill="#ffd8df" font-size="20">failure → classic retry</text><path d="M2340 1971H2450" class="edge"/><rect x="2450" y="1940" width="550" height="62" rx="12" fill="#153b2d" stroke="#7fd5a6"/><text x="2470" y="1977" fill="#d8ffe8" font-size="20">async repair → half-open canary → closed</text></g>
+  <g id="knowledge-routes" transform="translate(0 2050)" font-family="Segoe UI, sans-serif">
+    <text x="90" y="36" font-size="27" font-weight="700" fill="#ecf6ff">How each reader gets evidence</text>
+    <g transform="translate(85 68)">
+      <rect width="984" height="192" fill="#122538" stroke="#61e8ba" stroke-width="2" rx="18"/>
+      <text x="30" y="44" font-size="30" font-weight="700" fill="#61e8ba">Ordinary chat</text>
+      <text x="30" y="89" font-size="26" font-weight="400" fill="#deebf7">ecosystem-chat</text>
+      <text x="30" y="128" font-size="26" font-weight="400" fill="#deebf7">Find a feature guide</text>
+      <text x="30" y="165" font-size="26" font-weight="400" fill="#deebf7">Check the cited version</text>
+    </g>
+    <g transform="translate(1095 68)">
+      <rect width="984" height="192" fill="#122538" stroke="#70caff" stroke-width="2" rx="18"/>
+      <text x="30" y="44" font-size="30" font-weight="700" fill="#70caff">Managed task</text>
+      <text x="30" y="89" font-size="26" font-weight="400" fill="#deebf7">ecosystem-read</text>
+      <text x="30" y="128" font-size="26" font-weight="400" fill="#deebf7">Read scoped records</text>
+      <text x="30" y="165" font-size="26" font-weight="400" fill="#deebf7">Keep role and task limits</text>
+    </g>
+    <g transform="translate(2105 68)">
+      <rect width="984" height="192" fill="#122538" stroke="#b5a2ff" stroke-width="2" rx="18"/>
+      <text x="30" y="44" font-size="30" font-weight="700" fill="#b5a2ff">Background jobs</text>
+      <text x="30" y="89" font-size="26" font-weight="400" fill="#deebf7">Host reads Obsidian</text>
+      <text x="30" y="128" font-size="26" font-weight="400" fill="#deebf7">Curator builds the Wiki</text>
+      <text x="30" y="165" font-size="26" font-weight="400" fill="#deebf7">Monitor checks assigned PRs</text>
+    </g>
+  </g>
 </svg>
