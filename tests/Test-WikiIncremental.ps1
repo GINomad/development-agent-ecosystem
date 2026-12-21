@@ -50,6 +50,7 @@ try{
     $mock=@'
 param([string]$WorkingDirectory,[string[]]$Arguments,[string]$Prompt)
 Set-StrictMode -Version Latest;$ErrorActionPreference='Stop'
+if($Arguments -notcontains 'mcp_servers.ecosystem-chat.enabled=false'){throw 'Interactive chat MCP was not disabled for the background Wiki run.'}
 function J($p,$v){[IO.Directory]::CreateDirectory((Split-Path -Parent $p))|Out-Null;[IO.File]::WriteAllText($p,(ConvertTo-Json -InputObject $v -Depth 80))}
 $m=Get-Content (Join-Path $WorkingDirectory 'input/manifest.json') -Raw|ConvertFrom-Json
 if($m.phase -eq 'feature-discovery' -or $m.phase -eq 'feature-page'){

@@ -13,7 +13,9 @@ If a note is unavailable, changed or stale, request revalidation and tell the re
 
 For a managed update, submit `knowledge-update.json` through the trusted publisher below. Confirm successful indexing and Obsidian publication before reporting success. A pre-publication MCP session stays bound to its original revisions. Use a fresh authorized session for a subsequent read.
 
-In a Wiki Curator pass, work only from the host's Obsidian snapshot and supplied phase evidence. Skip task publication and interactive MCP calls. In standalone chat without a scoped session, report the limitation and keep any proposed changes as a draft.
+In a Wiki Curator pass, work only from the host's Obsidian snapshot and supplied phase evidence. Skip task publication and interactive MCP calls.
+
+In an ordinary chat, use `find-project-knowledge` and the read-only `ecosystem-chat` MCP server. Use `get_overview`, `find_guides`, `read_guide`, `list_knowledge` and `read_knowledge` for discovery and source verification. No task session is needed. Cite record versions and the supplied Obsidian links. Keep proposed updates as drafts until managed publication. Report missing access and never use chat tools to bypass task scope.
 
 1. Reconstruct task state from the append-only ledger and referenced artifacts.
 2. Select only relevant, verified knowledge for the recipient agent.

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Find Project Knowledge"
+  short_description: "Find published project rules, decisions and workflows"
+  default_prompt: "Use $find-project-knowledge to explain this feature and show the supporting sources."
