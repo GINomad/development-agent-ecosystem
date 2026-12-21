@@ -6,13 +6,13 @@ The tracked `config/agents.json` is a public example. Store the complete private
 
 Choose `knowledge.wiki.enabled` and `review.monitorEnabled` independently. Existing installations without the review field retain scheduled review. A new developer should be asked about both before enabling either. Changing a switch affects the next host invocation. Apply approved scheduler changes to reconcile the registered job settings. With scheduled monitoring off, explicit manual PR review remains available. Leave `review.mcp.mode` disabled. The host supplies verified, scoped evidence directly through its MCP reader.
 
-Ordinary chat integration belongs to a Codex user profile. `-EnableChatKnowledge` adds a read-only server and a marked instruction block. It is independent of task server allowlists and the Obsidian desktop application. See [all options](installation.md#optional-components).
+Ordinary chat and task sessions have separate permissions. Opt in with `-EnableChatKnowledge`. For a portable client, provide `-Client` and `-ChatInstallRoot`, import the generated `ecosystem-chat` descriptor in that client and verify a read. For Codex, the installer registers the server and maintains a marked instruction block. Both storage modes work without an open desktop app. See [all options](installation.md#optional-components).
 
 ## Wiki documentation
 
 `knowledge.wiki` configures the standalone `wiki_curator` background role, private output root, maximum guarded run time, and weekly publication schedule. The default is Friday at `18:00` in `Europe/Kyiv`; the runner converts the current UTC instant into that zone rather than assuming the host's local offset. `enabled: false` disables generation. `powershellExecutable` is optional: when present it must resolve to an existing executable and is used only by the Wiki scheduled action; omitted means the existing Windows PowerShell host remains the default for all actions. Use `scripts/Install-WikiSchedule.ps1` to preview or install only this task without changing existing delivery schedules. See [Project Wiki](wiki.md) for reading, classification, source references, manual updates, and recovery.
 
-`knowledge.wiki.chatArtifacts` enables project-scoped chat evidence. Keep personal mappings in ignored `config/agents.local.json`: set `enabled: true` and `projects: [{projectId, threadIds: [], workspaceRoots: []}]`. An exact thread ID or a contained workspace binds a user chat to that project. Use narrow workspace roots belonging to the project; a parent containing unrelated projects is inappropriate. The collector refreshes the scope on every generation, reads local active/archived Codex sessions (including `.jsonl.zst`, requiring Node 24 with Zstandard support), and exports published assistant answers and local documentation/screenshots under that chat's `outputs`, `output`, `artifacts`, or visualization directory. Service/guardian/subagent chats, hidden reasoning, developer instructions and tool output are excluded. Chat evidence has its own immutable ID and SHA-256; it never acquires an invented Knowledge Keeper source version.
+`knowledge.wiki.chatArtifacts` imports optional project-scoped evidence from Codex archives. Leave it off unless that source is available. For other clients, use [confirmed correspondence](chat-knowledge.md) with a permanent HTTPS link. Keep personal mappings in ignored `config/agents.local.json`: set `enabled: true` and `projects: [{projectId, threadIds: [], workspaceRoots: []}]`. An exact thread ID or a contained workspace binds a user chat to that project. Use narrow workspace roots belonging to the project; a parent containing unrelated projects is inappropriate. The collector refreshes the scope on every generation, reads local active/archived Codex sessions (including `.jsonl.zst`, requiring Node 24 with Zstandard support), and exports published assistant answers and local documentation/screenshots under that chat's `outputs`, `output`, `artifacts`, or visualization directory. Service/guardian/subagent chats, hidden reasoning, developer instructions and tool output are excluded. Chat evidence has its own immutable ID and SHA-256; it never acquires an invented Knowledge Keeper source version.
 
 Archive scanning is streamed: unrelated archives stop after their metadata. Defaults also cap a scan at 10,000 archives, 16 GiB of decoded bytes and 128 MiB of selected published answers; `maxArchiveCount`, `maxArchiveDecodedBytes`, and `maxArchivePublishedBytes` override these budgets. Exceeding a scan budget fails the run and preserves the preceding publication. Chat evidence limits are 128 MiB per session, 4 MiB per message line, 512 KiB per text artifact, 2 MiB of published answers per chat, 8 MiB per screenshot and 200 files per chat. Omitted oversized items are recorded in the immutable snapshot's `chat-artifacts/exclusions.json`; an unreadable archive fails the run rather than silently publishing incomplete input. Only signature-checked PNG, JPEG and WebP images can appear in Wiki. HTML visualizations contribute extracted text; their scripts are never served. The authenticated `/api/wiki-media` endpoint serves only hash-verified images explicitly referenced by a published page.
 
@@ -27,7 +27,7 @@ are preserved. Keep private configuration and domain knowledge out of exports.
 
 Increase role floors only when representative tasks show a measurable quality gap. Keep Pipeline Monitor and routine Orchestrator/Knowledge Keeper work on the routine tier; security, credential, signing, architecture, multi-repository, failed, and post-repair work escalates within the configured role cap. Changes are loaded from JSON at the next agent launch; an active run keeps the model it started with.
 
-`config/agents.json` is the single canonical file for runtime settings, operation modes, repositories, workspaces, credential strategy, knowledge, gates, and all agents.
+Use `config/agents.json` for shared defaults. The selected private profile supplies runtime settings, repository bindings, credential references, roles and delivery permissions for this computer. Use `runtime.stateRoot` to locate existing data. The default for a fresh installation is `%LOCALAPPDATA%/development-agent-ecosystem`.
 
 `ui.taskRefreshSeconds` controls how often the dashboard reloads persisted task, per-agent, timeline, and artifact state. The default is five seconds.
 
@@ -37,7 +37,7 @@ The dashboard analytics and project-knowledge views are read-only projections of
 
 Every new `model-routing.json` decision snapshots `runtime.contextLimits` and its SHA-256 comparison signature. Two tasks are comparable only when the persisted budget signature and their exact provider/model/reasoning selections match; `-MinimumCohortSize` defaults to two. Legacy tasks without a persisted budget remain `contract-metadata-missing`. Token metrics include only provider-reported or partial usage and count unavailable records separately. The report path is optional, so running an evaluation does not create another source of workflow state.
 
-`runtime.executionGuard` supervises every headless Codex runner. `maxIdenticalFailures` is fixed to three: the third identical failure stops the native process and produces `workflow-execution-guard.json` or `health-recovery-execution-guard.json`. `maxRunMinutes` limits total runtime, and `pollMilliseconds` controls JSONL observation frequency.
+`runtime.executionGuard` controls the native runner watchdog. For custom drivers, verify the [adapter timeout and capabilities](portable-runners.md). `maxIdenticalFailures` is fixed to three: the third identical failure stops the native process and produces `workflow-execution-guard.json` or `health-recovery-execution-guard.json`. `maxRunMinutes` limits total runtime, and `pollMilliseconds` controls JSONL observation frequency.
 
 `runtime.contextLimits` bounds model-facing context. `maxSourceFiles` is the default first-party source inspection budget, `maxCommandOutputLines` and `maxCommandOutputBytes` trim tool output, and `workflowLogTailLines` plus `ledgerTailLines` define the recent slices supplied to Health Check. Deterministic dashboard and pipeline polling do not use these values because they do not invoke a model.
 
@@ -99,11 +99,15 @@ For two task IDs that select the same repository ID, the scheduler creates two d
 
 `pipeline.repositories[]` maps an ecosystem repository ID to optional monitored `definitionIds`, the standing ordered `autoQueueDefinitionIds` allowlist, and explicit `deploymentDefinitionIds`. An empty observed-definition list discovers all exact-SHA runs. Ordered queue entries run only after the preceding exact-SHA definition succeeds, and an earlier run cannot satisfy a later sequence step. Any overlap between deployment and auto-queue lists fails validation. The LLM setup collects this classification from the developer and never infers it from repository metadata.
 
-`runtime.elevatedFallback` defines host-compatible execution. The standing configuration requires `useByDefault=true`, `requiresDashboardApproval=false`, and `sandboxMode=danger-full-access`, so CLI, continuation, targeted resume, and Health paths select the compatible profile without waiting for an OS error. The dashboard still shows its own warning before explicit elevated start/recovery controls. This is an execution profile, not a general agent permission: all requirement, review, credential, and external-write gates remain active.
+### Windows compatibility for Codex
+
+`runtime.elevatedFallback` defines host-compatible execution. The bundled compatibility profile requires `useByDefault=true`, `requiresDashboardApproval=false`, and `sandboxMode=danger-full-access`, so CLI, continuation, targeted resume, and Health paths select the compatible profile without waiting for an OS error. The dashboard still shows its own warning before explicit elevated start/recovery controls. This is an execution profile, not a general agent permission: all requirement, review, credential, and external-write gates remain active.
 
 `runtime.elevatedFallback.agentProfileSuffix` names the derived agent variants, while `compatibilityPromptPath` supplies their additional security and scope rules. Workflow startup or Health Check compiles one host-compatible TOML beside every standard agent TOML. With the standing default, workflows select the suffixed profiles; standard definitions remain available for rollback and diagnostics.
 
-`runtime.elevatedFallback.launchStrategy` is fixed to `in-process-runspace`. The dashboard does not create a nested encoded PowerShell process for the confirmed workflow, because enterprise endpoint policy may deny that parent-child pattern before Codex starts. Completed runspaces are disposed and recorded in `%LOCALAPPDATA%/Codex/development-agent-ecosystem/dashboard-runspaces.jsonl`.
+`runtime.elevatedFallback.launchStrategy` is fixed to `in-process-runspace`. The dashboard does not create a nested encoded PowerShell process for the confirmed workflow, because enterprise endpoint policy may deny that parent-child pattern before Codex starts. Completed runspaces are disposed and recorded in `${STATE_ROOT}/dashboard-runspaces.jsonl`.
+
+### Recovery policy
 
 `health` controls automatic failure handling. `repairMode` is fixed to `safe-deterministic-only`. `automaticRecovery.workspace` must resolve to this ecosystem repository; `allowEcosystemSourceChanges=true` permits the bounded recovery coordinator to edit it, while product-code changes and model-driven external writes remain disabled. `preserveDirtyWorktreeChanges=true` makes the trusted host commit every tracked and untracked non-ignored dirty change before recovery and record the exact baseline. After complete validation, `commitVerifiedRepairs=true` creates a separate repair commit when needed. When `pushVerifiedRepairs=true` and `mergeVerifiedRepairsToMain=true`, the trusted host performs only a normal non-force, non-tag fast-forward publication of the validated commit to `targetBranch=main` at the exact `pushRemote=origin` and `pushRemoteUrl`; it refuses a dirty worktree, missing matching validation proof, unrelated remote main, or a race that does not retain the repair. Remote Git calls prohibit interactive prompts and, for the configured GitHub origin when available, select the existing `gh auth git-credential` helper per command without reading credentials or modifying global Git settings. The receipt records both `repairCommit` and `deliveredMainCommit`. `maxAttemptsPerFailureSignature` prevents recovery loops and defaults to one. Standing `elevatedFallback.useByDefault=true` selects `danger-full-access` for workflow and Health processes to avoid Windows process-creation error 1260; role and external-write gates remain enforced by the control plane.
 
@@ -115,15 +119,15 @@ For migration, absent `mergeVerifiedRepairsToMain` and `targetBranch` are interp
 
 ## Loading fresh changes at startup
 
-Every `Start-DevelopmentWorkflow.ps1` invocation:
+When starting a managed workflow the host performs these steps.
 
-1. reloads and semantically validates the JSON configuration;
-2. imports seed knowledge changes without overwriting a locally changed managed file;
-3. compiles agent prompts and skills into Codex TOML;
-4. installs the updated TOML files into `${CODEX_HOME}/agents`;
-5. creates or resumes the task ledger.
+1. Reload and validate the selected configuration.
+2. Import seed changes while preserving local edits.
+3. Resolve the provider, available model, access rules and task scope for the selected role.
+4. Prepare the runner’s inputs for the selected client. Codex uses generated TOML profiles. Other runners receive their own prompt, arguments or [driver request](portable-runners.md).
+5. Create or resume the task ledger and record the run’s settings.
 
-To change agent behavior, edit the canonical JSON, a prompt, or a repository skill. Generated TOML files are not a source of truth.
+Edit the effective configuration, prompts and shared skills at their source. Regenerate any derived profiles before testing.
 
 ## Adding repositories
 
@@ -154,7 +158,7 @@ Add one object to `repositories[]` for each local repository. Repository IDs mus
 
 `workspaceCloneSource` is optional and is intended for a verified local checkout when a large remote clone is unavailable. Provisioning clones from that local Git object store with `--no-hardlinks`, verifies its configured `origin` and selected base branch, then resets the task clone `origin` to the configured repository URL. This keeps the task clone isolated while retaining the canonical remote for later read-only and authorized delivery operations.
 
-The dashboard repository control supports multiple selection. For an admitted task, the first selected repository clone is the primary `codex -C` workspace and every additional task clone is passed as a separate `--add-dir`. New task state persists both `repositoryIds[]` and the first `repositoryId` for backward compatibility. All selected repositories share the task's controller lease but remain separate full clones with independent manifests. Reviewer notes and manual review starts are applied independently to every selected repository.
+The dashboard repository control supports multiple selection. For an admitted task, the first selected repository clone is the primary workspace. The runner receives the other approved clones through its supported directory settings. New task state persists both `repositoryIds[]` and the first `repositoryId` for backward compatibility. All selected repositories share the task's controller lease but remain separate full clones with independent manifests. Reviewer notes and manual review starts are applied independently to every selected repository.
 
 To enable post-push monitoring for that repository, also add a matching `pipeline.repositories[]` entry. Leave `autoQueueDefinitionIds` empty until a build-only definition has been explicitly approved; never list a deployment definition.
 
@@ -167,7 +171,7 @@ Do not add per-repository role overrides. All repositories use the validated glo
 
 ## Extending prompts and skills
 
-Each `agents[]` entry also contains a `responsibilities[]` directory consumed by Orchestrator at every workflow start. Update that list whenever a role's authority changes. Add prompts through `agents[].promptPaths` and skills through `agents[].skillPaths`. Paths may use `${REPO_ROOT}`, `${CODEX_HOME}`, `${STATE_ROOT}`, and `${LOCALAPPDATA}`. Every skill must contain a valid `SKILL.md` file and `agents/openai.yaml` metadata.
+Use `agents[].responsibilities` to describe a role’s authority, `promptPaths` for its instructions and `skillPaths` for its shared skills. Paths may use `${REPO_ROOT}`, `${STATE_ROOT}` and `${LOCALAPPDATA}`. `${CODEX_HOME}` is specific to Codex installations. A portable skill uses `SKILL.md`. When contributing a shared skill, include the `agents/openai.yaml` metadata required by the repository’s Codex plugin checks and update the portable inventory. Portable clients consume the Markdown.
 
 Knowledge Keeper, Developer, Reviewer, and Review Verifier include `apply-engineering-principles`, `develop-dotnet`, `develop-javascript-typescript`, and `develop-react`. Knowledge Keeper records `engineeringGuidance.detectedStack`, `selectedSkills`, and the evidence-based selection reason in each context pack. The common principles skill is always supplied; technology skills are supplied only when repository files and configuration prove the stack.
 
@@ -224,9 +228,9 @@ Both dashboard pages use `dashboard/api-client.js` to refresh an expired dashboa
 
 ## AI provider routing
 
-`providerRouting` maps each complexity tier independently for Codex, Copilot, and Claude. Every agent has a provider; Developer, Reviewer, and Pipeline Monitor are configured for Copilot, while Orchestrator, Knowledge Keeper, Requirements Analyst, Review Verifier, and Health Check remain on Codex. The router records `provider-routing.json` per task and refuses an unavailable provider instead of silently substituting another service. `Get-AgentProviderAuth.ps1` reports installation/login readiness without reading tokens. Use `Start-AgentProviderLogin.ps1 -Provider copilot` or `-Provider claude`; credentials remain in the provider-owned secure store.
+[Create a local profile](portable-runners.md) with the selected provider and model names. The tracked configuration has no active provider assignment. `auto` and `choose-at-setup` are unresolved choices. Each confirmed role uses its runner's own tier mapping. The dashboard lists only configured runners.
 
-MCP remains the default route under the existing role allowlist and circuit breaker for all three adapters. A failed MCP circuit falls back to the classic context route. An ordinary unavailable or failed provider adapter does not silently change providers, but a positively classified usage, quota, rate-limit, or capacity failure automatically writes the provider-limit diagnostic, creates a task-local override for `providerRouting.limitFallback.provider` (Codex by default), and restarts only the affected role once. A limit reported by Codex remains a visible failure instead of looping. Task-local overrides in `provider-overrides.json` take precedence over the agent default and are also written by the dashboard or `Switch-TaskAgentProvider.ps1`.
+MCP remains the preferred route for allowlisted roles. An unavailable runner cannot silently change providers. In a new profile automatic fallback is disabled. A classified usage limit records a diagnostic. When an operator explicitly enables `providerRouting.limitFallback`, a different configured runner may take over the affected role once. Task-local overrides remain in `provider-overrides.json`. [Select, change or disable the fallback](portable-runners.md#automatic-switch-on-usage-limits). The separate `modelRouting.capacityFallback` setting concerns model tiers within one runner.
 
 ## Choose where knowledge lives
 
@@ -234,7 +238,7 @@ Ask **“Would you like Obsidian (recommended) or normal Markdown folders on thi
 
 ## Choose how tasks start
 
-In a full Codex installation the managed chat instructions offer “work in this chat” or “start the full ecosystem” for task URLs and problem reports. Start with `ask`. Ask whether to set an explicit default now or leave this question for later. Use `scripts/Set-ChatExecutionMode.ps1` with the selected configuration and `-Mode chat`, `-Mode ecosystem` or `-Mode ask`. Show the saved setting. A project exception uses `-ProjectId` and can be removed with `-Mode inherit`. Current instructions override saved preferences for one request. A route grants no additional permissions. Explain that five tasks can run concurrently by default. Each has an isolated clone and one active workflow role. Additional tasks wait in FIFO order. Keep explicit operator limits on upgrades.
+When the chat client has the routing instructions, it offers to work in the conversation or start the full ecosystem for a task URL or problem report. Start with `ask`. Ask whether to set an explicit default now or leave this question for later. Use `scripts/Set-ChatExecutionMode.ps1` with the selected configuration and `-Mode chat`, `-Mode ecosystem` or `-Mode ask`. Show the saved setting. A project exception uses `-ProjectId` and can be removed with `-Mode inherit`. Current instructions override saved preferences for one request. A route grants no additional permissions. Explain that five tasks can run concurrently by default. Each has an isolated clone and one active workflow role. Additional tasks wait in FIFO order. Keep explicit operator limits on upgrades.
 
 ## CI and review connections
 

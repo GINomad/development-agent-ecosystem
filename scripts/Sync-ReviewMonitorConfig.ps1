@@ -50,7 +50,7 @@ $derived = [pscustomobject][ordered]@{
         dailyTime = [string]$config.operation.automate.dailyTime
     }
     review = [pscustomobject][ordered]@{
-        codexModel = $reviewModel
+        codexModel = if($reviewer.provider -eq 'codex'){$reviewModel}else{$null}
         excludeSelfAuthored = [bool]$config.review.excludeSelfAuthored
         maxFilesPerReview = [int]$config.review.maxFilesPerReview
         maxDiffCharacters = [int]$config.review.maxDiffCharacters
@@ -64,6 +64,7 @@ $derived = [pscustomobject][ordered]@{
     credentialProfiles = @($config.credentialProfiles)
     repositories = @($repositories)
 }
+if($reviewer.provider -ne 'codex'){$derived.review.PSObject.Properties.Remove('codexModel')}
 $path = Join-Path $dataRoot 'config.json'
 $temporary = "$path.tmp"
 Write-Utf8NoBom -Path $temporary -Content (($derived | ConvertTo-Json -Depth 12) + [Environment]::NewLine)

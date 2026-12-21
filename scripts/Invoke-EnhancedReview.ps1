@@ -61,6 +61,9 @@ if (-not (Test-Path -LiteralPath $runner -PathType Leaf)) { throw "Review monito
 $forceKeys = if ([bool]$config.review.rerunWhenCommentsChange) { @($comments.PendingReviewKeys) } else { @() }
 $runnerParameters = @{ Mode=$Mode; DataRoot=$sync.DataRoot; DryRun=[bool]$DryRun; ForceReview=[bool]$ForceReview; ForceReviewKey=$forceKeys; PullRequestContextPath=[string]$comments.ContextPath; VerifiedContextPath=$VerifiedContextPath; PullRequestId=$PullRequestId; PendingChangesPath=[string]$comments.PendingPath; ManualMaxFilesPerReview=$ManualMaxFilesPerReview; ManualMaxDiffCharacters=$ManualMaxDiffCharacters; DiscoveryErrors=@($comments.Errors) }
 if (-not [string]::IsNullOrWhiteSpace($RepositoryId)) { $runnerParameters.RepositoryId = $RepositoryId }
+if(-not $DryRun -and @($config.agents|Where-Object id -eq 'reviewer')[0].provider -ne 'codex'){
+    $runnerParameters.AgentDriver=$config.providerRouting.providers.adapter
+}
 $global:LASTEXITCODE = 0
 & $runner @runnerParameters
 $runnerExitCode = Get-Variable -Name LASTEXITCODE -ValueOnly -ErrorAction SilentlyContinue

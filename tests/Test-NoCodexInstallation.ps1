@@ -12,7 +12,11 @@ New-Item -ItemType Directory -Path $OutputRoot -Force|Out-Null
 $testConfigPath=Join-Path $OutputRoot 'agents.json'
 $testCodexHome=Join-Path $OutputRoot 'empty-codex-home'
 $config=Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8|ConvertFrom-Json
-foreach($agent in @($config.agents)){$agent.provider='copilot'}
+foreach($agent in @($config.agents)){$agent.provider='copilot';$agent.model='test-model'}
+$config.providerRouting.defaultProvider='copilot'
+$config.providerRouting.limitFallback.enabled=$false
+foreach($mapping in $config.providerRouting.providers.copilot.models.PSObject.Properties){$mapping.Value.model='test-model'}
+$config.health.automaticRecovery.enabled=$false
 $config.knowledge.wiki.enabled=$false
 $config.review.monitorEnabled=$false
 $config.runtime.stateRoot=Join-Path $OutputRoot 'state'

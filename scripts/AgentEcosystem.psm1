@@ -203,8 +203,21 @@ function Assert-EcosystemConfig {
     if ([string]$Config.runtime.elevatedFallback.launchStrategy -ne 'in-process-runspace') { throw 'Host-compatible workflows must use the in-process-runspace launch strategy.' }
     if (-not [bool]$Config.modelRouting.enabled -or [string]$Config.modelRouting.artifactName -ne 'model-routing.json') { throw 'Deterministic model routing must be enabled with the canonical task artifact.' }
     if (-not [bool]$Config.providerRouting.enabled -or [string]$Config.providerRouting.artifactName -ne 'provider-routing.json') { throw 'Provider routing must be enabled with the canonical task artifact.' }
-    foreach ($providerId in @('codex','copilot','claude')) { if (-not $Config.providerRouting.providers.PSObject.Properties[$providerId]) { throw "Provider routing must configure '$providerId'." } }
-    foreach ($agent in @($Config.agents)) { if ([string]$agent.provider -notin @('codex','copilot','claude')) { throw "Agent '$($agent.id)' has an unsupported provider." } }
+    # Resolve only the runners selected for this installation. The public template has no implicit account.
+    $drivers=$Config.providerRouting.providers
+    $needed=@($Config.agents|ForEach-Object provider)+@($Config.providerRouting.defaultProvider)
+    if($Config.providerRouting.limitFallback.enabled){
+        if($Config.providerRouting.limitFallback.provider -eq 'auto'){throw 'Choose the fallback explicitly.'}
+        $needed+=@($Config.providerRouting.limitFallback.provider)
+    }
+    foreach($driver in @($needed|Sort-Object -Unique)){
+        if($driver -eq 'auto'){continue}
+        if($driver -notin @('codex','copilot','claude','adapter') -or -not $drivers.PSObject.Properties[$driver]){throw "Unknown or unconfigured runner '$driver'."}
+    }
+    if($drivers.PSObject.Properties['adapter']){
+        $bridge=$drivers.adapter
+        if($bridge.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $bridge.command -notmatch '^[a-z]:\\' -or $bridge.command -notmatch '\.cjs$'){throw 'Pin a trusted, absolute local adapter file.'}
+    }
     if (-not [bool]$Config.health.dailyIncidentScan.enabled -or [string]$Config.health.dailyIncidentScan.localTime -notmatch '^(?:[01][0-9]|2[0-3]):[0-5][0-9]$') { throw 'Daily incident scan must be enabled with a local HH:mm time.' }
     if ([int]$Config.modelRouting.largeEvidenceCharacters -ge [int]$Config.modelRouting.maxEvidenceCharacters) { throw 'modelRouting.largeEvidenceCharacters must be lower than maxEvidenceCharacters.' }
     $modelTiers = @($Config.modelRouting.tiers | Sort-Object { [int]$_.rank })

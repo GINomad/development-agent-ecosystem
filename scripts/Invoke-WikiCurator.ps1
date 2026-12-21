@@ -89,7 +89,8 @@ try{
     $projects=@($config.projects|Where-Object enabled|ForEach-Object{[ordered]@{id=[string]$_.id;name=[string]$_.name}})+@([ordered]@{id='global';name='Shared engineering'})
     $projectIds=@($projects|ForEach-Object{[string]$_.id})
     $agent=@($config.agents|Where-Object{[string]$_.id-eq[string]$policy.agentId}|Select-Object -First 1)
-    if(-not$agent.Count-or[string]$agent[0].provider-ne'codex'){throw 'Wiki curator requires the configured Codex provider.'}
+    if($agent.Count -ne 1){throw 'Select one Wiki Curator.'}
+    $externalWiki=$agent[0].provider -ne 'codex'
     $tier=@($config.modelRouting.tiers|Where-Object id -eq 'complex'|Select-Object -First 1)
     if(-not$tier.Count){throw 'Wiki curator requires the complex model tier.'}
     $model=[string]$tier[0].model;$effort=[string]$tier[0].reasoningEffort
@@ -105,11 +106,18 @@ try{
     $requirementsSkill=$analysis[0].Text
     $plannerSha=Get-EcosystemFileSha256 -Path $plannerPath
     $requirementsSkillSha=$analysis[0].Sha256
-    $cli=Resolve-CodexCliPath
-    if(-not$cli){throw 'Codex CLI was not found.'}
+    if($externalWiki){
+        $driver=$config.providerRouting.providers.adapter
+        $model=$driver.models.complex.model
+        $effort='none'
+    }else{
+        $cli=Resolve-CodexCliPath
+        if(-not$cli){throw 'Codex CLI was not found.'}
+    }
     $sandbox=[string](Get-WikiProperty $policy 'windowsSandboxImplementation' 'configured')
     if($sandbox-notin@('configured','mxc','elevated')){throw 'Unsupported Wiki Windows sandbox implementation.'}
     $useElevatedFallback=[bool](Get-WikiProperty $policy 'useElevatedFallback' $false)
+    if($externalWiki -and $useElevatedFallback){throw 'An adapter cannot inherit a different runner sandbox exception.'}
     $wikiSandboxMode='workspace-write';$compatibilityPrompt='';$compatibilitySha=''
     if($useElevatedFallback){
         $fallbackPolicy=Get-WikiProperty $config.runtime 'elevatedFallback'
@@ -204,6 +212,7 @@ try{
     $incrementalPrompt=Get-Content -LiteralPath $incrementalPromptPath -Raw -Encoding UTF8
     $writerCacheContract=$promptSha+$model+$effort+($sharedSkills.Sha256 -join '')
     $planningCacheContract=$plannerSha+$requirementsSkillSha+$model+$effort
+    if($externalWiki){$planningCacheContract+=$driver.sha256;$writerCacheContract+=$driver.sha256}
     # Planning does not depend on the writer role.  Preserve an already chosen
     # namespace across every compatible resume, including a schema-3 snapshot
     # migrated from the historical composite contract.
@@ -237,7 +246,12 @@ try{
         $previousModelPath=$env:PATH
         try{
             if($sandboxShellDirectory){$env:PATH=$sandboxShellDirectory+[IO.Path]::PathSeparator+$previousModelPath}
-            $execution=& (Join-Path $PSScriptRoot 'Invoke-GuardedCodex.ps1') -FilePath $cli -Arguments @($wikiArguments) -Prompt $effectivePrompt -WorkingDirectory $working -LogPath (Join-Path $working ($phase+'.jsonl')) -GuardArtifactPath (Join-Path $working 'execution-guard.json') -MaxIdenticalFailures ([int]$config.runtime.executionGuard.maxIdenticalFailures) -MaxRunMinutes ([int]$policy.maxRunMinutes) -PollMilliseconds ([int]$config.runtime.executionGuard.pollMilliseconds)
+            $runOptions=@{Prompt=$effectivePrompt;WorkingDirectory=$working;LogPath=(Join-Path $working ($phase+'.jsonl'));GuardArtifactPath=(Join-Path $working 'execution-guard.json');MaxIdenticalFailures=[int]$config.runtime.executionGuard.maxIdenticalFailures;MaxRunMinutes=[int]$policy.maxRunMinutes;PollMilliseconds=[int]$config.runtime.executionGuard.pollMilliseconds}
+            if($externalWiki){
+                $execution=& (Join-Path $PSScriptRoot 'Invoke-AgentAdapter.ps1') @runOptions -Driver $driver -Kind wiki -Role $phase -Model $model
+            }else{
+                $execution=& (Join-Path $PSScriptRoot 'Invoke-GuardedCodex.ps1') @runOptions -FilePath $cli -Arguments @($wikiArguments)
+            }
         }finally{$env:PATH=$previousModelPath}
         if([bool]$execution.guardTriggered-or[int]$execution.exitCode-ne0){throw "Wiki Curator $phase failed its execution guard."}
     }

@@ -10,7 +10,7 @@ The signed session catalogs configured global knowledge, the domain knowledge of
 
 If MCP is unavailable, the note is missing or its revision has changed, request a refreshed publication and session. Hold decisions that depend on the missing evidence. Never open managed knowledge files, vault files, authoring records or their backups as an agent fallback. Code inspection, authorized task evidence, skills, tests and trusted publication continue within the normal role policy. Record permitted non-knowledge file fallbacks in the activity log.
 
-Local server call metrics are the authoritative source for actual usage across Codex, Claude, and Copilot. Successful knowledge/skill reads also emit observed `read` events with source revisions to `knowledge-usage.jsonl`; catalog selection alone is not a content read. Role metrics count calls from the current attempt, distinguish configured from effective mode, and include recorded fallback reasons. Merely connecting the server is never counted as a call. Historical role metrics are not rewritten.
+Local server call metrics are the authoritative source for actual usage across supported runners. Successful knowledge/skill reads also emit observed `read` events with source revisions to `knowledge-usage.jsonl`; catalog selection alone is not a content read. Role metrics count calls from the current attempt, distinguish configured from effective mode, and include recorded fallback reasons. Merely connecting the server is never counted as a call. Historical role metrics are not rewritten.
 
 Validate with `tests/Test-McpKnowledge.ps1`, `tests/Test-McpResilience.ps1`, and `scripts/Test-AgentEcosystem.ps1`. The knowledge test sends real JSON-RPC calls to a PowerShell server process for all eight roles and checks scoped sources, pagination, revisions, rejected paths, Reviewer isolation, and per-call metrics.
 
@@ -18,7 +18,7 @@ Validate with `tests/Test-McpKnowledge.ps1`, `tests/Test-McpResilience.ps1`, and
 
 | Reader | What it receives | Where to check |
 |---|---|---|
-| Ordinary Codex conversation | `ecosystem-chat` discovers enabled projects, aliases, skills, roles and the published library | `get_overview`, `find_guides`, `read_guide`, `list_knowledge`, `read_knowledge` |
+| Connected chat | `ecosystem-chat` discovers enabled projects, aliases, skills, roles and the published library | `get_overview`, `find_guides`, `read_guide`, `list_knowledge`, `read_knowledge` |
 | Managed workflow | `ecosystem-read` applies role, repository and session boundaries | Signed task session and its per-role tool inventory |
 | Wiki Curator | Pinned shared skills and a snapshot of approved sources | Wiki input manifest and the resulting guide citations |
 | PR Review Monitor | Shared reviewer skills and verified, eligible Obsidian records for the repository | Local review context pack for the exact commit |

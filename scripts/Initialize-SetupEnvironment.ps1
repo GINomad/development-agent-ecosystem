@@ -2,8 +2,8 @@
 # Works before pwsh and Node are installed. Preview unless -InstallMissing was selected.
 [CmdletBinding(SupportsShouldProcess)]
 param(
-    [ValidateSet('auto','codex','claude','copilot','gemini','other')][string]$Client='auto',
-    [ValidateSet('codex','claude','copilot','gemini')][string[]]$Providers=@(),
+    [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9 ._-]{0,62}$')][string]$Client='auto',
+    [ValidateSet('codex','claude','copilot','gemini','adapter')][string[]]$Providers=@(),
     [switch]$Standalone,[switch]$Wiki,[switch]$Review,[switch]$ChatKnowledge,
     [switch]$GitHub,[switch]$Azure,[switch]$InstallMissing
 )
@@ -22,8 +22,13 @@ if($Client -eq 'auto'){
     $Client=$detected[0]
 }
 $selected=@($Providers)
-if($Wiki -or $Review -or $ChatKnowledge){$selected+='codex'}
-if($Standalone -and $Client -ne 'other'){$selected+=$Client}
+if(-not $Standalone -and -not $selected.Count){
+    if($Client -in @('codex','claude','copilot')){$selected+=@($Client)}else{$selected+=@('adapter')}
+}
+if(($Wiki -or $Review) -and 'codex' -notin $selected){$selected+=@('adapter')}
+if($ChatKnowledge -and $Client -eq 'codex'){$selected+='codex'}
+if($Standalone -and $Client -in @('codex','claude','gemini','copilot')){$selected+=$Client}
+
 $components=[ordered]@{pwsh='Microsoft.PowerShell'}
 if(-not $Standalone){
     $components.git='Git.Git'
@@ -32,7 +37,7 @@ if(-not $Standalone){
 }
 if($GitHub){$components.gh='GitHub.cli'}
 if($Azure){$components.az='Microsoft.AzureCLI'}
-if('codex' -in $selected -or 'gemini' -in $selected){$components.node='OpenJS.NodeJS.LTS'}
+if('codex' -in $selected -or 'gemini' -in $selected -or $Client -notin @('claude','copilot') -or 'adapter' -in $selected){$components.node='OpenJS.NodeJS.LTS'}
 if('claude' -in $selected){$components.claude='Anthropic.ClaudeCode'}
 if('copilot' -in $selected){$components.copilot='GitHub.Copilot'}
 if('gemini' -in $selected){$components.gemini='@google/gemini-cli'}
@@ -100,4 +105,4 @@ if($Azure){
     }
     $packages=@($packages)+@([pscustomobject]@{Executable='az devops';Package='azure-devops';Status=if($extension){'available'}else{'missing'}})
 }
-[pscustomobject]@{Client=$Client;NeedsClient=$false;Ready=(@($packages|Where-Object Status -eq 'missing').Count -eq 0);Packages=@($packages)}
+[pscustomobject]@{Client=$Client;NeedsClient=$false;RequiredRunners=@($selected|Sort-Object -Unique);RequiresAdapter=('adapter' -in $selected);Ready=(@($packages|Where-Object Status -eq 'missing').Count -eq 0);Packages=@($packages)}

@@ -9,8 +9,16 @@ function ReadJ($Path){Get-Content -LiteralPath $Path -Raw|ConvertFrom-Json}
 function Assert($Condition,[string]$Message){if(-not$Condition){throw $Message}}
 try{
     $repo=Join-Path $run 'repo';[IO.Directory]::CreateDirectory($repo)|Out-Null
-    foreach($d in 'config','scripts','prompts','knowledge','plugins','dashboard'){Copy-Item -LiteralPath (Join-Path $root $d) -Destination (Join-Path $repo $d) -Recurse -Force}
-    $cfg=ReadJ (Join-Path $repo 'config/agents.json');$cfg.runtime.stateRoot=Join-Path $run 'state'
+    foreach($d in 'scripts','prompts','plugins','dashboard'){Copy-Item -LiteralPath (Join-Path $root $d) -Destination (Join-Path $repo $d) -Recurse -Force}
+    # These tests supply a simulated model transport. Keep them independent of any installed CLI and operator data.
+    [void][IO.Directory]::CreateDirectory((Join-Path $repo 'config'))
+    Copy-Item -LiteralPath (Join-Path $root 'config/agents.json') -Destination (Join-Path $repo 'config/agents.json')
+    Copy-Item -LiteralPath (Join-Path $root 'config/schemas') -Destination (Join-Path $repo 'config/schemas') -Recurse
+    [void][IO.Directory]::CreateDirectory((Join-Path $repo 'knowledge/managed'))
+    Copy-Item -LiteralPath (Join-Path $root 'knowledge/managed/global') -Destination (Join-Path $repo 'knowledge/managed/global') -Recurse
+    $cfg=ReadJ (Join-Path $repo 'config/agents.json')
+    ($cfg.agents|Where-Object id -eq 'wiki_curator').provider='codex'
+    $cfg.runtime.stateRoot=Join-Path $run 'state'
     $cp=Join-Path $run 'agents.json';J $cp $cfg
     $cat=Join-Path $cfg.runtime.stateRoot 'knowledge-catalog';$wiki=Join-Path $cfg.runtime.stateRoot 'wiki'
     $script:entries=@();$script:artifacts=@();$env:WIKI_INC_CALLS=Join-Path $run 'calls.json';$env:WIKI_INC_ARTIFACTS=Join-Path $run 'chat.json'
@@ -99,6 +107,7 @@ else{
 [pscustomobject]@{guardTriggered=$false;exitCode=0}
 '@
     [IO.File]::WriteAllText((Join-Path $repo 'scripts/Invoke-GuardedCodex.ps1'),$mock)
+    Add-Content -LiteralPath (Join-Path $repo 'scripts/AgentEcosystem.psm1') -Value ([Environment]::NewLine+'function Resolve-CodexCliPath { (Get-Command powershell.exe).Source }'+[Environment]::NewLine+'Export-ModuleMember -Function Resolve-CodexCliPath')
     [IO.File]::WriteAllText((Join-Path $repo 'scripts/WikiChatArtifacts.psm1'),@'
 function Export-WikiChatArtifacts {
     Get-Content -LiteralPath $env:WIKI_INC_ARTIFACTS -Raw|ConvertFrom-Json|ForEach-Object{

@@ -2,6 +2,7 @@
 param(
     [ValidateSet('Poll', 'Daily', 'Manual')][string] $Mode = 'Manual',
     [switch] $DryRun,
+    [object] $AgentDriver,
     [switch] $ForceReview,
     [string[]] $ForceReviewKey = @(),
     [string] $PullRequestContextPath,
@@ -383,7 +384,9 @@ try {
             if ([string]::IsNullOrWhiteSpace($patch)) { $patch = 'No textual diff was returned. Check for binary-only or metadata changes.' }
             if ($patch.Length -gt $effectiveMaxDiffCharacters) { throw "PR diff has $($patch.Length) characters and exceeds the effective AI review limit of $effectiveMaxDiffCharacters; human scoping is required." }
             if (-not (Test-Path -LiteralPath $ReviewChecklistPath)) { throw "Review checklist was not found at $ReviewChecklistPath." }
-            $codexPath = Get-CodexPath; $mcpOverrides = Get-CodexMcpOverrides -CodexPath $codexPath -McpConfig $config.review.mcp
+            if(-not $AgentDriver){
+                $codexPath = Get-CodexPath; $mcpOverrides = Get-CodexMcpOverrides -CodexPath $codexPath -McpConfig $config.review.mcp
+            }
             $mcpPolicy = if ($config.review.mcp.mode -eq 'allowlist') { "You may use read-only MCP tools only from this allowlist: $(@($config.review.mcp.allowedServers) -join ', '). Do not execute repository code." } else { 'Do not run commands or use tools.' }
             $prefix = ConvertTo-SafeFileName "$($repository.id)-pr-$($pr.pullRequestId)-v$($pr.version)"; $timestamp = Get-Date -Format 'yyyyMMdd-HHmmss'
             $reportPath = Join-Path $ReportsRoot "$prefix-$timestamp.md"
@@ -444,7 +447,12 @@ Start with exactly REVIEW_STATUS: COMPLETE only after analyzing the patch. Other
 $patch
 </git_patch>
 "@
-            Invoke-CodexReview -CodexPath $codexPath -WorkingDirectory $repositoryPath -ReportPath $reportPath -Prompt $prompt -McpOverrides $mcpOverrides -ReviewModel (Get-AgentOptionalPropertyValue -InputObject $config.review -Name codexModel)
+            if($AgentDriver){
+                $adapter=Join-Path $PSScriptRoot '../../../../../scripts/Invoke-AgentAdapter.ps1'
+                $null=& $adapter -Driver $AgentDriver -Kind review -Role reviewer -Model $AgentDriver.models.standard.model -Prompt $prompt -WorkingDirectory $repositoryPath -ReadOnly -LogPath "$reportPath.jsonl" -GuardArtifactPath "$reportPath.guard.json" -FinalResponsePath $reportPath
+            }else{
+                Invoke-CodexReview -CodexPath $codexPath -WorkingDirectory $repositoryPath -ReportPath $reportPath -Prompt $prompt -McpOverrides $mcpOverrides -ReviewModel (Get-AgentOptionalPropertyValue -InputObject $config.review -Name codexModel)
+            }
             if (-not (Test-Path $reportPath) -or (Get-Item $reportPath).Length -eq 0) { throw 'Codex completed without creating a review report.' }
             if ((Get-Content -Raw $reportPath) -notmatch '(?m)^REVIEW_STATUS: COMPLETE\s*$') { throw 'Codex did not confirm a completed patch review; state was not advanced.' }
             if ($verifiedContext) {

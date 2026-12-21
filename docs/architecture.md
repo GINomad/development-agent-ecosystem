@@ -41,9 +41,12 @@ The repository-level diagram shows how source-controlled configuration, prompts,
 | `plugins/development-agent-ecosystem/skills` | Workflow and health-diagnostics skills plus vendored Azure PR and pipeline monitors |
 | `scripts/AgentEcosystem.psm1` | JSON loading, semantic validation, path expansion, and TOML generation primitives |
 | `scripts/Start-DevelopmentWorkflow.ps1` | Fresh-config startup, multi-repository workspace selection, task creation/resume, knowledge import, and Orchestrator launch |
-| `scripts/Resolve-AgentProviderRoute.ps1` | Task override, per-agent provider selection, tier-to-model mapping, CLI capability resolution, and durable routing evidence for Codex, Copilot, and Claude |
+| `scripts/Resolve-AgentProviderRoute.ps1` | Resolve task overrides, role providers and available models for native runners and local drivers |
 | `scripts/Switch-TaskAgentProvider.ps1` | Task-scoped provider override for one stopped role; the dashboard can stop, switch, and targeted-resume that role without discarding other completed artifacts |
-| `scripts/Install-ChatOnlyAgents.ps1` | Dashboard-free standalone installation into Codex, Copilot, or Claude chat agent directories with conflict-safe file writes |
+| `scripts/Install-ChatOnlyAgents.ps1` | Install standalone agents into supported client directories and check conflicts |
+| `scripts/Install-PortableAgent.cjs` | Build and verify a Markdown pack for another client with an optional chat MCP descriptor |
+| `scripts/New-AgentProfile.ps1` | Save selected models, services and storage to a new private profile |
+| `scripts/Invoke-AgentAdapter.ps1` | Check driver identity and capabilities and dispatch scoped requests |
 | `scripts/Set-WorkflowInputRoute.ps1` | Idempotent task/comment routing plus a durable intent-scoped execution policy backed by `workflow-routing.jsonl` |
 | `scripts/Request-OrchestratorCommentRouting.ps1` | Durable, idempotent return of out-of-scope targeted comments to Orchestrator with original-event traceability |
 | `scripts/Switch-TaskWorkspace.ps1` | Capacity/FIFO admission, exact run/lease ownership, stale-lease reconciliation, and isolated full-clone provisioning for each task/repository pair |
@@ -62,7 +65,7 @@ The repository-level diagram shows how source-controlled configuration, prompts,
 | `scripts/Start-AgentHealthRecovery.ps1` | One-attempt, ecosystem-only automatic source recovery using a bounded recent-log diagnostic bundle |
 | `scripts/Save-AgentCheckpoint.ps1` | Private per-role context for running, waiting, or failed attempts; not shared with Knowledge Keeper |
 | `scripts/Update-RepositoryKnowledgeMap.ps1` | Revision-bound structural graph of files, components, entry points, tests, and dependency edges; unchanged fingerprints are reused without another full scan |
-| `scripts/Invoke-WikiCurator.ps1` | Guarded background Codex run that snapshots every catalog record, validates page citations and coverage, then atomically publishes the private project Wiki |
+| `scripts/Invoke-WikiCurator.ps1` | Guarded background job that snapshots every catalog record, validates page citations and coverage, then atomically publishes the private project Wiki |
 | `scripts/Get-Wiki.ps1` | Scoped read model for the dashboard Wiki index and page details; only published snapshots are returned |
 | `scripts/Finalize-RepositoryKnowledgeMaps.ps1` | Final Knowledge Keeper publication hook that atomically records verified knowledge references against each task repository map |
 | `scripts/Publish-AgentOutcome.ps1` | Validates configured artifacts, completes the role, and only then publishes its shared outcome |
@@ -73,7 +76,7 @@ The repository-level diagram shows how source-controlled configuration, prompts,
 | `dashboard` | Full-width loopback UI with local diff review, coverage/verifier matrix, finding lifecycle, external PR reports, persisted statuses, live logs, interventions, manual closure, revision reopen, and tracked elevated runspaces |
 | `knowledge/managed/global` | Shared technical knowledge: architecture practices, requirements analysis, implementation, testing, and code-review standards |
 | `knowledge/managed/projects/<project-id>` | Project-scoped domain, business, API, integration, and product knowledge shared by all repositories in that project |
-| `%LOCALAPPDATA%/Codex/development-agent-ecosystem` | Mutable task ledgers, review prompts, notes, reports, and scheduler backups |
+| `runtime.stateRoot` | Mutable task ledgers, review prompts, notes, reports, and scheduler backups |
 
 ### Extension points shown on the diagram
 
@@ -125,11 +128,11 @@ Dashed green `+` badges identify supported extension points:
 |---|---|
 | `+ REPOSITORIES` | Add an enabled object to `repositories[]`; the dashboard and Review Monitor pick it up on their next start |
 | `+ PROMPT PATHS` | Add a Markdown file and reference it from the target agent's `promptPaths[]` |
-| `+ SKILL.MD` | Add a plugin skill directory containing `SKILL.md` and `agents/openai.yaml`, then reference it from `skillPaths[]` |
+| `+ SKILL.MD` | Add a shared `SKILL.md`, reference it from `skillPaths[]` and update the portable inventory and client metadata |
 | `+ KNOWLEDGE ROOT` | Add a seed source, managed component knowledge, or a verified decision root under `knowledge` |
 | `+ UI / DOCS` | Add maintained operator guidance or dashboard assets without changing agent contracts |
 | `+ VALIDATORS` | Extend semantic checks in `AgentEcosystem.psm1` and the corresponding JSON schema together |
-| `+ COMPILE STEPS` | Extend agent TOML generation while keeping `config/agents.json` canonical |
+| `+ COMPILE STEPS` | Extend profile generation for the chosen runner while keeping shared settings in `config/agents.json` |
 | `+ WORKFLOWS` | Add a guarded runtime script and expose its responsibility through Orchestrator or the dashboard |
 | `+ REVIEW INPUTS` | Add a trusted adapter that normalizes evidence before it enters the untrusted review context |
 | `+ UI ROUTES` | Add a loopback API route with session-token validation and a matching dashboard control |
@@ -309,7 +312,7 @@ stateDiagram-v2
 
 ## Per-task artifacts
 
-Runtime task history is stored outside the repository under `%LOCALAPPDATA%/Codex/development-agent-ecosystem/tasks/<task-id>`:
+The host stores task history under `${STATE_ROOT}/tasks/<task-id>`. Resolve `${STATE_ROOT}` from the active `runtime.stateRoot` so an upgrade continues to use its original files.
 
 - `task.json`: task identity, ordered `repositoryIds[]`, backward-compatible primary `repositoryId`, and current state;
 - `task-ledger.jsonl`: append-only communication, workflow and agent status, `question-opened` / `question-resolved`, and user intervention comments;
@@ -332,7 +335,7 @@ Runtime task history is stored outside the repository under `%LOCALAPPDATA%/Code
 - `agent-failure-*.json`, `health-check-result.json`, `health-recovery-result.json`, and health recovery logs.
 - `health-repair-routing.json` records a bounded, single-owner correction handoff when Health Check cannot perform the repair inside the ecosystem recovery workspace.
 
-The global `%LOCALAPPDATA%/Codex/development-agent-ecosystem/workspace-coordinator.json` records active task leases up to `maxActiveTasks`; its lock file serializes admission, heartbeat, recovery, and release. Each lease records the controller PID and process-start identity. Before admission, terminal leases and leases whose exact heartbeat is older than `staleLeaseGraceSeconds` are released without deleting their clone; PID/start identity distinguishes an exited host from an expired in-process runspace while active runners refresh exact task/run/lease ownership every `leaseHeartbeatSeconds`. Full clones live below `workflow.workspaceScheduling.workspaceRoot/task-<task-key>/repo-<repository-key>`, while manifests live in the task directory. A released clone is retained for explicit resume while its task remains open and is never reused by another task; final summarized closure deletes it and records the manifest as `cleaned`. No scheduler path executes in `repositories[].localWorkspace` or uses worktrees, reset, clean, or Git stash for task switching.
+The global `${STATE_ROOT}/workspace-coordinator.json` records active task leases up to `maxActiveTasks`; its lock file serializes admission, heartbeat, recovery, and release. Each lease records the controller PID and process-start identity. Before admission, terminal leases and leases whose exact heartbeat is older than `staleLeaseGraceSeconds` are released without deleting their clone; PID/start identity distinguishes an exited host from an expired in-process runspace while active runners refresh exact task/run/lease ownership every `leaseHeartbeatSeconds`. Full clones live below `workflow.workspaceScheduling.workspaceRoot/task-<task-key>/repo-<repository-key>`, while manifests live in the task directory. A released clone is retained for explicit resume while its task remains open and is never reused by another task; final summarized closure deletes it and records the manifest as `cleaned`. No scheduler path executes in `repositories[].localWorkspace` or uses worktrees, reset, clean, or Git stash for task switching.
 
 `task.json` is a current-state projection used for fast dashboard rendering. `task-ledger.jsonl` remains the durable public history. Open questions are reconstructed by subtracting every `question-resolved` evidence reference from `question-opened` events; a targeted dashboard answer closes only its selected question. Applicable comments are coalesced at end-of-block checkpoints, so saving comments does not restart a running role. Agents do not poll while a block is running and perform a final comment check before outcome publication. General resume computes a checkpoint and dispatches only unfinished roles; explicit targeted restart dispatches exactly one stopped or completed role. Per-agent baselines in `resume-artifact-index.json` let each role reuse summaries for artifacts it previously consumed without allowing another role to advance its baseline. Only the resume plan supplied to an agent advances that agent's baseline; post-outcome bookkeeping preserves every baseline so the next chained role receives every hash-divergent artifact as changed. The dashboard polling itself is deterministic and does not invoke a model. Health recovery receives configured tails rather than complete historical logs. PR comment fingerprints are stored per PR; only that PR is forced, while `pending-review-changes.json` records `pending-ai-review` or `requires-human-intervention` until AI processing succeeds. Pipeline Monitor uses low reasoning effort and lets its native monitor perform repeated status polling without repeated model turns. Post-push classification is also deterministic: only code/test failures create a deduplicated Developer request, while infrastructure/no-run/unknown states remain at their proper gate and the cycle stops after three attempts.
 
@@ -371,7 +374,9 @@ The circuit transitions `healthy → suspect → open → half-open → healthy`
 
 The trusted host resolves a provider independently for every role run. Precedence is: task-scoped override, agent default, then the configured default provider. The selected complexity tier is mapped through `providerRouting.providers.<provider>.models`, so equivalent routine, standard, complex, and critical work can use provider-specific model IDs and supported reasoning effort. Each decision is appended to `provider-routing.json`; secrets and OAuth tokens are never written there.
 
-Codex, GitHub Copilot, and Claude use separate CLI adapters but share the same task lease, role prompt, outcome validation, execution guard, and MCP session policy. MCP is attempted first for allowlisted roles. The local `ecosystem-read` adapter is injected with a signed task session; external adapters are provider-owned registrations enabled by name with the exact role tool allowlist. Claude preflights its registration and Copilot receives explicit enable/allow flags, so an unavailable external adapter fails observably. A transport, protocol, registration, or tool failure opens the existing circuit and the one permitted targeted retry uses classic context; provider selection does not change for those failures. A positively classified usage-limit failure creates `provider-limit-<agent>.json`, records a task event, switches that role's task-local provider override to Codex, and re-enters the targeted role with the same workspace lease. Codex limit failures remain terminal, preventing a fallback loop.
+[Native runners and local adapters](portable-runners.md) share the same task lease, scoped evidence and artifact validation. The adapter receives only a temporary task session when needed. Background Wiki jobs use a snapshot and PR review receives a read-only patch. The dashboard uses the local runner inventory. Usage limits change a provider only under an explicitly configured fallback policy.
+
+When [automatic switching](portable-runners.md#automatic-switch-on-usage-limits) is enabled, a confirmed usage limit can restart the affected role on the configured fallback. A role already on that runner stops. This setting does not affect the choice of chat client.
 
 At runtime, the dashboard shows the effective provider on every agent card. **Switch and restart** stops the current workflow after confirmation, writes only a task-local override, and schedules only the selected role. Completed upstream roles and artifacts remain unchanged.
 

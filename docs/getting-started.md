@@ -12,7 +12,7 @@ Open the ecosystem checkout and send this request in your language.
 
 > Follow [SETUP_WITH_LLM.md](../SETUP_WITH_LLM.md). I am new here. Explain my options, help me connect my first project and run the checks with me.
 
-The assistant should identify its tools and ask where you want to use the result. A Windows installation with PowerShell 7 can run the complete workflow. If your editor supports only file operations, choose the [Claude](../INSTALL-CLAUDE-VSCODE-AGENTS.md) or [Copilot](../INSTALL-COPILOT-VSCODE-AGENTS.md) profile. For standalone agents in a supported terminal, follow [chat-only setup](../INSTALL-CHAT-ONLY-AGENTS.md).
+Tell the assistant which client should receive the setup. [Choose a portable pack or a managed host](portable-runners.md). A Markdown-capable client can import the roles and skills. The full workflow runs on Windows with PowerShell 7.4+ and a configured runner. For file-only setup in VS Code use the [Claude](../INSTALL-CLAUDE-VSCODE-AGENTS.md) or [Copilot](../INSTALL-COPILOT-VSCODE-AGENTS.md) instructions. For standalone agents in a supported terminal, follow [chat-only setup](../INSTALL-CHAT-ONLY-AGENTS.md).
 
 ## Connect your first project
 
@@ -25,14 +25,15 @@ The assistant should identify its tools and ask where you want to use the result
 
 | I want to… | Choose | How to tell it works |
 |---|---|---|
-| Ask about decisions in ordinary Codex chats | Project knowledge | Ask what material exists for Library. An empty project should still appear. |
+| Ask about decisions in a connected chat | Project knowledge | Ask what material exists for Library. An empty project should still appear. |
 | Browse notes on the desktop | Obsidian | Open **Agent Knowledge** and follow a link from **Published → Home**. Keep personal notes in **Personal**. |
 | Read illustrated feature guides | Wiki Curator | Check the first successful build under **Wiki**. A guide should explain the user flow and link its evidence. |
 | Track assigned pull requests | Review Monitor | Look under **Reviews** for the last successful discovery, account and time. An empty inbox alone proves nothing about connectivity. |
 | Run routine checks automatically | Scheduled tasks | Review the account, selected jobs, next run and enabled state. |
+| Continue after a usage limit | Choose an optional [fallback runner](portable-runners.md#automatic-switch-on-usage-limits) | Check the selected target or confirm switching is off. |
 | Make a code change | Managed workflow | Review the proposed task scope, repository and readiness before implementation. |
 
-Wiki Curator and model-based PR review use Codex. Both can be disabled. You can use Claude or Copilot for other roles. The full runtime publishes its Markdown library locally even if you skip the desktop application. Adding a plugin or enabling a job can change local settings. Review the proposed changes before proceeding.
+[Choose the assistant and the runner](portable-runners.md) independently. Wiki Curator and model-based PR review require native support or a compatible background adapter. The local library works with or without the desktop app. Confirm any plugin or scheduled task before installation.
 
 ## Try it once
 

@@ -2,7 +2,7 @@
 param(
     [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9._-]+$')][string]$TaskId,
     [Parameter(Mandatory)][ValidatePattern('^[a-z][a-z0-9_]*$')][string]$AgentId,
-    [Parameter(Mandatory)][ValidateSet('codex','copilot','claude')][string]$Provider,
+    [Parameter(Mandatory)][ValidateSet('codex','copilot','claude','adapter')][string]$Provider,
     [switch]$Resume,
     [switch]$AutomaticLimitFallback,
     [string]$ConfigPath=(Join-Path (Split-Path -Parent $PSScriptRoot) 'config\agents.json'),

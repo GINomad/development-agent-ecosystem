@@ -693,24 +693,25 @@
       "properties": {
         "enabled": { "const": true },
         "artifactName": { "const": "provider-routing.json" },
-        "defaultProvider": { "enum": ["codex", "copilot", "claude"] },
+        "defaultProvider": { "enum": ["auto", "codex", "copilot", "claude", "adapter"] },
         "limitFallback": {
           "type": "object",
           "additionalProperties": false,
           "required": ["enabled", "provider"],
           "properties": {
             "enabled": { "type": "boolean" },
-            "provider": { "const": "codex" }
+            "provider": { "enum": ["auto", "codex", "copilot", "claude", "adapter"] }
           }
         },
         "providers": {
           "type": "object",
-          "required": ["codex", "copilot", "claude"],
+          "minProperties": 1,
           "additionalProperties": false,
           "properties": {
             "codex": { "$ref": "#/$defs/provider" },
             "copilot": { "$ref": "#/$defs/provider" },
-            "claude": { "$ref": "#/$defs/provider" }
+            "claude": { "$ref": "#/$defs/provider" },
+            "adapter": { "$ref": "#/$defs/provider" }
           }
         }
       }
@@ -1835,6 +1836,7 @@
       "required": ["command", "supportsMcp", "supportsReasoningEffort", "models"],
       "properties": {
         "command": { "type": "string", "minLength": 1 },
+        "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
         "supportsMcp": { "type": "boolean" },
         "supportsReasoningEffort": { "type": "boolean" },
         "models": {
@@ -1885,7 +1887,7 @@
           "type": "string",
           "pattern": "^[a-z][a-z0-9_]*$"
         },
-        "provider": { "enum": ["codex", "copilot", "claude"] },
+        "provider": { "enum": ["auto", "codex", "copilot", "claude", "adapter"] },
         "executionScope": {"enum":["background","workflow"]},
         "description": {
           "type": "string",

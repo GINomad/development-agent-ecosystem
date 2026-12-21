@@ -11,8 +11,9 @@ param(
     [switch] $EnableChatKnowledge,
     [switch] $InteractiveProviderSetup,
     [switch] $ChatOnly,
-    [ValidateSet('codex','copilot','claude','gemini')][string] $ChatProvider = 'codex',
+    [ValidateSet('codex','copilot','claude','gemini')][string] $ChatProvider,
     [string] $ChatInstallRoot,
+    [string] $Client,
     [string] $ValidationOutputRoot
 )
 
@@ -22,7 +23,26 @@ Import-Module (Join-Path $PSScriptRoot 'AgentEcosystem.psm1') -Force
 $ConfigPath = Resolve-EcosystemConfigPath -ConfigPath $ConfigPath
 $root = Get-EcosystemRoot
 $config = Get-EcosystemConfig -ConfigPath $ConfigPath -CodexHome $CodexHome
+if(-not $Client){
+    if($ChatOnly -and $ChatProvider){$Client=$ChatProvider}
+    elseif($ChatOnly){
+        $detected=& (Join-Path $PSScriptRoot 'Initialize-SetupEnvironment.ps1') -Standalone
+        if($detected.NeedsClient){throw 'Confirm the target chat client with -Client.'}
+        $Client=$detected.Client
+    }
+    elseif($config.providerRouting.defaultProvider -eq 'codex'){$Client='codex'}
+    else{$Client=$config.providerRouting.defaultProvider}
+}
+$portableChat=$Client -ne 'codex'
+if($ChatOnly -and ($Client -notin @('codex','copilot','claude','gemini'))){
+    if(-not $ChatInstallRoot -or $EnableChatKnowledge){throw 'Supply a standalone directory. MCP requires the complete host.'}
+    $portable=& node (Join-Path $PSScriptRoot 'Install-PortableAgent.cjs') $Client $ChatInstallRoot --install
+    if($LASTEXITCODE){throw 'Portable skill installation failed.'}
+    $result=$portable|ConvertFrom-Json
+    return [pscustomobject]@{Installed=$true;Ready=$result.verified;Diagnostics=$result}
+}
 if($ChatOnly){
+    $ChatProvider=$Client
     if($EnableChatKnowledge){throw 'Use the full installation for the published knowledge library.'}
     $parameters=@{Provider=$ChatProvider;ConfigPath=$ConfigPath;CodexHome=$CodexHome}
     if($ChatInstallRoot){$parameters.DestinationRoot=$ChatInstallRoot}
@@ -37,24 +57,38 @@ $pipelinePolicySetup = & (Join-Path $PSScriptRoot 'Get-PipelinePolicySetup.ps1')
 if ([bool]$pipelinePolicySetup.requiresDecision) {
     throw 'Pipeline policy is unconfigured. Choose disabled, observe-only, or guarded-delivery through the LLM setup interview before installation.'
 }
-if($EnableChatKnowledge -and $SkipPlugin){throw 'Ordinary Codex chats require the ecosystem plugin. Omit -SkipPlugin.'}
+if($EnableChatKnowledge -and -not $portableChat -and $SkipPlugin){throw 'Ordinary Codex chats require the ecosystem plugin. Omit -SkipPlugin.'}
 if($InteractiveProviderSetup){
     if($ConfigPath -eq (Join-Path $root 'config/agents.json')){
         throw 'Create config/agents.local.json for this instance before saving provider selections.'
     }
     $rawConfig=Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8|ConvertFrom-Json
-    Write-Host 'Choose a provider for each agent: codex, copilot, or claude. Press Enter to keep the current value.'
+    $runners=@($rawConfig.providerRouting.providers.PSObject.Properties.Name)
+    Write-Host ("Choose a configured runner for each agent. Press Enter to keep the current value. Available runners include "+($runners -join ', '))
     foreach($agent in @($rawConfig.agents)){
         $current=[string]$agent.provider
         $choice=(Read-Host ("{0} [{1}]" -f [string]$agent.name,$current)).Trim().ToLowerInvariant()
         if(-not $choice){$choice=$current}
-        if($choice -notin @('codex','copilot','claude')){throw "Unsupported provider '$choice' for agent '$($agent.id)'."}
+        if($choice -notin $runners){throw "Unconfigured provider '$choice' for agent '$($agent.id)'."}
+        $level=@($rawConfig.modelRouting.rolePolicies|Where-Object agentId -eq $agent.id)[0].defaultTier
+        if($choice -ne $current){$agent.model=$rawConfig.providerRouting.providers.$choice.models.$level.model}
         $agent.provider=$choice
     }
+    $policy=$rawConfig.providerRouting.limitFallback
+    $previous=if($policy.enabled){$policy.provider}else{'off'}
+    Write-Host 'A usage limit can restart the affected role with another account. That provider will receive its task context and may bill you.'
+    $answer=(Read-Host ("Automatic switch on usage limit [off, {0}]. Enter keeps {1}" -f ($runners -join ', '),$previous)).Trim().ToLowerInvariant()
+    if($answer -eq 'off'){$policy.enabled=$false}
+    elseif($answer){
+        if($answer -notin $runners){throw 'Use Set-ProviderFallback.ps1 to configure this runner before installation.'}
+        $policy.provider=$answer
+        $policy.enabled=$true
+    }
+    $selection=& (Join-Path $PSScriptRoot 'Test-RunnerConfiguration.ps1') -Config $rawConfig
     Write-Utf8NoBomAtomic -Path $ConfigPath -Content (($rawConfig|ConvertTo-Json -Depth 100)+[Environment]::NewLine)
     $config=Get-EcosystemConfig -ConfigPath $ConfigPath -CodexHome $CodexHome
     $auth=& (Join-Path $PSScriptRoot 'Get-AgentProviderAuth.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome
-    foreach($provider in @($auth.providers|Where-Object{$_.provider -in @($config.agents.provider|Select-Object -Unique)})){
+    foreach($provider in @($auth.providers|Where-Object{$_.provider -in $selection.Selected})){
         Write-Host ("{0}: installed={1}; auth={2}" -f $provider.provider,$provider.installed,$provider.authStatus)
         if($provider.provider -in @('copilot','claude') -and $provider.installed){
             $login=(Read-Host ("Start provider-owned login for {0}? [y/N]" -f $provider.provider)).Trim()
@@ -63,12 +97,11 @@ if($InteractiveProviderSetup){
     }
 }
 
-$wikiAgent=@($config.agents|Where-Object id -eq 'wiki_curator')
-if($config.knowledge.wiki.enabled -and ($wikiAgent.Count -ne 1 -or $wikiAgent[0].provider -ne 'codex')){
-    throw 'Background Wiki Curator requires Codex. Assign that role to Codex or disable knowledge.wiki.enabled.'
-}
-if(($config.review.monitorEnabled -or $EnableChatKnowledge -or @($config.agents|Where-Object provider -eq 'codex').Count) -and -not (Resolve-CodexCliPath)){
-    throw 'Codex is required for the selected roles, Review Monitor or ordinary Codex chat integration. Check the selected providers and services.'
+if($portableChat -and $EnableChatKnowledge -and -not $ChatInstallRoot){throw 'Choose an empty portable profile directory before registration.'}
+$runnerCheck=& (Join-Path $PSScriptRoot 'Test-RunnerConfiguration.ps1') -Config $config
+$codexSelected='codex' -in $runnerCheck.Selected
+if((($EnableChatKnowledge -and -not $portableChat) -or $codexSelected) -and -not (Resolve-CodexCliPath)){
+    throw 'Install the explicitly selected Codex runner or chat integration.'
 }
 $originalHome=$env:CODEX_HOME
 try {
@@ -76,7 +109,6 @@ if($CodexHome){$env:CODEX_HOME=Get-DefaultCodexHome -Override $CodexHome}
 $knowledge = @(foreach ($project in @($config.projects | Where-Object enabled)) {
     & (Join-Path $PSScriptRoot 'Import-InitialKnowledge.ps1') -ProjectId $project.id -ConfigPath $ConfigPath -CodexHome $CodexHome
 })
-$codexSelected=@($config.agents|Where-Object{[string]$_.provider -eq 'codex'}).Count -gt 0
 $catalog = & (Join-Path $PSScriptRoot 'Update-KnowledgeCatalog.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome
 $agents = if($codexSelected){& (Join-Path $PSScriptRoot 'Sync-AgentDefinitions.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome -Install}else{[pscustomobject]@{Installed=$false;OutputDirectory=$null;AgentFiles=@();Reason='No agent is assigned to Codex.'}}
 $review = if($config.review.monitorEnabled){
@@ -85,7 +117,7 @@ $review = if($config.review.monitorEnabled){
 $mcpHealth = & (Join-Path $PSScriptRoot 'Test-McpServerHealth.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome
 if (-not [bool]$mcpHealth.Healthy) { throw "Configured local MCP server is unhealthy: $($mcpHealth.Reason)" }
 $registeredMcp=@()
-if($codexSelected -or $EnableChatKnowledge){
+if($codexSelected -or ($EnableChatKnowledge -and -not $portableChat)){
     $codexCliPath=Resolve-CodexCliPath
     if(-not $codexCliPath){throw 'Codex CLI was not found for agents assigned to Codex.'}
     try{$mcpInventory=& $codexCliPath mcp list --json 2>$null;if($LASTEXITCODE -ne 0 -or -not $mcpInventory){throw 'empty inventory'};$mcpInventory=$mcpInventory|ConvertFrom-Json;$registeredMcp=if($mcpInventory.PSObject.Properties['servers']){@($mcpInventory.servers)}else{@($mcpInventory)}}catch{throw 'Codex MCP inventory cannot be verified for agents assigned to Codex; installation is denied.'}
@@ -109,7 +141,7 @@ $guards=& (Join-Path $PSScriptRoot 'Install-PublicationGuards.ps1')
 if(-not $guards.Enabled){throw 'Missing publication protection.'}
 
 $pluginResult = $null
-if ((-not $SkipPlugin -and $codexSelected) -or $EnableChatKnowledge) {
+if ((-not $SkipPlugin -and $codexSelected) -or ($EnableChatKnowledge -and -not $portableChat)) {
     $marketplaceResponse = & $codexCliPath plugin marketplace list --json | ConvertFrom-Json
     if($LASTEXITCODE){throw 'Unable to inspect plugin marketplaces.'}
     $marketplaces = @($marketplaceResponse.marketplaces)
@@ -134,7 +166,13 @@ if ((-not $SkipPlugin -and $codexSelected) -or $EnableChatKnowledge) {
 }
 
 $chatKnowledge=$null
-if($EnableChatKnowledge){
+if($portableChat -and ($ChatInstallRoot -or $EnableChatKnowledge)){
+    $portableArgs=@($Client,$ChatInstallRoot,'--install')
+    if($EnableChatKnowledge){$portableArgs+=@('--mcp',$ConfigPath,(Join-Path $PSHOME 'pwsh.exe'))}
+    $portable=& node (Join-Path $PSScriptRoot 'Install-PortableAgent.cjs') @portableArgs
+    if($LASTEXITCODE){throw 'Portable profile installation failed.'}
+    $chatKnowledge=$portable|ConvertFrom-Json
+}elseif($EnableChatKnowledge){
     $chatKnowledge=& (Join-Path $PSScriptRoot 'Install-ChatKnowledge.ps1') -CodexPath $codexCliPath -CodexHome $CodexHome -ConfigPath $ConfigPath
     $overview=& (Join-Path $PSScriptRoot 'Invoke-EcosystemChat.ps1') -Tool get_overview -ConfigPath $ConfigPath|ConvertFrom-Json
     if('find-project-knowledge' -notin $overview.skills){throw 'Missing ordinary chat skill.'}
@@ -144,7 +182,7 @@ if($EnableChatKnowledge){
     if(-not @($registeredMcp|Where-Object {$_.name -eq 'ecosystem-chat' -and $_.enabled}).Count){throw 'Missing chat registration.'}
 }
 $routing=$null
-if($codexSelected -or $EnableChatKnowledge){
+if(-not $portableChat -and ($codexSelected -or $EnableChatKnowledge)){
     $routing=& (Join-Path $PSScriptRoot 'Install-ChatRouting.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome
 }
 $obsidian = $null
@@ -161,7 +199,7 @@ if(-not $SkipDashboard){
     $dashboard=& (Join-Path $PSScriptRoot 'Confirm-SetupDashboard.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome -StartIfMissing
 }
 $selfTest=& (Join-Path $PSScriptRoot 'Invoke-SetupDiagnostics.ps1') @validationParameters
-$checks=@{ConfigPath=$ConfigPath;CodexHome=$CodexHome;CheckDashboard=(-not $SkipDashboard);CheckChatKnowledge=[bool]$EnableChatKnowledge
+$checks=@{ConfigPath=$ConfigPath;CodexHome=$CodexHome;CheckDashboard=(-not $SkipDashboard);CheckChatKnowledge=[bool]$EnableChatKnowledge;PortableChatRoot=$(if($portableChat){$ChatInstallRoot})
     CheckSchedules=[bool]$MigrateScheduledTasks;CheckObsidian=($null -ne $obsidian);SkipPlugin=[bool]$SkipPlugin}
 $report=& (Join-Path $PSScriptRoot 'Test-DeveloperSetup.ps1') @checks
 if(-not $report.Passed){
@@ -175,13 +213,15 @@ $ready=$tests.Passed -and $tests.CleanedUp -and $selfTest.Passed -and $selfTest.
 [pscustomobject]@{
     Installed = $true
     Ready = $ready
-    Message = if($ready){'Ready for use. Local diagnostics passed and test data was removed.'}else{'Setup requires attention. Review the failed checks before use.'}
+    Message = if(-not $ready){'Setup requires attention. Review the failed checks before use.'}elseif($portableChat -and $EnableChatKnowledge){'Local host ready. Import the generated MCP descriptor in the selected client and verify a live read.'}else{'Ready for use. Local diagnostics passed and test data was removed.'}
     Diagnostics = $report
     Dashboard = $dashboard
     PublicationGuards = $guards
     SelfTest = $selfTest
     StorageMode = $config.knowledge.storageMode
     ChatRouting = $routing
+    RunnerCheck = $runnerCheck
+    ImportChatProfile = ($portableChat -and $EnableChatKnowledge)
     RepositoryRoot = $root
     AgentInstallRoot = $agents.OutputDirectory
     Knowledge = $knowledge

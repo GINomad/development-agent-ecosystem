@@ -22,7 +22,7 @@ $providerId=if($taskOverride){$taskOverride}elseif($agent.PSObject.Properties['p
 $providerProperty=$routing.providers.PSObject.Properties[$providerId];if(-not $providerProperty){throw "Agent '$AgentId' selects unsupported provider '$providerId'."};$provider=$providerProperty.Value
 $tierProperty=$provider.models.PSObject.Properties[$Tier];if(-not $tierProperty){throw "Provider '$providerId' has no '$Tier' model mapping."};$mapping=$tierProperty.Value
 $configuredCommand=[string]$provider.command;if(-not $configuredCommand){throw "Provider '$providerId' has no command."}
-$command=switch($providerId){'codex'{Resolve-CodexCliPath}'copilot'{Resolve-CopilotCliPath -Override $configuredCommand}'claude'{Resolve-ClaudeCliPath -Override $configuredCommand}}
+$command=switch($providerId){'adapter'{if((Get-FileHash -LiteralPath $configuredCommand).Hash -ne $provider.sha256){throw 'Adapter changed.'};$configuredCommand}'codex'{Resolve-CodexCliPath}'copilot'{Resolve-CopilotCliPath -Override $configuredCommand}'claude'{Resolve-ClaudeCliPath -Override $configuredCommand}}
 if(-not $command){throw "Provider '$providerId' is not installed or its command is unavailable: $configuredCommand"}
 $model=[string]$mapping.model;$reasoning=[string]$mapping.reasoningEffort;if(-not $model){throw "Provider '$providerId' has no model for '$Tier'."};if(-not [bool]$provider.supportsReasoningEffort -and $reasoning -ne 'none'){throw "Provider '$providerId' does not support reasoning effort; map '$Tier' to 'none'."}
 if ($agent.PSObject.Properties['pinnedCodexModel'] -and $providerId -eq 'codex') {
