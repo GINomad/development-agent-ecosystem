@@ -5,6 +5,9 @@ $ErrorActionPreference='Stop'
 $selected=@($Config.agents.provider|Sort-Object -Unique)
 $needed=@()
 $drivers=$Config.providerRouting.providers
+# Settings editors inspect raw profiles before saving. Match Get-EcosystemConfig
+# for profiles that predate the optional Review Monitor switch.
+$reviewEnabled = -not $Config.review.PSObject.Properties['monitorEnabled'] -or $Config.review.monitorEnabled
 foreach($role in $Config.agents){
     $id=$role.provider
     if($id -eq 'auto' -or -not $drivers.PSObject.Properties[$id]){
@@ -15,7 +18,7 @@ foreach($role in $Config.agents){
         if($Config.knowledge.wiki.enabled -and $id -ne 'codex'){$needed+=@('wiki','workspace-write','snapshot-only')}
         continue
     }
-    if($role.id -eq 'reviewer' -and $Config.review.monitorEnabled -and $id -ne 'codex'){$needed+=@('review','read-only','no-tools')}
+    if($role.id -eq 'reviewer' -and $reviewEnabled -and $id -ne 'codex'){$needed+=@('review','read-only','no-tools')}
     if($role.id -eq 'health_check' -and $Config.health.automaticRecovery.enabled -and $id -ne 'codex'){$needed+=@('health','workspace-write')}
     if($id -eq 'adapter'){$needed+=@('role','task-mcp','server-allowlist','workspace-write','read-only')}
 }

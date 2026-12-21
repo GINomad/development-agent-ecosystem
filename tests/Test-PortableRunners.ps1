@@ -52,6 +52,21 @@ $remaining=& $check -Config (Get-EcosystemConfig -ConfigPath $private)
 if($disabled.Enabled -or -not $disabled.Written -or ($remaining.Selected -join ',') -ne 'claude'){throw 'Disabled fallback still requires extra runners.'}
 $existing=& $fallback -ConfigPath $private -Provider codex
 if(-not $existing.Enabled -or ($existing.Configured.Count -ne 3)){throw 'Previously configured provider did not resume.'}
+$legacyPath=Join-Path $run 'legacy.local.json'
+$legacy=Get-Content (Join-Path $run 'codex.local.json') -Raw|ConvertFrom-Json -Depth 100
+$legacy.review.PSObject.Properties.Remove('monitorEnabled')
+$legacy|ConvertTo-Json -Depth 100|Set-Content -LiteralPath $legacyPath
+$null=& $fallback -ConfigPath $legacyPath -Provider codex
+$restored=Get-EcosystemConfig -ConfigPath $legacyPath
+if(-not $restored.review.monitorEnabled -or -not $restored.providerRouting.limitFallback.enabled -or
+   $restored.providerRouting.limitFallback.provider -ne 'codex'){throw 'Legacy review or fallback choice lost.'}
+$null=& $fallback -ConfigPath $legacyPath -Disable
+if((& $fallback -ConfigPath $legacyPath).Enabled){throw 'Cannot turn off fallback on legacy profile.'}
+$legacy=Get-Content (Join-Path $run 'claude.local.json') -Raw|ConvertFrom-Json -Depth 100
+$legacy.review.PSObject.Properties.Remove('monitorEnabled')
+$rejected=$false
+try{$null=& $check -Config $legacy}catch{$rejected=$_.Exception.Message -like 'Select a compatible adapter*'}
+if(-not $rejected){throw 'Missing legacy Review Monitor switch silently disabled the driver requirement.'}
 $driver=Join-Path $run 'client.cjs'
 [IO.File]::WriteAllText($driver,@'
 module.exports={

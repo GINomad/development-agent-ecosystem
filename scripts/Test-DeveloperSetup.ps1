@@ -131,7 +131,7 @@ try{
         Test-SetupStep 'Codex plugin' {
             $cli=Resolve-CodexCliPath
             $version=(Get-Content (Join-Path $root 'plugins/development-agent-ecosystem/.codex-plugin/plugin.json') -Raw|ConvertFrom-Json).version
-            $installed=(& $cli plugin list --json 2>$null|ConvertFrom-Json).installed
+            $installed=(& $cli plugin list --marketplace personal --json 2>$null|ConvertFrom-Json).installed
             if($LASTEXITCODE -or -not @($installed|Where-Object {$_.pluginId -eq 'development-agent-ecosystem@personal' -and $_.enabled -and $_.version -eq $version}).Count){throw 'Plugin unavailable'}
             "Enabled version $version"
         } 'Check the personal marketplace root and installed plugin version.'
