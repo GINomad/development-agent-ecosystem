@@ -156,3 +156,18 @@ Remove only the Wiki schedule when needed:
 ```
 
 Set `knowledge.wiki.enabled` to `false` to disable the subsystem. Preserve the last successful generation for inspection or later re-enablement.
+
+## Project questions in ordinary Codex chats
+
+After publishing the vault and installing the ecosystem plugin, opt in once from a stable checkout using PowerShell 7.
+
+```powershell
+./scripts/Export-ObsidianVault.ps1 -IfChanged
+./scripts/Install-ChatKnowledge.ps1
+```
+
+The installer registers the local stdio server `ecosystem-chat` and maintains one marked section of the operator's `AGENTS.md`. It accepts `-CodexPath` and `-CodexHome` for a specific installation. A new chat can ask about a feature by name, a prior decision or an agent's responsibilities. The `find-project-knowledge` skill uses `get_overview` to identify projects, aliases, topics, roles and skills. It searches `find_guides`, opens `read_guide` and checks the relevant version, status and freshness with `list_knowledge` and `read_knowledge`.
+
+The server reads only the published project library for enabled projects and shared guidance. It verifies the publication receipt and note hashes. Personal notes, task files, chat transcripts and writes are outside its interface. If native discovery has not refreshed, `./scripts/Invoke-EcosystemChat.ps1 -Tool get_overview` uses the same MCP protocol. Refresh a stale publication before relying on its contents.
+
+Managed agents keep their scoped `ecosystem-read` sessions. Background Wiki runs receive their own snapshot. To remove the ordinary chat integration, run `codex mcp remove ecosystem-chat` and remove the section between the `development-agent-ecosystem:chat:start` and `development-agent-ecosystem:chat:end` comments in the operator's `AGENTS.md`.

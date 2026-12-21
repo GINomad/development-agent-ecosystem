@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1.0",
   "id": "specification-practices",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "distribution": "native-ecosystem-plugin",
   "role": "requirements_analyst",
   "executionModeForAssessment": "research-only",
@@ -14,7 +14,7 @@
   "assets": [
     {
       "path": "plugins/development-agent-ecosystem/skills/analyze-requirements/SKILL.md",
-      "sha256": "ff48a1fd5b4e5965ee06e0ef63720eaef6a3ca64d3b1147a5ea75c7d5cbd95a9"
+      "sha256": "cc26ca902f49e338a63fd6d33c881881d1b192e70305677d9afe7aa34b31eb85"
     },
     {
       "path": "plugins/development-agent-ecosystem/skills/analyze-requirements/agents/openai.yaml",

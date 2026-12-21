@@ -19,22 +19,23 @@ $state=$config.runtime.stateRoot
 $wiki=$config.knowledge.wiki.outputRoot
 $run='0123456789abcdef0123456789abcdef'
 $generation=Join-Path $wiki "generations/$run"
-$page=@{id='sample';projectId='project';title='Sample topic';markdown='Published topic';sources=@(@{id='kn-111111111111111111111111';fingerprint=('a'*64)});artifacts=@();media=@()}
+$page=@{id='sample';projectId='strive-lss';title='Sample topic';markdown='Published topic';sources=@(@{id='kn-111111111111111111111111';fingerprint=('a'*64)});artifacts=@();media=@()}
 $pagePath=Join-Path $generation 'pages/sample.json'
 Write-Json $pagePath $page
-$source=@{id='kn-111111111111111111111111';fingerprint=('a'*64);projectId='project';title='Published source';status='verified';version=1}
+$source=@{id='kn-111111111111111111111111';fingerprint=('a'*64);projectId='strive-lss';title='Published source';status='verified';version=1}
 $checkpoint=@{files=@(@{path='pages/sample.json';sha256=(Get-FileHash $pagePath).Hash});sources=@{knowledge=@($source)}}
 $checkpointPath=Join-Path $generation 'source-checkpoint.json'
 Write-Json $checkpointPath $checkpoint
-$index=@{runId=$run;generatedAtUtc='2026-12-14T00:00:00Z';sourceCheckpointSha256=(Get-FileHash $checkpointPath).Hash;pages=@(@{id='sample';projectId='project';title='Sample topic'})}
+$index=@{runId=$run;generatedAtUtc='2026-12-14T00:00:00Z';sourceCheckpointSha256=(Get-FileHash $checkpointPath).Hash;pages=@(@{id='sample';projectId='strive-lss';title='Sample topic'})}
 Write-Json (Join-Path $generation 'index.json') $index
 Write-Json (Join-Path $wiki 'current.json') @{runId=$run}
 $wikiOnly=& (Join-Path $root 'scripts/Export-ObsidianVault.ps1') -ConfigPath $configPath
 if ($wikiOnly.Status -ne 'published' -or $wikiOnly.Summary.catalogEntries -ne 0 -or $wikiOnly.Summary.pages -ne 1) { throw 'Wiki-only initial export failed.' }
-$entry1=@{id='kn-111111111111111111111111';knowledgeId='one';projectId='project';title='Published source';description='Published description';applicability='project';category='business';tags=@('published');classificationSource='test';status='verified';kind='fact';version=1;fingerprint=('a'*64);updatedAtUtc='2026-12-14T00:00:00Z';freshness='current';recordPath='records/kn-111111111111111111111111/1.json';history=@();provenance=@(@{path='source-one.md';revision='rev-one'});sourceBindings=@()}
-$entry2=@{id='kn-222222222222222222222222';knowledgeId='two';projectId='project';title='Catalog-only';description='Catalog-only description';applicability='project';category='business';tags=@('pending','second');classificationSource='test';status='proposed';kind='fact';version=1;fingerprint=('b'*64);updatedAtUtc='2026-12-14T00:00:00Z';freshness='unreviewed';recordPath='records/kn-222222222222222222222222/1.json';history=@();provenance=@(@{path='source-two.md';revision='rev-two'});sourceBindings=@(@{repositoryId='repo';path='src/two.cs';revision='rev-two'})}
+$entry1=@{id='kn-111111111111111111111111';knowledgeId='one';projectId='strive-lss';title='Published source';description='Published description';applicability='project';category='business';tags=@('published');classificationSource='test';status='verified';kind='fact';version=1;fingerprint=('a'*64);updatedAtUtc='2026-12-14T00:00:00Z';freshness='current';recordPath='records/kn-111111111111111111111111/1.json';history=@();provenance=@(@{path='source-one.md';revision='rev-one'});sourceBindings=@()}
+$entry2=@{id='kn-222222222222222222222222';knowledgeId='two';projectId='lss';title='Catalog-only';description='Catalog-only description';applicability='project';category='business';tags=@('pending','second');classificationSource='test';status='proposed';kind='fact';version=1;fingerprint=('b'*64);updatedAtUtc='2026-12-14T00:00:00Z';freshness='unreviewed';recordPath='records/kn-222222222222222222222222/1.json';history=@();provenance=@(@{path='source-two.md';revision='rev-two'});sourceBindings=@(@{repositoryId='repo';path='src/two.cs';revision='rev-two'})}
 foreach($entry in @($entry1,$entry2)){
     $record=@{id=$entry.id;fingerprint=$entry.fingerprint;title=$entry.title;description=$entry.description;content="Full knowledge for $($entry.id)";applicability=$entry.applicability;sourceBindings=$entry.sourceBindings}
+    if($entry.id -eq $entry2.id){$record.content+=('x'*6020)+' End of detail'}
     Write-Json (Join-Path (Join-Path $state 'knowledge-catalog') $entry.recordPath) $record
 }
 Write-Json (Join-Path $state 'knowledge-catalog/index.json') @{schemaVersion='1.0';generatedAtUtc='2026-12-14T00:00:00Z';entries=@($entry1,$entry2);categories=@();tags=@();coverage=@{}}
@@ -95,14 +96,15 @@ Write-Json $historyPath $history
 $checkpoint.files=@(@{path='pages/sample.json';sha256=(Get-FileHash $pagePath).Hash},@{path='pages/old.json';sha256=(Get-FileHash $historyPath).Hash})
 Write-Json $checkpointPath $checkpoint
 $index.sourceCheckpointSha256=(Get-FileHash $checkpointPath).Hash
-$index.projects=@(@{id='project';name='Example'})
-$index.pages+=@{id='old';projectId='project';title='Earlier details'}
+$index.projects=@(@{id='strive-lss';name='Example'},@{id='lss';name='Legacy'})
+$index.pages+=@{id='old';projectId='strive-lss';title='Earlier details'}
 Write-Json (Join-Path $generation 'index.json') $index
-Write-Json (Join-Path $wiki 'reading-plan.json') @{version=1;guides=@(@{members=@('sample','old');lead='Check the item. [kn-111111111111111111111111 v1]';tags=@('Review')})}
+Write-Json (Join-Path $wiki 'reading-plan.json') @{version=1;projects=@(@{id='strive-lss';name='Example';aliases=@('lss')});guides=@(@{members=@('sample','old');lead='Check the item. [kn-111111111111111111111111 v1]';tags=@('Review')})}
 $export=Join-Path $root 'scripts/Export-ObsidianVault.ps1'
 & $export -ConfigPath $configPath -IfChanged|Out-Null
 $bookmark=Join-Path $published 'Topics/old.md'
 if((Get-Content $bookmark -Raw) -notmatch 'sample\.md#Earlier%20details\)'){throw 'Expected bookmark to current chapter.'}
+& (Join-Path $PSScriptRoot 'Test-ChatKnowledge.ps1') -ConfigPath $configPath -Published $published
 $entry1.freshness='source-missing'
 Write-Json (Join-Path $state 'knowledge-catalog/index.json') @{schemaVersion='1.0';generatedAtUtc='2026-12-14T01:00:00Z';entries=@($entry1,$entry2);categories=@();tags=@();coverage=@{}}
 & $export -ConfigPath $configPath -IfChanged|Out-Null

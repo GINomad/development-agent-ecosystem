@@ -164,7 +164,7 @@ try {
         $previous=Read-Document $marker
         if($previous.owner -ne 'development-agent-ecosystem'){throw 'Unmanaged vault folder.'}
         if(($previous.catalogHash -and -not $catalogHash) -or ($previous.run -and $catalogOnly)){throw 'A previously published source is unavailable. Preserving the vault.'}
-        if($IfChanged -and $previous.PSObject.Properties['format'] -and $previous.format -eq 5 -and $previous.edition -eq $edition -and $previous.run -eq $run -and $previous.catalogHash -eq $catalogHash -and (Test-CurrentPublication) -and (Test-Path -LiteralPath (Join-Path $target 'Home.md'))){
+        if($IfChanged -and $previous.PSObject.Properties['format'] -and $previous.format -eq 6 -and $previous.edition -eq $edition -and $previous.run -eq $run -and $previous.catalogHash -eq $catalogHash -and (Test-CurrentPublication) -and (Test-Path -LiteralPath (Join-Path $target 'Home.md'))){
             Save-CheckMetrics -Status 'current'
             return [pscustomobject]@{Status='current';Vault=$vault;Run=$run;CatalogHash=$catalogHash}
         }
@@ -348,7 +348,7 @@ try {
     Save-Note (Join-Path $stage 'Catalog.md') ($catalogToc -join [Environment]::NewLine)
     Save-Note (Join-Path $stage 'Review.md') ((@('# Review queue','',"Changes pending Wiki refresh · $($pending.Count)") + @($pending | Sort-Object | ForEach-Object {"- $(Label $catalog[$_].title)"}) + @('','## Review or source check required','') + $attention.ToArray()) -join [Environment]::NewLine)
     $duration=[int]([DateTime]::UtcNow-$startedAtUtc).TotalMilliseconds
-    $result=[ordered]@{format=5;edition=$edition;owner='development-agent-ecosystem';run=$run;catalogHash=$catalogHash;pages=$index.pages.Count;sources=$sources.Count;links=$links;catalogEntries=$catalogNotes;catalogVerified=$catalogVerified;catalogSourceLinks=$catalogSourceLinks;pending=$pending.Count}
+    $result=[ordered]@{format=6;edition=$edition;owner='development-agent-ecosystem';run=$run;catalogHash=$catalogHash;pages=$index.pages.Count;sources=$sources.Count;links=$links;catalogEntries=$catalogNotes;catalogVerified=$catalogVerified;catalogSourceLinks=$catalogSourceLinks;pending=$pending.Count}
     if((-not $catalogOnly -and (-not $index.pages.Count -or (Read-Document $pointer).runId -ne $run))){throw 'Wiki publication changed during export.'}
     if($catalogHash -and (Get-FileHash -LiteralPath $catalogPath).Hash -ne $catalogHash){throw 'Knowledge catalog changed during export.'}
     [IO.File]::WriteAllText((Join-Path $stage '.ecosystem.json'),($result|ConvertTo-Json))
@@ -357,6 +357,18 @@ try {
     })
     $manifest=Join-Path $stage '.mcp-index.json'
     $publishedIndex=[ordered]@{format=1;catalogHash=$catalogHash;generatedAtUtc=$catalogTimestamp;entries=$publishedEntries.ToArray();files=$bindings}
+    # Bind navigation to the very same receipt as the notes. No chat transcripts,
+    # file-system paths or task artifacts are needed to discover a topic.
+    $publishedIndex.projects=@(if($guides){$guides.projects})
+    $publishedIndex.topics=@(foreach($p in $index.pages){
+        $item=[ordered]@{id=$p.id;projectId=$p.projectId;title=$p.title;category=(Get-PropertyValue $p 'category');tags=@();aliases=@();sourceProjects=@($p.projectId)}
+        if($guides){
+            $item.tags=@($p.tags)
+            $item.aliases=@($p.aliases)
+            $item.sourceProjects=@($p.sourceProjects)
+        }
+        $item
+    })
     [IO.File]::WriteAllText($manifest,($publishedIndex|ConvertTo-Json -Depth 32 -Compress),[Text.UTF8Encoding]::new($false))
     $mcpIndexHash=Get-EcosystemFileSha256 -Path $manifest
     if($catalogHash -and (Get-FileHash -LiteralPath $catalogPath).Hash -ne $catalogHash){throw 'Knowledge catalog changed during export.'}

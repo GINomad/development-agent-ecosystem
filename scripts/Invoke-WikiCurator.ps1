@@ -215,6 +215,9 @@ try{
         $wikiArguments=[Collections.Generic.List[string]]::new()
         foreach($argument in @('exec','--json','--skip-git-repo-check','--sandbox',$wikiSandboxMode,'--model',$model,'--config',('model_reasoning_effort="'+$effort+'"'))){$wikiArguments.Add($argument)}
         if($env:OS -eq 'Windows_NT' -and -not $useElevatedFallback -and $sandbox -in @('mxc','elevated')){$wikiArguments.Add('--config');$wikiArguments.Add(('windows.sandbox="'+$sandbox+'"'))}
+        # The background writer receives a pinned snapshot. It must not discover
+        # the user's interactive knowledge server, even on an incremental run.
+        foreach($argument in @('--config','mcp_servers.ecosystem-chat.command="pwsh"','--config','mcp_servers.ecosystem-chat.enabled=false')){$wikiArguments.Add($argument)}
         $effectivePrompt=$prompt
         if($useElevatedFallback){$effectivePrompt+="`n`nApproved OS-policy compatibility instructions:`n"+$compatibilityPrompt+"`nWiki scope remains documentation-only: read only supplied input evidence and write only this stage's output. Do not change knowledge records, products, ecosystem source, configuration, security controls, or unrelated files. External services and messages require separate authorization."}
         if($phase-eq'feature-map'){
