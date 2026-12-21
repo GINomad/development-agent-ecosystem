@@ -10,7 +10,9 @@ Import-Module (Join-Path $PSScriptRoot 'AgentEcosystem.psm1') -Force
 $config = Get-EcosystemConfig -ConfigPath $ConfigPath -CodexHome $CodexHome
 $dataRoot = Resolve-EcosystemPath -Value ([string]$config.review.monitorDataRoot) -Config $config -CodexHome $CodexHome
 $promptRoot = Resolve-EcosystemPath -Value ([string]$config.review.generatedPromptRoot) -Config $config -CodexHome $CodexHome
-$reviewSkill = Resolve-EcosystemPath -Value '${REPO_ROOT}/plugins/development-agent-ecosystem/skills/review-against-requirements/SKILL.md' -Config $config -CodexHome $CodexHome
+. (Join-Path $PSScriptRoot 'McpKnowledge.ps1')
+$reviewSkills=@(Get-McpSharedRoleSkills -Config $config -AgentId reviewer -CodexHome $CodexHome)
+if('review-against-requirements' -notin $reviewSkills.Name){throw 'Missing PR review skill.'}
 New-Item -ItemType Directory -Path $dataRoot -Force | Out-Null
 New-Item -ItemType Directory -Path $promptRoot -Force | Out-Null
 
@@ -51,7 +53,7 @@ $derived = [pscustomobject][ordered]@{
         excludeSelfAuthored = [bool]$config.review.excludeSelfAuthored
         maxFilesPerReview = [int]$config.review.maxFilesPerReview
         maxDiffCharacters = [int]$config.review.maxDiffCharacters
-        skillPaths = @($config.agents | Where-Object { [string]$_.id -eq 'reviewer' } | ForEach-Object { $_.skillPaths } | ForEach-Object { Resolve-EcosystemPath -Value ([string]$_) -Config $config -CodexHome $CodexHome })
+        skillPaths = @($reviewSkills.Path)
         promptPaths = @($promptRoot)
         mcp = [pscustomobject][ordered]@{
             mode = [string]$config.review.mcp.mode

@@ -98,3 +98,22 @@ function Get-McpKnowledgeSources {
     }
     @($sources)
 }
+
+# Background jobs span repositories. Their common input must contain only
+# role-approved shared skills, never a union of private project instructions.
+function Get-McpSharedRoleSkills {
+    param($Config,[ValidateSet('wiki_curator','reviewer')][string]$AgentId,[string]$CodexHome)
+    $role=@($Config.agents|Where-Object id -eq $AgentId)
+    $sources=@(Get-McpKnowledgeSources -Config $Config -AgentId $AgentId -SkillsOnly -CodexHome $CodexHome)
+    if($role.Count -ne 1 -or $sources.Count -ne @($role[0].skillPaths).Count){throw "Missing or duplicate shared skill for $AgentId."}
+    $base=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../plugins/development-agent-ecosystem/skills'))+[IO.Path]::DirectorySeparatorChar
+    foreach($source in $sources){
+        # Windows PowerShell 5.1 also runs the scheduled review wrapper.
+        if(-not $source.path.StartsWith($base,[StringComparison]::OrdinalIgnoreCase)){throw "Unexpected shared skill root for $AgentId."}
+        $relative=$source.path.Substring($base.Length).Replace('\','/')
+        if($relative -cnotmatch '^([a-z0-9-]+)/SKILL\.md$'){throw "Unexpected shared skill location for $AgentId."}
+        $name=$Matches[1]
+        $bound=Read-McpBoundSnapshot -Path $source.path -ExpectedSha256 $source.sha256 -Label 'Role skill'
+        [pscustomobject]@{Name=$name;Path=$source.path;Sha256=$bound.Sha256;Bytes=$bound.Bytes;Text=$bound.Text}
+    }
+}

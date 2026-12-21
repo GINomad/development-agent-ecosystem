@@ -2,20 +2,13 @@
 
 ## Prerequisites
 
-- Windows PowerShell 5.1 or PowerShell 7;
-- Codex CLI with plugin and custom-agent support;
-- Git CLI with non-interactive access to every configured canonical clone URL;
-- Azure CLI with access to the configured Azure DevOps organization;
-- a local operator/reference working copy of every configured repository;
-- a writable task-clone root with enough free space for every repository selected by active and resumable open tasks; finally closed summarized task clones are removed automatically.
+Start with [the first-project tour](getting-started.md) and [the guided setup](../SETUP_WITH_LLM.md). For standalone agents use [the provider-specific guide](../INSTALL-CHAT-ONLY-AGENTS.md). The following steps cover the complete Windows runtime.
 
-The current configuration uses Azure CLI at `C:/Program Files/Microsoft SDKs/Azure/CLI2/wbin/az.cmd`. Secrets are not copied into this repository.
+Use PowerShell 7, Git, Node.js and the CLIs selected for your roles. Check WinGet if the desktop app is requested. Confirm sign-in, repository access, writable private storage, disk space for isolated full clones and a free loopback port. Install only the Git provider tools you need. Codex is required for Wiki Curator, automated model-based PR review and ordinary Codex chat discovery. If you have only Copilot or Claude, assign every role to an available provider and turn off both background services.
 
-For a guided developer-specific installation, give the repository directory to an LLM with filesystem and terminal access and ask it to follow [`SETUP_WITH_LLM.md`](../SETUP_WITH_LLM.md). It must interview the developer, show a redacted preview, and obtain confirmation before installation or external actions.
+## 1. Configure your private instance
 
-## 1. Review the shared configuration
-
-Open `config/agents.json` and verify:
+Start from `config/agents.json` only when there is no existing local configuration. Save the complete edited copy as ignored `config/agents.local.json`. Replace all sample repositories and related settings. Preserve any existing private files and settings. Verify the following items.
 
 - `pipeline.policy.configurationStatus` and `pipeline.policy.mode`; run `scripts/Get-PipelinePolicySetup.ps1` and choose `disabled`, `observe-only`, or `guarded-delivery` before installation;
 
@@ -33,25 +26,37 @@ Open `config/agents.json` and verify:
 
 ## 2. Install the plugin and agents
 
+The following example assumes the developer chose all Codex integrations, the desktop app and migration of all scheduled jobs. Review the [option table](#optional-components) first. Omit unapproved switches.
+
 ```powershell
-cd C:\Repos\development-agent-ecosystem
-powershell -ExecutionPolicy Bypass -File .\scripts\Install-AgentEcosystem.ps1
+$cfg = (Resolve-Path .\config\agents.local.json).Path
+.\scripts\Get-AgentProviderAuth.ps1 -ConfigPath $cfg
+.\scripts\Get-PipelinePolicySetup.ps1 -ConfigPath $cfg
+.\scripts\Install-EcosystemScheduledTasks.ps1 -Action Preview -ConfigPath $cfg
+$install = .\scripts\Install-AgentEcosystem.ps1 -ConfigPath $cfg `
+    -ConfirmMcpRegistration -EnableChatKnowledge -MigrateScheduledTasks
+$install.Tests.Passed
 ```
 
-The installer:
+The installer imports configured seeds, publishes the local library, generates Codex definitions where applicable, prepares the selected services and runs the regression suite. It uses the chosen Codex profile for plugin and MCP setup. If providers were already confirmed in chat, keep their saved assignments. Use `-InteractiveProviderSetup` to choose providers in the terminal instead.
 
-1. performs an idempotent, read-only import of the initial knowledge base;
-2. compiles the configured custom agents, including the background Wiki Curator, from the latest JSON configuration; workflow startup or Health Check compiles the derived host-compatible profiles when needed by the standing execution policy;
-3. creates a derived Review Monitor configuration under `%LOCALAPPDATA%`;
-4. runs local validation;
-5. registers this repository as a Codex marketplace and installs the plugin.
+### Optional components
+
+| Component | Enable | Decline or defer |
+|---|---|---|
+| Wiki Curator | `knowledge.wiki.enabled = true` and the Codex curator role | Set the flag to false. Existing publications stay available. |
+| Review Monitor | `review.monitorEnabled = true` with approved remote repositories and Codex | Set it to false. Poll, Daily and the review dashboard register disabled on migration. Manual task review remains available. |
+| Obsidian desktop | Included by default on Windows | Pass `-SkipObsidian`. The published Markdown library still works. |
+| Managed task MCP | Approve `-ConfirmMcpRegistration` for `ecosystem-read` | Omit for an existing registration or a setup without Codex roles. |
+| Ordinary Codex knowledge | Approve `-EnableChatKnowledge` to register `ecosystem-chat` and its guidance | Omit the switch. Existing registrations remain untouched. |
+| Schedules | Preview and approve `-MigrateScheduledTasks` | Omit the switch for manual operation. Review existing jobs on upgrades. |
 
 Configure the private seed source in ignored `config/agents.local.json`. Import is read-only and its managed copy stays under the selected project's local domain root. Import provenance is recorded locally in `.knowledge-import.json`; other projects cannot consume it.
 
 ## 3. Start the dashboard
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\Start-AgentDashboard.ps1
+pwsh -File .\scripts\Start-AgentDashboard.ps1
 ```
 
 The UI is available only on loopback. Its URL contains a random session token, and API requests must also provide that token in a header.
@@ -63,7 +68,7 @@ The UI is available only on loopback. Its URL contains a random session token, a
 .\scripts\Install-EcosystemScheduledTasks.ps1 -Action Install
 ```
 
-`Install` first runs the new monitor with `-DryRun`. It then registers the review, dashboard, lifecycle, continuation, weekly-report, Wiki, and incident-health tasks, verifies that they exist, and only then disables the legacy `Codex PR Review - ...` tasks. Legacy task XML is saved under `%LOCALAPPDATA%\Codex\development-agent-ecosystem\scheduled-task-backup`.
+When Review Monitor is enabled, `Install` first runs it with `-DryRun`. It then registers the review, dashboard, lifecycle, continuation, weekly-report, Wiki, and incident-health tasks, verifies that they exist, and only then disables the legacy `Codex PR Review - ...` tasks. Legacy task XML is saved under `%LOCALAPPDATA%\Codex\development-agent-ecosystem\scheduled-task-backup`.
 
 To add or refresh only the Wiki schedule on a live ecosystem, without rewriting its other scheduled tasks, use:
 
@@ -83,13 +88,18 @@ Enable-ScheduledTask -TaskName 'Development Ecosystem - Wiki Curator'
 
 ## Verify the installation
 
+Run diagnostics with the switches for the features you selected. The checks use the configured profiles and report local failures individually. CLI detection alone cannot confirm sign-in. Verify the approved accounts and repository access separately.
+
 ```powershell
-.\scripts\Test-AgentEcosystem.ps1 | ConvertTo-Json -Depth 8
-.\tests\Test-ReviewVerification.ps1 | ConvertTo-Json -Depth 8
-codex plugin list
-Get-ScheduledTask | Where-Object TaskName -like '*PR Review*' |
-  Select-Object TaskName, State, @{n='Enabled';e={$_.Settings.Enabled}}
+$report = .\scripts\Test-DeveloperSetup.ps1 -ConfigPath $cfg `
+    -CheckChatKnowledge -CheckObsidian -CheckDashboard -CheckSchedules
+$report.Checks | Format-Table -AutoSize
+$report.Passed
 ```
+
+A standalone user can run `./scripts/Test-DeveloperSetup.ps1 -ChatOnly -ChatProvider claude` with the selected provider. Supply the same `-ChatInstallRoot` when you chose a custom destination.
+
+Confirm the installer returned a successful full suite. The suite validates the instance and uses example repositories for synthetic cases. Exercise the selected real project with a manual `Start-DevelopmentWorkflow.ps1 -PrepareOnly` check. Confirm the new chat can locate a feature, open its guide and verify a source. If no records are available, report an empty library. Inspect the next scheduled run, the selected account and the last outcome for enabled jobs. Record failed or untested steps separately.
 
 Before the first live workflow, confirm that the configured clone root is writable, each canonical repository URL can be reached with the approved Git credential flow, and available disk space covers the expected number of retained full clones. The test suite validates scheduler ranges and isolation contracts but intentionally does not perform authenticated network clones.
 
@@ -97,6 +107,6 @@ Before the first live workflow, confirm that the configured clone root is writab
 
 The installer validates the local read-only MCP probe. During the setup interview, choose any external read-only servers by registered name and role; do not place commands, URLs, credentials, or secrets in `agents.json`. Leave unknown or write-capable integrations disabled. Azure DevOps server selection follows [the adapter contract](mcp-azure-adapter-contract.md).
 
-For a first interactive setup, run `Install-AgentEcosystem.ps1 -InteractiveProviderSetup`. It asks for each role's provider and can launch provider-owned Copilot or Claude login. The ecosystem stores no token. A valid selection with no Codex-assigned roles does not require Codex CLI, Codex MCP inventory, or the Codex plugin; the chosen provider CLIs remain required when those roles run. For a dashboard-free installation use `Install-AgentEcosystem.ps1 -ChatOnly -ChatProvider codex|copilot|claude`, or follow `INSTALL-CHAT-ONLY-AGENTS.md` to paste the installer request directly into provider chat.
+For a first interactive setup, run `Install-AgentEcosystem.ps1 -InteractiveProviderSetup`. It asks for each role's provider and can launch provider-owned Copilot or Claude login. The ecosystem stores no token. A selection with no Codex roles, Codex chat integration or Codex background jobs does not require Codex CLI, Codex MCP inventory, or the Codex plugin; the chosen provider CLIs remain required when those roles run. For a dashboard-free installation use `Install-AgentEcosystem.ps1 -ChatOnly -ChatProvider codex|copilot|claude`, or follow `INSTALL-CHAT-ONLY-AGENTS.md` to paste the installer request directly into provider chat.
 
 External MCP adapters are referenced by registered name. Register every selected external server separately in each provider CLI that will execute an MCP-enabled role. Copilot enables the named server with the role tool allowlist; Claude verifies `claude mcp get <name>` before execution. A missing or failed external server is observable as an MCP failure and the bounded retry uses classic context rather than silently omitting the server.

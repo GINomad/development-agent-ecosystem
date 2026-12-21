@@ -12,7 +12,7 @@ function Send-ChatReply($Value){
     [Console]::Out.Flush()
 }
 $loaded=$false
-while($null -ne ($line=[Console]::In.ReadLine())){
+:requests while($null -ne ($line=[Console]::In.ReadLine())){
     $id=$null
     try{
         if($line.Length -gt 65536){throw 'Oversized request.'}
@@ -57,7 +57,12 @@ while($null -ne ($line=[Console]::In.ReadLine())){
                     $result=@{content=@(@{type='text';text=$reason});isError=$true}
                 }
             }
-            default {Send-ChatReply @{jsonrpc='2.0';id=$id;error=@{code=-32601;message='Method not found'}};continue}
+            default {
+                # Clients can probe a newer discovery method before initialize.
+                # Exactly one response is allowed for each request id.
+                Send-ChatReply @{jsonrpc='2.0';id=$id;error=@{code=-32601;message='Method not found'}}
+                continue requests
+            }
         }
         Send-ChatReply @{jsonrpc='2.0';id=$id;result=$result}
     }catch{Send-ChatReply @{jsonrpc='2.0';id=$id;error=@{code=-32602;message='Invalid request or unsupported tool'}}}

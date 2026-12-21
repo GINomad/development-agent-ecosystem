@@ -3,7 +3,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidateSet('get_overview','find_guides','read_guide','list_knowledge','read_knowledge')][string]$Tool,
-    [hashtable]$Arguments=@{}
+    [hashtable]$Arguments=@{},
+    [string]$ConfigPath
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
@@ -16,6 +17,7 @@ $psi.RedirectStandardInput=$true
 $psi.RedirectStandardOutput=$true
 $psi.StandardInputEncoding=$psi.StandardOutputEncoding=[Text.UTF8Encoding]::new($false)
 foreach($arg in @('-NoProfile','-NonInteractive','-File',(Join-Path $PSScriptRoot 'Start-EcosystemChatMcpServer.ps1'))){$psi.ArgumentList.Add($arg)}
+if($ConfigPath){$psi.ArgumentList.Add('-ConfigPath');$psi.ArgumentList.Add([IO.Path]::GetFullPath($ConfigPath))}
 $process=[Diagnostics.Process]::Start($psi)
 function Send-ChatRequest($Request){
     $process.StandardInput.WriteLine((ConvertTo-Json -InputObject $Request -Depth 10 -Compress))

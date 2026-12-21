@@ -9,7 +9,12 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'AgentEcosystem.psm1') -Force
 $config = Get-EcosystemConfig -ConfigPath $ConfigPath -CodexHome $CodexHome
-$sync = & (Join-Path $PSScriptRoot 'Sync-ReviewMonitorConfig.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome
+$reviewEnabled=[bool]$config.review.monitorEnabled
+$sync = if($Action -eq 'Install' -and $reviewEnabled){
+    & (Join-Path $PSScriptRoot 'Sync-ReviewMonitorConfig.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome
+}else{
+    [pscustomobject]@{DataRoot=Resolve-EcosystemPath -Value $config.review.monitorDataRoot -Config $config -CodexHome $CodexHome}
+}
 $wrapper = Join-Path $PSScriptRoot 'Invoke-EnhancedReview.ps1'
 $monitorRoot = Resolve-EcosystemPath -Value ([string]$config.review.monitorSkillRoot) -Config $config -CodexHome $CodexHome
 $dashboard = Join-Path $monitorRoot 'scripts\open_review_dashboard.ps1'
@@ -45,6 +50,7 @@ $legacyNames = @(
 $specification = [pscustomobject]@{
     Action = $Action
     NewTasks = $newNames
+    ReviewMonitorEnabled = $reviewEnabled
     LegacyTasks = @($legacyNames | Where-Object { Get-ScheduledTask -TaskName $_ -ErrorAction SilentlyContinue })
     PollIntervalMinutes = [int]$config.operation.automate.pollIntervalMinutes
     DailyTime = [string]$config.operation.automate.dailyTime
@@ -68,7 +74,7 @@ if ($Action -eq 'Rollback') {
     return [pscustomobject]@{ RolledBack=$true; EnabledLegacyTasks=@($legacyNames); DisabledNewTasks=@($newNames) }
 }
 
-& $wrapper -Mode Manual -DryRun -ConfigPath $ConfigPath -CodexHome $CodexHome
+if($reviewEnabled){& $wrapper -Mode Manual -DryRun -ConfigPath $ConfigPath -CodexHome $CodexHome}
 
 $principal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Limited
 $maintenancePrincipal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Highest
@@ -77,6 +83,8 @@ $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatt
 $wikiSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 12) -MultipleInstances IgnoreNew
 $wikiOutputRoot = Resolve-EcosystemPath -Value ([string]$config.knowledge.wiki.outputRoot) -Config $config -CodexHome $CodexHome
 $wikiSettings.Enabled = [bool]$config.knowledge.wiki.enabled
+$reviewSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 4)
+$reviewSettings.Enabled = $reviewEnabled
 $backgroundPowerShellArguments = '-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass'
 $pollArguments = "$backgroundPowerShellArguments -File $quote$wrapper$quote -Mode Poll -ThrowOnFailure -ConfigPath $quote$ConfigPath$quote"
 $dailyArguments = "$backgroundPowerShellArguments -File $quote$wrapper$quote -Mode Daily -ThrowOnFailure -ConfigPath $quote$ConfigPath$quote"
@@ -125,8 +133,9 @@ foreach ($name in @($legacyNames + $newNames)) {
 
 $legacyDisabled = [Collections.Generic.List[string]]::new()
 try {
-    Register-ScheduledTask -TaskName $newNames[0] -Action $pollAction -Trigger $pollTrigger -Settings $settings -Principal $principal -Description 'Checks active assigned PRs and reruns review when code or comments change.' -Force | Out-Null
-    Register-ScheduledTask -TaskName $newNames[1] -Action $dailyAction -Trigger $dailyTrigger -Settings $settings -Principal $principal -Description 'Runs the vendored ecosystem PR review monitor daily.' -Force | Out-Null
+    $dashboardSettings.Enabled = $reviewEnabled
+    Register-ScheduledTask -TaskName $newNames[0] -Action $pollAction -Trigger $pollTrigger -Settings $reviewSettings -Principal $principal -Description 'Checks active assigned PRs and reruns review when code or comments change.' -Force | Out-Null
+    Register-ScheduledTask -TaskName $newNames[1] -Action $dailyAction -Trigger $dailyTrigger -Settings $reviewSettings -Principal $principal -Description 'Runs the vendored ecosystem PR review monitor daily.' -Force | Out-Null
     Register-ScheduledTask -TaskName $newNames[2] -Action $dashboardAction -Trigger $dashboardTrigger -Settings $dashboardSettings -Principal $principal -Description 'Serves vendored ecosystem review reports on loopback.' -Force | Out-Null
     Register-ScheduledTask -TaskName $newNames[3] -Action $prLifecycleAction -Trigger $prLifecycleTrigger -Settings $settings -Principal $principal -Description 'Synchronizes task PR status without AI polling and routes completed PR tasks through Orchestrator for final Knowledge Keeper publication.' -Force | Out-Null
     Register-ScheduledTask -TaskName $newNames[4] -Action $continuationAction -Trigger $continuationTrigger -Settings $continuationSettings -Principal $maintenancePrincipal -Description 'Runs one hidden resident elevated recovery host; the recurring trigger is ignored while healthy and relaunches it after termination.' -Force | Out-Null

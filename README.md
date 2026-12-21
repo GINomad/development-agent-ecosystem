@@ -1,5 +1,7 @@
 # Development Agent Ecosystem
 
+Start with the [illustrated first-project tour](docs/getting-started.md). Open this checkout in your assistant and ask it to follow [the guided installation prompt](SETUP_WITH_LLM.md). It will identify the host, ask for a project name and clone links, offer optional services, then verify the installation. For an existing installation, see [diagnostics and updates](docs/installation.md#verify-the-installation).
+
 Shared engineering/architecture skills and local-only project domain knowledge:
 see [engineering skills](docs/engineering-skills.md). Run the publication boundary
 check before committing; preserve local project knowledge when applying the
@@ -11,13 +13,15 @@ An evidence-first local multi-provider ecosystem for the complete software deliv
 
 Harness quality is measured from the same task artifacts that drive delivery. Requirements publish stable acceptance scenarios; implementation and review bind every verdict to evidence and the exact commit. `New-HarnessEvaluationReport.ps1` compares completed criteria, false completions, human interventions, recovery, elapsed time, and reported tokens only within cohorts using the same provider/model/reasoning signature and configured context budgets. `Get-KnowledgeFreshnessReport.ps1` reports knowledge whose bound source changed, whose scheduled review is due, or whose owner/source/revalidation metadata is missing.
 
-The canonical configuration is [`config/agents.json`](config/agents.json). Every workflow start reloads and validates this JSON file, then compiles it into native Codex agent TOML definitions. Do not edit generated TOML files manually.
+[The tracked template](config/agents.json) supplies examples and shared defaults. The runtime loads the complete private `config/agents.local.json` when present. Keep project details and personal settings there. Codex definitions are generated from the effective settings.
 
 ## Included components
 
 | Component | Responsibility | Boundary |
 |---|---|---|
 | Workflow Orchestrator | Classifies the requested outcome, chooses the narrowest configured execution mode, persists routing, dispatches only its permitted agent sequence, and coordinates capacity-limited leases for isolated per-task Git clones | Does not perform requirements, knowledge, implementation, review, pipeline, or health work; no-code/research-only boundaries, explicit targets, and approval gates are preserved |
+| Wiki Curator | Groups evidence into guides with steps, Mermaid diagrams and source links | Optional background role with a pinned snapshot |
+| Ordinary Codex chat | Discovers topics, roles and skills through `ecosystem-chat` | Read access to published knowledge only |
 | Knowledge Keeper | Pull-based knowledge and skill service, final outcomes, task summary, and verified knowledge updates with a documentation-style human-readable presentation | Never routes routine comments, polls subagents, ingests unfinished context, or presents proposed knowledge as user guidance |
 | Requirements Analyst | Azure Boards tasks, comments, code, and knowledge; discrepancies, questions, implementation planning, and a plain-language dashboard presentation of requirements and workflow | Never marks unclear scope as ready |
 | Developer | Branch creation, ready-scope implementation, tests, and implementation evidence | Applies review findings only after human approval |
@@ -39,11 +43,11 @@ Model selection is cost-aware and configuration-driven. Before every Orchestrato
 
 For a new machine or developer, give this repository directory to an LLM and ask it to follow [SETUP_WITH_LLM.md](SETUP_WITH_LLM.md). The LLM reads the canonical documentation, conducts an interactive configuration interview, never requests secret values in chat, shows a redacted preview, and validates the setup before installation.
 
-The first configuration check also runs `scripts/Get-PipelinePolicySetup.ps1`. It requires an explicit choice between disabled integration, observation only, and guarded delivery; unknown pipeline details remain disabled rather than being inferred.
+After the interview, use the [installation options](docs/installation.md#2-install-the-plugin-and-agents) to add the approved integrations to the base command below. The first configuration check also runs `scripts/Get-PipelinePolicySetup.ps1`. It requires an explicit choice between disabled integration, observation only, and guarded delivery; unknown pipeline details remain disabled rather than being inferred.
 
 ```powershell
 cd C:\Repos\development-agent-ecosystem
-pwsh -ExecutionPolicy Bypass -File .\scripts\Install-AgentEcosystem.ps1 -InteractiveProviderSetup
+pwsh -File .\scripts\Install-AgentEcosystem.ps1 -ConfigPath .\config\agents.local.json
 pwsh -ExecutionPolicy Bypass -File .\scripts\Start-AgentDashboard.ps1
 ```
 

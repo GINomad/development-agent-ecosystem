@@ -1,6 +1,8 @@
 # Install the agents without the dashboard
 
-The standalone profile installs eight development agents, five portable engineering skills and the Requirements Analyst specification/idea-assessment guides without the dashboard, scheduler, task ledger, or automatic continuation. It is suitable when the agents will be selected directly in a provider chat. Assessments return inline in standalone mode; a go verdict does not authorize implementation. See [measured specification practices](docs/spec-kit-practices.md) for the native practice bundle and pilot.
+The standalone profile installs eight development agents, the portable engineering skills and the Requirements Analyst specification/idea-assessment guides without the dashboard, scheduler, task ledger, or automatic continuation. It is suitable when the agents will be selected directly in a provider chat. Assessments return inline in standalone mode; a go verdict does not authorize implementation. See [measured specification practices](docs/spec-kit-practices.md) for the native practice bundle and pilot.
+
+Start with [the first-project tour](docs/getting-started.md) if you need help choosing a host or connecting existing repositories. For ordinary chat access to the published ecosystem library, scheduled reviews or Wiki generation choose [the full setup](SETUP_WITH_LLM.md). A standalone pack only installs files.
 
 ## File-based installation
 
@@ -13,6 +15,8 @@ Preview the exact destinations first, then repeat without `-Preview`:
 ```
 
 Use `-DestinationRoot` for project scope. Without it, the script targets the current user's `.codex`, `.copilot`, or `.claude` directory. Existing identical files are preserved; a differing file is reported as a conflict and is never overwritten.
+
+After installation, run `./scripts/Test-DeveloperSetup.ps1 -ChatOnly -ChatProvider codex` with the selected provider. For a custom destination pass the same directory as `-ChatInstallRoot`. Confirm that the target chat can see the agents and skills after a reload.
 
 Authentication remains provider-owned. Codex uses the application account session. For the other CLIs run:
 

@@ -12,6 +12,19 @@ Local server call metrics are the authoritative source for actual usage across C
 
 Validate with `tests/Test-McpKnowledge.ps1`, `tests/Test-McpResilience.ps1`, and `scripts/Test-AgentEcosystem.ps1`. The knowledge test sends real JSON-RPC calls to a PowerShell server process for all eight roles and checks scoped sources, pagination, revisions, rejected paths, Reviewer isolation, and per-call metrics.
 
+## Ordinary chats and background jobs
+
+| Reader | What it receives | Where to check |
+|---|---|---|
+| Ordinary Codex conversation | `ecosystem-chat` discovers enabled projects, aliases, skills, roles and the published library | `get_overview`, `find_guides`, `read_guide`, `list_knowledge`, `read_knowledge` |
+| Managed workflow | `ecosystem-read` applies role, repository and session boundaries | Signed task session and its per-role tool inventory |
+| Wiki Curator | Pinned shared skills and a snapshot of approved sources | Wiki input manifest and the resulting guide citations |
+| PR Review Monitor | Shared reviewer skills and verified, eligible Obsidian records for the repository | Local review context pack for the exact commit |
+
+For [chat installation](installation.md#optional-components), use the same profile and stable checkout as the ecosystem. In chat search by a short product term. Follow `nextOffset` even for an empty full-text batch and pin the `revision` on continued reads. The guide returns up to 24 references, prioritizing inline citations. Compare `citedVersion` with the published `version` and inspect freshness. A discussion-only guide may have no primary record. Report an unresolved question when a source cannot be verified.
+
+The background jobs receive selected input through the host. Keep interactive review MCP disabled. An ordinary chat registration never grants an agent additional access.
+
 ## Indexed project knowledge
 
 The /knowledge dashboard is the independent project catalog. Run scripts/Update-KnowledgeCatalog.ps1 once for initial indexing and after an explicit knowledge import. Normal Knowledge Keeper publication refreshes the index automatically before completion. It includes configured global/project roots, exact-hash published task artifacts and repository maps. Private checkpoints, failed/unpublished task artifacts, project skills and exported instruction bundles are excluded. Old files are not rewritten. The coverage report identifies excluded unreadable or oversized sources and missing roots.

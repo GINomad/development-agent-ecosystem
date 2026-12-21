@@ -83,6 +83,9 @@ function Get-EcosystemConfig {
     }
     try { $config = Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json }
     catch { throw "Configuration is not valid JSON: $($_.Exception.Message)" }
+    if(-not $config.review.PSObject.Properties['monitorEnabled']){
+        $config.review | Add-Member -NotePropertyName monitorEnabled -NotePropertyValue $true
+    }elseif($config.review.monitorEnabled -isnot [bool]){throw 'review.monitorEnabled must be a boolean.'}
     # Existing task snapshots predate Wiki and must keep their original role set.
     if (-not $config.knowledge.PSObject.Properties['wiki']) {
         $config.knowledge | Add-Member -NotePropertyName wiki -NotePropertyValue ([pscustomobject]@{enabled=$false;dayOfWeek='Friday';localTime='18:00';timeZone='Europe/Kyiv';outputRoot='${STATE_ROOT}/wiki';maxRunMinutes=240;agentId='wiki_curator';windowsSandboxImplementation='configured'})
