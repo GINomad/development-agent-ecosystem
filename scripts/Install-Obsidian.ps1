@@ -3,6 +3,9 @@
 param([string]$ConfigPath=(Join-Path $PSScriptRoot '../config/agents.json'),[string]$CodexHome)
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
+Import-Module (Join-Path $PSScriptRoot 'AgentEcosystem.psm1') -Force
+$instance=Get-EcosystemConfig -ConfigPath $ConfigPath -CodexHome $CodexHome
+if($instance.knowledge.storageMode -eq 'folders'){throw 'This instance uses local folders. No Obsidian application is required.'}
 function Find-Obsidian {
     foreach($path in @("$env:LOCALAPPDATA\Programs\Obsidian\Obsidian.exe","$env:LOCALAPPDATA\Obsidian\Obsidian.exe","$env:ProgramFiles\Obsidian\Obsidian.exe")){
         if(Test-Path -LiteralPath $path -PathType Leaf){return $path}

@@ -19,12 +19,12 @@ $options = @(
     [pscustomobject][ordered]@{
         mode = 'observe-only'
         description = 'Observe exact-SHA runs and optional pull-request state without pushing or queueing builds.'
-        requiredInformation = @('Repository IDs to observe.','Optional observed build definition IDs.','Definitions known to be deployments.','Whether pull-request lifecycle monitoring is wanted.')
+        requiredInformation = @('Repository IDs to observe.','CI provider and pipeline URLs for each repository.','Optional observed build definition IDs.','Definitions known to be deployments.','Whether pull-request lifecycle monitoring is wanted.')
     },
     [pscustomobject][ordered]@{
         mode = 'guarded-delivery'
         description = 'Allow reviewed branch delivery and explicitly allowlisted build-only queueing after all review gates pass.'
-        requiredInformation = @('Repositories covered by the policy.','Observed build definition IDs.','Ordered build-only definition IDs allowed for auto-queue.','Deployment definition IDs that must never be queued.','Allowed remote and protected base branches.','Pull-request lifecycle preference.')
+        requiredInformation = @('Repositories covered by the policy.','CI provider and pipeline URLs for each repository.','Observed build definition IDs.','Ordered build-only definition IDs allowed for auto-queue.','Deployment definition IDs that must never be queued.','Allowed remote and protected base branches.','Pull-request lifecycle preference.')
     }
 )
 
@@ -37,5 +37,12 @@ $options = @(
     } else {
         "Pipeline policy is $([string]$policy.configurationStatus) in mode '$([string]$policy.mode)'."
     }
+    projectQuestions = @(
+        'For every new project, which repositories need monitoring?'
+        'Which Git host and reviewer login should be used for assigned PRs or merge requests?'
+        'Which CI/CD service runs each repository? Paste each pipeline URL and say whether it builds or deploys. Choose none if not applicable.'
+        'For another service, give the trusted read-only API adapter URL and credential environment variable name. Never paste secrets.'
+    )
+    providers = @('azure-devops','github-actions','gitlab','json-feed')
     options = $options
 }

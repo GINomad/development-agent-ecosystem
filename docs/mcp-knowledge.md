@@ -1,6 +1,8 @@
 # MCP knowledge and skills
 
-All eight workflow roles, including Developer, use `ecosystem-read` for task context and skills. Shared knowledge is available only through the MCP Obsidian reader. This is a task/run/lease-bound read-only server, not a code editor or publishing tool. Health recovery explicitly suppresses MCP to avoid depending on the service being repaired.
+`knowledge.storageMode` chooses `obsidian` (default) or `folders`. Both use the same validated snapshot and role scopes. Chat responses include `sourceUri`. Folder publications open as local Markdown files under `knowledge-files/Agent Knowledge/Published` and require no desktop application. References to the Obsidian snapshot below apply to this same published folder in local mode.
+
+All eight workflow roles, including Developer, use `ecosystem-read` for task context and skills. Shared knowledge is available through the configured MCP reader. This is a task/run/lease-bound read-only server, not a code editor or publishing tool. Health recovery explicitly suppresses MCP to avoid depending on the service being repaired.
 
 Start with `get_context_pack`, `list_knowledge`, and `list_skills`. Select the relevant catalog IDs and pass them as `name` to `read_knowledge` or `read_skill`. Catalog calls accept `query`, `offset`, and `limit` (1–50). Reads accept `startLine` and `maxLines` (1–200); follow `nextOffset` or `nextLine` when necessary. Each response includes its source, revision, retrieval time, and truncation state. Sources larger than 4 MiB require a focused entry or a smaller publication.
 

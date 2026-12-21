@@ -1,5 +1,7 @@
 # A first project, from setup to a checked answer
 
+Pick Obsidian or local Markdown folders, then decide whether to enable chat search, Wiki Curator and assigned reviews. For each repository provide [pipeline links](monitor-adapters.md) or decline monitoring. Once the installation reports that checks passed and test data was removed, try a task URL. Pick this chat or the full workflow. Say “always use the ecosystem for this project” to remember your choice.
+
 A project is the product you work on. A repository holds one part of its code. A project can have several repositories, one shared name and a private knowledge folder. Agent Desk shows tasks, reviews and the Wiki. Obsidian lets you browse published notes. You can ask a question without starting a development task.
 
 ![From installation to a verified answer](assets/first-project.svg)

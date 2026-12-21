@@ -61,6 +61,7 @@ $runPath=Join-Path $root 'wiki-run.json';$run=if(Test-Path -LiteralPath $runPath
 # A topic link is available only for the same published generation. A missing
 # optional desktop mirror must never prevent reading the web documentation.
 function Test-PublishedTopic([string]$Name, [string]$RunId) {
+    if($config.knowledge.storageMode -eq 'folders'){return $false}
     if (-not $RunId -or $Name -cnotmatch '^[a-z0-9_-]+$') { return $false }
     try {
         $mirror=Join-Path (Get-EcosystemStateRoot -Config $config -CodexHome $CodexHome) 'obsidian'

@@ -5,7 +5,9 @@ description: Curate verified task context, append per-task agent history, issue 
 
 # Keep Task Knowledge
 
-## Evidence from Obsidian
+## Evidence from Obsidian or local folders
+
+For `knowledge.storageMode=folders`, use the same read-only MCP protocol and version checks. Cite `knowledge.sourceUri` or the returned `sourceUri` for the published Markdown file. Skip Obsidian desktop links. The same access limits apply.
 
 In a managed task, call `get_context_pack` on the role-scoped `ecosystem-read` MCP server. Use `list_knowledge` for the task project and global guidance, then `read_knowledge` with the returned `entry/kn-…` ID as `name`. Follow `nextOffset` and `nextLine` as needed. Verify the note's project, version, status, freshness and source bindings. Retain the entry ID and returned revision in the context pack. Include `knowledge.obsidianUri` in human-readable evidence when available. A Wiki alias never expands task access.
 

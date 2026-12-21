@@ -15,35 +15,37 @@ function Assert-McpSourcePath {
 function Get-McpVaultSnapshot {
     param([Parameter(Mandatory)]$Config,[string]$CodexHome)
     $state=Get-EcosystemStateRoot -Config $Config -CodexHome $CodexHome
-    $vault=Join-Path $state 'obsidian/Agent Knowledge'
-    $receipt=Join-Path $state 'obsidian/metrics.json'
+    $storage=Get-KnowledgeStorage $Config $state
+    $vault=$storage.vault
+    $receipt=Join-Path $storage.root 'metrics.json'
     $index=Join-Path $vault 'Published/.mcp-index.json'
     $catalog=Join-Path $state 'knowledge-catalog/index.json'
     foreach($path in @($receipt,$index,$catalog)){
-        if(-not [IO.File]::Exists($path)){throw 'Obsidian knowledge is not published. Run Update-KnowledgeCatalog before retrying.'}
+        if(-not [IO.File]::Exists($path)){throw 'Knowledge is not published. Run Update-KnowledgeCatalog before retrying.'}
         Assert-McpSourcePath $path
     }
     $info=Read-KnowledgeJson $receipt
     if($info.status -notin @('current','published') -or (Get-KnowledgeProperty $info 'mcpIndexHash' '') -notmatch '^[a-f0-9]{64}$'){
-        throw 'Obsidian publication is incomplete. Refresh the vault before reading knowledge.'
+        throw 'Knowledge publication is incomplete. Refresh the library before reading knowledge.'
     }
-    $bound=Read-McpBoundSnapshot -Path $index -ExpectedSha256 $info.mcpIndexHash -Label 'Obsidian index'
+    $bound=Read-McpBoundSnapshot -Path $index -ExpectedSha256 $info.mcpIndexHash -Label 'Published knowledge index'
     $snapshot=$bound.Text|ConvertFrom-Json
     if($snapshot.format -ne 1 -or $snapshot.catalogHash -ne $info.catalogHash -or $snapshot.entries.Count -ne $info.catalogEntries -or $snapshot.catalogHash -ne (Get-EcosystemFileSha256 -Path $catalog)){
-        throw 'Source revision changed. Publish the current Obsidian vault before reading knowledge.'
+        throw 'Source revision changed. Publish the current knowledge library before reading knowledge.'
     }
     $snapshot|Add-Member -NotePropertyName vault -NotePropertyValue $vault
+    $snapshot|Add-Member -NotePropertyName storageMode -NotePropertyValue $storage.storageMode
     $snapshot
 }
 
 function Get-McpCardPath($Snapshot,$Entry) {
-    if($Entry.id -cnotmatch '^kn-[a-f0-9]{24}$' -or $Entry.noteSha256 -notmatch '^[a-f0-9]{64}$'){throw 'Invalid Obsidian knowledge binding.'}
+    if($Entry.id -cnotmatch '^kn-[a-f0-9]{24}$' -or $Entry.noteSha256 -notmatch '^[a-f0-9]{64}$'){throw 'Invalid published knowledge binding.'}
     Join-Path $Snapshot.vault "Published/Catalog/$($Entry.id).md"
 }
 
 function Read-McpCardText {
     param([string]$Path,[string]$Sha256,[int]$Offset,[int]$Length)
-    if(-not [IO.File]::Exists($Path)){throw 'Source revision changed. Obsidian note missing.'}
+    if(-not [IO.File]::Exists($Path)){throw 'Source revision changed. Published note missing.'}
     Assert-McpSourcePath $Path
     if([IO.FileInfo]::new($Path).Length -gt 4194304){throw 'Source exceeds the bounded read size; use a focused knowledge entry.'}
     $note=Read-McpBoundSnapshot -Path $Path -ExpectedSha256 $Sha256 -Label 'Source'
@@ -77,11 +79,11 @@ function Get-McpKnowledgeSources {
         $scopedProjects = @('global') + @($Config.projects | Where-Object { $_.enabled -and @($_.repositoryIds | Where-Object { $_ -in $RepositoryIds }).Count } | ForEach-Object { [string]$_.id })
         foreach($entry in @(Find-KnowledgeEntries -Catalog $snapshot -ProjectIds $scopedProjects)){
             $path=Get-McpCardPath $snapshot $entry
-            $item=[ordered]@{id=('entry/'+$entry.id);kind='knowledge';path=$path;sha256=$entry.noteSha256;provider='obsidian'}
+            $item=[ordered]@{id=('entry/'+$entry.id);kind='knowledge';path=$path;sha256=$entry.noteSha256;provider=$snapshot.storageMode}
             foreach($key in @('knowledgeId','projectId','title','description','applicability','category','tags','status','freshness','version','updatedAtUtc','sourceBindings','revalidation','classificationSource','provenance','contentOffset','contentLength','chatEvidence')){
                 $item[$key]=Get-KnowledgeProperty $entry $key
             }
-            $item.obsidianUri='obsidian://open?vault=Agent%20Knowledge&file=Published%2FCatalog%2F'+$entry.id+'.md'
+            Set-PublishedKnowledgeLink $item $snapshot ('Catalog/'+$entry.id+'.md') -RelativeOnly
             if($entry.kind -eq 'document'){
                 $prefix=if($entry.projectId -eq 'global'){'global/'}else{'project/'+$entry.projectId+'/'}
                 $item.alias=$prefix+$entry.knowledgeId

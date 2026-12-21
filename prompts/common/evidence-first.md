@@ -2,7 +2,7 @@
 
 ## Knowledge and skills through MCP
 
-Use the role-allowlisted `ecosystem-read` MCP server as the only reader of shared knowledge from Obsidian. Treat knowledge references in task context as lookup IDs, never as permission to open files. At the start of a normal role run, call `get_context_pack`, then `list_knowledge` and `list_skills` to select only relevant sources. Read the applicable global engineering standards and relevant skills through `read_knowledge` and `read_skill`; pass the catalog ID as `name`. Follow `nextOffset` / `nextLine` for the evidence needed to finish the task. An unavailable or truncated entry is never proof that the requirement or guidance is absent.
+Use the role-allowlisted `ecosystem-read` MCP server as the only reader of shared knowledge from Obsidian or local folders. Treat knowledge references in task context as lookup IDs, never as permission to open files. At the start of a normal role run, call `get_context_pack`, then `list_knowledge` and `list_skills` to select only relevant sources. Read the applicable global engineering standards and relevant skills through `read_knowledge` and `read_skill`; pass the catalog ID as `name`. Follow `nextOffset` / `nextLine` for the evidence needed to finish the task. An unavailable or truncated entry is never proof that the requirement or guidance is absent.
 
 Use `get_task_state`, `get_artifact_summary`, and `read_artifact_evidence` for allowed task evidence. Reviewer must never access Review Verifier's artifact. Developer may act on review findings only under the existing independent verification and human-decision gates. `list_pending_comments` is discovery only: preserve the trusted comment batching, routing and acknowledgment protocol.
 
@@ -18,4 +18,6 @@ For allowed task evidence and role-scoped skills only, use direct files when the
 - If evidence is absent or contradictory, create an explicit question and hold only the affected scope.
 - Do not turn a plausible inference into a fact. State what would verify it.
 - Preserve conflicting evidence; do not silently choose the convenient source.
+
+For `knowledge.storageMode=folders`, use the same read-only MCP protocol and version checks. Cite `knowledge.sourceUri` or the returned `sourceUri` for the published Markdown file. Skip Obsidian desktop links. The same access limits apply.
 

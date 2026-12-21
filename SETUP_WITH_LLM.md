@@ -25,6 +25,14 @@ Ask one short group of related questions at a time. Offer a recommendation in pl
 
 For a full installation, check the selected providers with `Get-AgentProviderAuth.ps1` and their non-secret status commands. Explain the cost and account needed for model-backed jobs. Background Wiki generation and automatic model-based PR review currently use Codex. If unavailable, offer to install and sign in to Codex or disable these jobs. For an installation without Codex, choose available providers for all roles including dormant ones, disable both jobs and leave Codex registration off. The task Reviewer and Review Verifier remain independent.
 
+### Detect and prepare the actual environment
+
+Before assuming any dependency is installed, run `scripts/Initialize-SetupEnvironment.ps1` from Windows PowerShell 5.1 or later. Treat environment markers as hints. Confirm the current assistant from the conversation if ambiguous. Use `-Client codex|claude|copilot|gemini|other` when needed. For a browser-only client ask whether there is an accessible terminal. Never claim machine setup without one.
+
+After the interview preview again with `-Providers` for the actual role CLIs, `-Wiki`, `-Review`, `-ChatKnowledge`, `-GitHub` and `-Azure` only for approved features. For standalone mode use `-Standalone`. Show the packages and where they come from. Obtain installation approval, repeat the same command with `-InstallMissing`, then confirm `Ready` and reopen PowerShell 7 if the path changed. Follow [dependency details](docs/setup-environment.md) for missing package managers, accounts and optional desktop installation.
+
+For Gemini CLI offer standalone role skills with `Install-ChatOnlyAgents.ps1 -Provider gemini -Preview`. A Gemini conversation can guide a full Windows installation with approved Codex, Claude or Copilot runners. Confirm the managed runner explicitly. Gemini is a setup client and standalone skill host. Do not assign it to a managed workflow role. Offer the same guided walkthrough for other assistants that have file and terminal access.
+
 ## Mandatory reading
 
 Before asking configuration questions, read these files completely:
@@ -54,6 +62,20 @@ If there is no real configured project, stop before populating the template and 
 3. **Which repositories belong together? Is this another name for an existing product?** Show a simple table of project, ID, repository, host, default branch and reference folder. Check duplicates by normalized remote. A frontend and a backend may share one project. Ask about ambiguous ownership. A repository has exactly one owner. Preserve existing IDs and knowledge during updates. A verified Wiki alias can unify navigation without widening task permissions.
 4. Ask where the reference checkouts and source documents live. Offer a fresh knowledge base if no notes exist. Ask whether another project should be added, then repeat. If links are unavailable, explain how to find them and continue unrelated setup. Never install sample repositories as the user's own or invent a project to pass validation.
 
+### Connect monitoring for every project
+
+Run this interview at first setup and **every time a project or repository is added**, even if another project has a configured pipeline policy. Ask “Which service hosts your code, and which username receives review requests?” Then ask “Which CI/CD service runs the checks for each repository? Please share the pipeline links, one per line, or choose no monitoring.” Distinguish the Git host, PR/MR reviewer, CI provider, build URLs, and deployments. An installation can use several CI systems across its repositories. Ask for the read-only adapter address if the service lacks native support. Never infer a provider from a different project's settings.
+
+Use [the adapter guide](docs/monitor-adapters.md) and `scripts/Get-PipelinePolicySetup.ps1`. Record the URL-to-repository mapping in the private instance. Check access by listing assigned reviews and observing an existing run. Never start a build for a test. Show any unavailable integrations as pending. Do not enable queueing, deployment or PR comments from a URL.
+
+## Choose where knowledge lives
+
+Ask **“Would you like Obsidian (recommended) or normal Markdown folders on this PC?”** Explain that the same versioned sources, diagrams, guide index and read-only MCP tools work in both. Save `knowledge.storageMode` in the local instance as `obsidian` (default) or `folders`. In folders mode skip desktop installation, show the `knowledge-files/Agent Knowledge/Published` directory under the state root and demonstrate a local file link. In Obsidian mode ask separately about desktop installation and show the vault link. On an upgrade preserve the existing library and preference. Regenerate the new publication from the catalog before switching readers. Do not remove the previous library.
+
+## Choose how tasks start
+
+In a full Codex installation the managed chat instructions offer “work in this chat” or “start the full ecosystem” for task URLs and problem reports. Start with `ask`. Ask whether to set an explicit default now or leave this question for later. Use `scripts/Set-ChatExecutionMode.ps1` with the selected configuration and `-Mode chat`, `-Mode ecosystem` or `-Mode ask`. Show the saved setting. A project exception uses `-ProjectId` and can be removed with `-Mode inherit`. Current instructions override saved preferences for one request. A route grants no additional permissions. Explain that five tasks can run concurrently by default. Each has an isolated clone and one active workflow role. Additional tasks wait in FIFO order. Keep explicit operator limits on upgrades.
+
 ### Choose optional components
 
 Ask separately for each item. Record yes, no or deferred. Explain each choice before showing technical details. On upgrades retain existing choices unless the user changes them.
@@ -62,10 +84,10 @@ Ask separately for each item. Record yes, no or deferred. Explain each choice be
 |---|---|
 | Wiki Curator | Builds illustrated feature guides from versioned evidence. Set `knowledge.wiki.enabled`, schedule, time zone and Codex availability. Offer a first build only with approved sources and model use. Chat history import needs a separate opt-in per project. |
 | Review Monitor | Checks assigned PRs and produces local reports. Set `review.monitorEnabled`, reviewer, account per host, repositories, polling and daily time. Declining turns off scheduled Poll, Daily and the review dashboard. Keep task review intact. |
-| Obsidian desktop | Offer to install the app and open Agent Knowledge. Use `-SkipObsidian` if declined. The full runtime still publishes its local Markdown library for verified reads. Preserve existing vaults. |
+| Obsidian desktop | Only for Obsidian storage. Offer to install the app and open Agent Knowledge. Use `-SkipObsidian` if declined. The full runtime still publishes its local Markdown library for verified reads. Preserve existing vaults. |
 | Project knowledge in ordinary Codex chats | Explain read access across the enabled published projects and shared standards. If accepted use `-EnableChatKnowledge`. This adds `ecosystem-chat` and one managed section in the selected user's AGENTS.md. Keep it outside task allowlists. Declining adds neither. Confirm removal separately for an existing registration. |
 | Scheduled tasks and desktop services | Preview the entire schedule including recovery, health, knowledge reports and PR lifecycle. Explain which tasks register disabled. Obtain approval for migration, the user account and timing. If deferred, show how to start the chosen services manually. |
-| Other integrations | Ask separately about Azure or GitHub discovery, read-only adapters, PR comments and delivery. Keep automatic writes, queueing and unapproved external sources off. |
+| Other integrations | Ask separately about Git hosting, assigned PR or MR discovery, CI/CD links, read-only adapters, PR comments and delivery. Keep automatic writes, queueing and unapproved external sources off. |
 
 ### Details for full installation
 
@@ -111,10 +133,14 @@ Status checks may report account names, hosts, scopes, and expiry metadata, but 
 
 ## Final diagnostic report
 
+For a full installation require `Dashboard.Healthy` and `PublicationGuards.Enabled`. Verify Agent Desk on the selected loopback port, including the actual page and JavaScript. If the port is occupied by a different service, keep that process and resolve the port conflict. Do not claim dashboard readiness after explicit headless opt-out. Recheck with `Test-DeveloperSetup.ps1 -CheckDashboard` and appropriate flags for selected components. Do not publish private knowledge, task data or project skills. Show where the project folders live and confirm backups before moving any existing material.
+
+The full installer runs `Invoke-SetupDiagnostics.ps1 -Regression` and then exercises the selected storage mode on an isolated project with synthetic verified and proposed knowledge. Require `Ready`, both cleanup checks, and successful diagnostics. Verify that disposable test data disappeared. Repairs may rebuild derived indexes and refresh generated files. For an unresolved error inspect the failed check, repair the approved configuration or dependency, retry the failing step and rerun diagnostics. Ask only for missing decisions or credentials via the official login flow. Never announce readiness while a required check is failing. Explain which components were declined or remain unverified. For standalone installations report readiness only for the selected agents and skills.
+
 Always finish with diagnostics for the chosen profile. Run `scripts/Test-DeveloperSetup.ps1` with the selected checks described in [installation](docs/installation.md). Check its individual results as well as `Passed`. For terminal-free setups compare every installed path, available skill, agent picker and permitted read manually. Mark unavailable checks pending. Never claim these profiles include the dashboard or background jobs.
 
 - Confirm the actual logged-in account using each provider's safe status mechanism. Verify approved repository access without writing, check reference remotes and default branches, and confirm the correct project boundaries. Inspect the eight task roles, the separate Wiki Curator, the review skill set and every selected provider. Verify missing capabilities explicitly.
 - Require the complete `Test-AgentEcosystem.ps1` result for the installed revision, including the independent `Test-ReviewVerification.ps1` contracts. Run `Start-DevelopmentWorkflow.ps1 -PrepareOnly` for a confirmed project and repository with a unique setup ID, a manual selector and the local configuration. Confirm no model call or external mutation. Preserve existing tasks. Never weaken a failed check.
 - Check the local MCP probe, role scopes, approved external server inventories and the published evidence. Verify that enabled background services receive their permitted skills and source versions. Review Monitor consumes host-selected MCP evidence even with interactive review MCP disabled. Do not enable a global tool allowlist. Check approved schedules, principal, action paths, last result and next run. Check the loopback dashboard health endpoint and any review reports.
-- Demonstrate a normal question using one of the developer's feature names. Show the source version and Obsidian link. In a fresh Codex chat check that the tools are discovered without mentioning MCP. For a new empty library show the project map and explain how to add the first record without inventing an answer.
+- Demonstrate a normal question using one of the developer's feature names. Show the source version and the Obsidian or local Markdown link. In a fresh Codex chat check that the tools are discovered without mentioning MCP. For a new empty library show the project map and explain how to add the first record without inventing an answer.
 - Report each component as **working**, **off by choice**, **needs user action** or **failed** with evidence and the next step. Repair authorized local problems and repeat failed checks. Ask follow-up questions for decisions only the user can make. Include changes, backup and rollback locations, the dashboard command, the first manual workflow, where to find published guides and how to resume setup. Do not expose credentials, session URLs, private source text or full provider inventories.

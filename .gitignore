@@ -18,3 +18,13 @@
 
 # Local health validation artifacts contain runtime state and never form source.
 /.health-validation-*/
+
+# Private sources and skills belong in the local project library.
+/knowledge/managed/sample-client-agent/
+**/skills/sample-client-*/
+**/skills/sample-interface-*/
+**/skills/sample-*/
+**/skills/alpha-*/
+**/skills/beta-*/
+**/skills/verify-insurance-*/
+**/skills/verify-loan-*/

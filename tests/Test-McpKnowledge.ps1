@@ -79,7 +79,7 @@ foreach($role in $roles){
         $artifactSummaries+=@{name=$artifact;sha256=(Get-FileHash -LiteralPath (Join-Path $taskRoot $artifact) -Algorithm SHA256).Hash.ToLowerInvariant();summary='Synthetic public artifact'}
     }
     Write-Json (Join-Path $taskRoot 'context-pack.json') @{taskId=$taskId;recipient=$role;acceptedKnowledge=@('Verified knowledge');heldScope=@('held-1',('check-'+[char]0x0416+[char]0x03bb+[char]0x2713));openQuestions=@();engineeringGuidance=@{selectedSkills=@('skill')};artifactSummaries=$artifactSummaries}
-    $published=Join-Path $config.runtime.stateRoot 'obsidian/Agent Knowledge/Published'
+    $published=Join-Path (Get-KnowledgeStorage $config $config.runtime.stateRoot).vault 'Published'
     & (Join-Path $root 'scripts/Export-ObsidianVault.ps1') -Config $config -IfChanged | Out-Null
     $session=& (Join-Path $root 'scripts\New-McpSession.ps1') -TaskId $taskId -AgentId $role -RunId $runId -LeaseId $leaseId -AttemptId $attemptId -TaskRoot $taskRoot -Workspaces @($taskRoot) -Config $config
     $catalog=@($session.Session.sources)
@@ -165,7 +165,11 @@ foreach($role in $roles){
         Assert-That ($privateIndex.data.total -eq 0) 'MCP project filter escaped its task scope.'
         $indexedRead=Rpc 'read_knowledge' @{name=$indexed.data.items[0].id;maxLines=2}
         Assert-That ($indexedRead.data.text -match 'Only the scoped project' -and $indexedRead.data.knowledge.freshness -eq 'unreviewed' -and $indexedRead.data.knowledge.version -eq 1) 'Indexed read lost readable content or source validation state.'
-        Assert-That ($indexedRead.data.knowledge.obsidianUri -eq ('obsidian://open?vault=Agent%20Knowledge&file=Published%2FCatalog%2F'+$indexedRead.data.id.Substring(6)+'.md')) 'The scoped record lost its Obsidian navigation link.'
+        if($config.knowledge.storageMode -eq 'folders'){
+            Assert-That ($indexedRead.data.knowledge.sourceUri -eq ('Published/Catalog/'+$indexedRead.data.id.Substring(6)+'.md') -and -not $indexedRead.data.knowledge.PSObject.Properties['obsidianUri']) 'Expected a relative Markdown reference with no desktop link.'
+        }else{
+            Assert-That ($indexedRead.data.knowledge.obsidianUri -eq ('obsidian://open?vault=Agent%20Knowledge&file=Published%2FCatalog%2F'+$indexedRead.data.id.Substring(6)+'.md')) 'The scoped record lost its Obsidian navigation link.'
+        }
         [IO.File]::AppendAllText($indexedRead.source,'Changed.')
         $staleIndex=Rpc 'read_knowledge' @{name=$indexed.data.items[0].id}
         Assert-That ($staleIndex.error.message -match 'Source revision changed') 'Indexed read served a modified Obsidian card under its old revision.'
@@ -203,7 +207,8 @@ foreach($role in $roles){
     Assert-That (@($metrics|Where-Object status -eq 'succeeded').Count -eq $expectedSucceeded -and @($metrics|Where-Object status -eq 'failed').Count -eq $expectedFailed) "Real MCP call accounting failed for $role."
     $knowledgeMetrics=@(Get-Content -LiteralPath (Join-Path $taskRoot 'knowledge-usage.jsonl')|ForEach-Object{$_|ConvertFrom-Json})
     Assert-That ($knowledgeMetrics.Count -eq 5 -and @($knowledgeMetrics|Where-Object{[string]$_.accessMode -ne 'read' -or -not $_.sourceRevision}).Count -eq 0) 'Actual MCP knowledge and skill reads were not recorded with source revisions.'
-    Assert-That (@($knowledgeMetrics|Where-Object { $_.detail -eq 'MCP read from a hash-verified Obsidian note.' -and $_.sourceLocation.StartsWith($published) }).Count -eq 4) 'MCP reported a vault read without a published source.'
+    $readLabel=if($config.knowledge.storageMode -eq 'folders'){'MCP read from a hash-verified local Markdown file.'}else{'MCP read from a hash-verified Obsidian note.'}
+    Assert-That (@($knowledgeMetrics|Where-Object { $_.detail -eq $readLabel -and $_.sourceLocation.StartsWith($published) }).Count -eq 4) 'MCP reported a read without a published source.'
     $summary=& (Join-Path $root 'scripts\Get-McpTranscriptSummary.ps1') -Path (Join-Path $taskRoot 'workflow-claude.jsonl') -AttemptId $attemptId
     Assert-That ($summary.CallCount -eq ($expectedSucceeded+$expectedFailed) -and $summary.SucceededCallCount -eq $expectedSucceeded -and @($summary.TransportFailedServers).Count -eq 0) 'Provider-independent accounting failed or a bounded source rejection incorrectly tripped server recovery.'
     if($role -in @('reviewer','developer')){Assert-That ('ecosystem-read' -in @($summary.AccessDeniedServers)) 'An access or stale-context denial was not classified as non-transport evidence.'}

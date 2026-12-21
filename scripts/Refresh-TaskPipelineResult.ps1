@@ -25,7 +25,6 @@ if ([string]::IsNullOrWhiteSpace($RepositoryId)) {
 }
 $repository = @($config.repositories | Where-Object { [string]$_.id -eq $RepositoryId -and [bool]$_.enabled }) | Select-Object -First 1
 if (-not $repository) { throw "Enabled repository '$RepositoryId' was not found." }
-if ([string]$repository.provider -ne 'azure-devops') { throw 'Pipeline refresh currently supports Azure DevOps repositories only.' }
 $pipelineRepository = @($config.pipeline.repositories | Where-Object { [string]$_.repositoryId -eq $RepositoryId }) | Select-Object -First 1
 if (-not $pipelineRepository) { throw "Repository '$RepositoryId' has no pipeline configuration." }
 
@@ -58,7 +57,7 @@ try {
 
     $resultPath = Join-Path $taskRoot 'pipeline-result.json'
     & (Join-Path $PSScriptRoot 'Set-AgentTaskStatus.ps1') -TaskId $TaskId -Status running -AgentId pipeline_monitor -AgentStatus running -Stage pipeline_refresh -Message "Refreshing existing exact-SHA runs for $($Commit.Substring(0,12)) without queueing or pushing." -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
-    & (Join-Path $PSScriptRoot 'Write-AgentActivity.ps1') -TaskId $TaskId -AgentId pipeline_monitor -Level progress -Stage pipeline_refresh -Summary "Refreshing Azure pipeline evidence for $($Commit.Substring(0,12))." -Details 'This observation is read-only and does not depend on pull-request creation.' -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
+    & (Join-Path $PSScriptRoot 'Write-AgentActivity.ps1') -TaskId $TaskId -AgentId pipeline_monitor -Level progress -Stage pipeline_refresh -Summary "Refreshing CI pipeline evidence for $($Commit.Substring(0,12))." -Details 'This observation is read-only and does not depend on pull-request creation.' -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
 
     $watcher = Join-Path (Resolve-EcosystemPath -Value ([string]$config.pipeline.monitorSkillRoot) -Config $config -CodexHome $CodexHome) 'scripts\watch_pipeline_runs.ps1'
     $activityWriter = Join-Path $PSScriptRoot 'Write-AgentActivity.ps1'
@@ -66,6 +65,16 @@ try {
         param([string]$Stage, [string]$Summary, [string]$Details)
         & $activityWriter -TaskId $TaskId -AgentId pipeline_monitor -Level progress -Stage $Stage -Summary $Summary -Details $Details -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
     }.GetNewClosure()
+    if ($pipelineRepository.PSObject.Properties['provider'] -and $pipelineRepository.provider -ne 'azure-devops') {
+        $watcher=Join-Path $PSScriptRoot 'Watch-ExternalPipeline.ps1'
+        $watcherParameters=@{
+            Policy=$pipelineRepository; Branch=$shortBranch; Commit=$Commit; QueuedAfter=$QueuedAfter
+            TaskId=$TaskId; RepositoryId=$RepositoryId; ResultPath=$resultPath
+            MaxRemediationCycles=[int]$config.pipeline.postPush.maxRemediationCycles
+            ProgressCallback=$activityCallback
+            DiscoveryTimeoutMinutes=$DiscoveryTimeoutMinutes
+        }
+    }else{
     $watcherParameters = @{
         Organization = [string]$repository.organizationUrl
         Project = [string]$repository.project
@@ -88,6 +97,7 @@ try {
         PassThru = $true
     }
     if (-not [string]::IsNullOrWhiteSpace($AzCli)) { $watcherParameters.AzCli = $AzCli }
+    }
     $result = & $watcher @watcherParameters
     if (-not $result -or -not (Test-Path -LiteralPath $resultPath -PathType Leaf)) { throw 'Pipeline refresh did not produce pipeline-result.json.' }
 

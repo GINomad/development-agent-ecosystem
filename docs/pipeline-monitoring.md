@@ -1,5 +1,7 @@
 # Pipeline monitoring and ownership
 
+[Connect a CI/CD service and Git host](monitor-adapters.md) on first setup and for every new project. GitHub Actions, GitLab CI and compatible adapters use read-only observation. The queue, YAML diagnosis and Azure log instructions below apply only to Azure DevOps.
+
 This page is the operator view of the pipeline contract. The machine-readable source of truth is `pipeline` in `config/agents.json`; `config/schemas/agents.schema.json`, semantic validation in `scripts/AgentEcosystem.psm1`, and `scripts/Test-AgentEcosystem.ps1` fail closed when the contract drifts.
 
 ## Policy setup

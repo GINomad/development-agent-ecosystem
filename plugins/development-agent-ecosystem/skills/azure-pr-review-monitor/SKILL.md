@@ -43,3 +43,5 @@ description: Discover changed pull requests assigned to configured reviewers acr
 - `Codex PR Review - Dashboard` serves reports on loopback after Windows logon.
 
 The tasks run only while the configured Windows user is logged on. Missed runs start when the machine becomes available.
+
+For every new project collect the Git URL, reviewer identity and pipeline URLs separately. Use the configured Git host to discover assigned reviews. GitLab and JSON review feeds are read-only and use the same source, target, revision, knowledge and author checks as the built-in Azure and GitHub monitors. Never infer approval or publish comments through a read adapter.

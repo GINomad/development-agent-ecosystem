@@ -13,8 +13,9 @@ Import-Module (Join-Path $PSScriptRoot 'AgentEcosystem.psm1') -Force
 if (-not $Config) { $config=Get-EcosystemConfig -ConfigPath $ConfigPath -CodexHome $CodexHome }
 $state=Get-EcosystemStateRoot -Config $config -CodexHome $CodexHome
 $wiki=Resolve-EcosystemPath -Value $config.knowledge.wiki.outputRoot -Config $config -CodexHome $CodexHome
-$homeRoot=Join-Path $state 'obsidian'
-$vault=Join-Path $homeRoot 'Agent Knowledge'
+$storage=Get-KnowledgeStorage $config $state
+$homeRoot=$storage.root
+$vault=$storage.vault
 $target=Join-Path $vault 'Published'
 $marker=Join-Path $target '.ecosystem.json'
 $metricsPath=Join-Path $homeRoot 'metrics.json'

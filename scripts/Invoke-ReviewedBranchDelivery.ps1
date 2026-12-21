@@ -15,11 +15,10 @@ $config = Get-EcosystemConfig -ConfigPath $ConfigPath -CodexHome $CodexHome
 if (-not [bool]$config.pipeline.delivery.autoPushAfterCleanReview) { throw 'Automatic reviewed-branch delivery is disabled.' }
 $repository = @($config.repositories | Where-Object { [string]$_.id -eq $RepositoryId -and [bool]$_.enabled }) | Select-Object -First 1
 if (-not $repository) { throw "Enabled repository '$RepositoryId' was not found." }
-# The downstream exact-SHA monitor is Azure DevOps-specific.  Rejecting another
-# configured provider here is intentional: it prevents a clean reviewed branch
-# from being pushed and then left with no equivalent post-push verification.
-if ([string]$repository.provider -ne 'azure-devops') {
-    throw "Reviewed-branch delivery does not support provider '$([string]$repository.provider)' for repository '$RepositoryId': exact-SHA post-push monitoring is available only for Azure DevOps. Configure a provider-compatible delivery path before requesting automatic delivery."
+# A normal branch push must always be followed by a configured exact-SHA observer.
+$observer=@($config.pipeline.repositories | Where-Object repositoryId -eq $RepositoryId)
+if ($observer.Count -ne 1) {
+    throw "Reviewed-branch delivery does not support provider '$([string]$repository.provider)' without an exact-SHA post-push monitor for '$RepositoryId'."
 }
 $taskRoot = Join-Path (Get-EcosystemStateRoot -Config $config -CodexHome $CodexHome) "tasks\$TaskId"
 $taskPath = Join-Path $taskRoot 'task.json'

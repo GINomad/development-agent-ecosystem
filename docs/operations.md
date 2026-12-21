@@ -59,7 +59,7 @@ Every human-input gate is self-explanatory: it records the requested action, why
 
 ## Parallel task runbook
 
-Use a different task ID for every independent work item, even when both tasks target the same repository. Start them from separate terminals or create them from the dashboard. With the default `maxActiveTasks=2`, the first two eligible tasks own independent leases; later tasks remain queued without starting an agent. A newly queued task has only planned workspace paths, while a resumed queued task may already have retained clones from an earlier run.
+Use a different task ID for every independent work item, even when both tasks target the same repository. Start them from separate terminals or create them from the dashboard. With the default `maxActiveTasks=5`, the first five eligible tasks own independent leases. Later tasks remain queued without starting an agent. A newly queued task has only planned workspace paths, while a resumed queued task may already have retained clones from an earlier run.
 
 In the dashboard, select each task separately and compare its run ID, lease ID, controller PID/start time, heartbeat, clone path, branch, and base SHA. Actions are scoped to the selected task revision and exact run/lease. If an old browser view submits a stale action, reload or reselect the task instead of editing coordinator or task files.
 
@@ -234,3 +234,7 @@ If the new review dry run fails, legacy scheduled tasks remain enabled. If insta
 To change an agent during a task, use the dashboard's **Switch and restart** control. It confirms and stops an active workflow first, then persists a task-scoped override and schedules only that role. From the command line, stop the workflow first and run `Switch-TaskAgentProvider.ps1 -TaskId <id> -AgentId <agent> -Provider codex`; then use the normal targeted resume path. Other agents and task artifacts are preserved.
 
 When Copilot or Claude reports a usage, quota, rate-limit, or capacity exhaustion, the workflow performs the Codex switch automatically. It preserves `provider-limit-<agent>.json`, records `provider-limit-fallback`, and restarts only the affected role. This path is limited to the configured Codex target and therefore cannot recurse if Codex itself reports a limit.
+
+## Change the default task route
+
+Run `./scripts/Set-ChatExecutionMode.ps1` to inspect the effective route. Add `-Mode chat`, `-Mode ecosystem`, or `-Mode ask` to save a default. Use `-ProjectId` for a specific project and `-Mode inherit` to clear that exception. A one-time choice overrides both without writing preferences. [Connect another project](monitor-adapters.md) by asking separately for its Git and CI/CD URLs.

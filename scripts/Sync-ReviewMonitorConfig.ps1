@@ -29,6 +29,7 @@ $repositories = foreach ($repository in @($config.repositories | Where-Object { 
         enabled = [bool]$repository.enabled
         provider = [string]$repository.provider
         url = [string]$repository.url
+        reviewApiUrl = Get-OptionalRepositoryValue -Repository $repository -Name 'reviewApiUrl'
         organizationUrl = Get-OptionalRepositoryValue -Repository $repository -Name 'organizationUrl'
         project = Get-OptionalRepositoryValue -Repository $repository -Name 'project'
         repository = [string]$repository.repository

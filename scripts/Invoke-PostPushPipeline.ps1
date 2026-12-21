@@ -20,7 +20,6 @@ $config = Get-EcosystemConfig -ConfigPath $ConfigPath -CodexHome $CodexHome
 if (-not [bool]$config.pipeline.enabled -or -not [bool]$config.pipeline.postPush.enabled) { throw 'Post-push pipeline monitoring is disabled.' }
 $repository = @($config.repositories | Where-Object { [string]$_.id -eq $RepositoryId -and [bool]$_.enabled }) | Select-Object -First 1
 if (-not $repository) { throw "Enabled repository '$RepositoryId' was not found." }
-if ([string]$repository.provider -ne 'azure-devops') { throw 'Post-push pipeline monitoring currently supports Azure DevOps repositories only.' }
 $pipelineRepository = @($config.pipeline.repositories | Where-Object { [string]$_.repositoryId -eq $RepositoryId }) | Select-Object -First 1
 if (-not $pipelineRepository) { throw "Repository '$RepositoryId' has no pipeline configuration." }
 
@@ -63,6 +62,16 @@ try {
         param([string]$Stage, [string]$Summary, [string]$Details)
         & $activityWriter -TaskId $TaskId -AgentId pipeline_monitor -Level progress -Stage $Stage -Summary $Summary -Details $Details -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
     }.GetNewClosure()
+    if ($pipelineRepository.PSObject.Properties['provider'] -and $pipelineRepository.provider -ne 'azure-devops') {
+        $watcher=Join-Path $PSScriptRoot 'Watch-ExternalPipeline.ps1'
+        $watcherParameters=@{
+            Policy=$pipelineRepository; Branch=$shortBranch; Commit=$Commit; QueuedAfter=$QueuedAfter
+            TaskId=$TaskId; RepositoryId=$RepositoryId; ResultPath=$resultPath
+            MaxRemediationCycles=[int]$config.pipeline.postPush.maxRemediationCycles
+            ProgressCallback=$activityCallback
+            RemediationCycle=$RemediationCycle
+        }
+    }else{
     $watcherParameters = @{
         Organization = [string]$repository.organizationUrl
         Project = [string]$repository.project
@@ -85,6 +94,7 @@ try {
         PassThru = $true
     }
     if (-not [string]::IsNullOrWhiteSpace($AzCli)) { $watcherParameters.AzCli = $AzCli }
+    }
     $watcherResults = @(& $watcher @watcherParameters)
     if ($watcherResults.Count -ne 1 -or -not (Test-Path -LiteralPath $resultPath -PathType Leaf)) { throw 'Pipeline watcher did not produce exactly one pipeline-result.json result.' }
     $result = $watcherResults[0]

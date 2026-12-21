@@ -19,7 +19,7 @@
     <g transform="translate(655 68)">
       <rect width="484" height="126" rx="17" fill="#e7edf9"/>
       <text class="sub" x="23" y="36" fill="#284d87">Standalone agents</text>
-      <text class="copy" x="23" y="73">Codex · Claude · Copilot</text>
+      <text class="copy" x="23" y="73">Codex · Claude · Copilot · Gemini</text>
       <text class="copy" x="23" y="103">Terminal or editor setup</text>
     </g>
   </g>
@@ -36,7 +36,7 @@
     </g>
     <g transform="translate(655 68)">
       <rect width="484" height="126" rx="17" fill="#e7edf9"/>
-      <text class="sub" x="23" y="36" fill="#284d87">Add repository links</text>
+      <text class="sub" x="23" y="36" fill="#284d87">Git and pipeline links</text>
       <text class="copy" x="23" y="73">Confirm owner and branch</text>
       <text class="copy" x="23" y="103">Check access and location</text>
     </g>
@@ -49,8 +49,8 @@
     <g transform="translate(147 68)">
       <rect width="484" height="126" rx="17" fill="#e1f3eb"/>
       <text class="sub" x="23" y="36" fill="#095d4b">Read knowledge</text>
-      <text class="copy" x="23" y="73">Ordinary chat and Obsidian</text>
-      <text class="copy" x="23" y="103">Choose each separately</text>
+      <text class="copy" x="23" y="73">Obsidian or local folders</text>
+      <text class="copy" x="23" y="103">Optional access from chat</text>
     </g>
     <g transform="translate(655 68)">
       <rect width="484" height="126" rx="17" fill="#e7edf9"/>

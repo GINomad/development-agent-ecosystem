@@ -1,5 +1,23 @@
 # Installation
 
+## Choose where knowledge lives
+
+Ask **“Would you like Obsidian (recommended) or normal Markdown folders on this PC?”** Explain that the same versioned sources, diagrams, guide index and read-only MCP tools work in both. Save `knowledge.storageMode` in the local instance as `obsidian` (default) or `folders`. In folders mode skip desktop installation, show the `knowledge-files/Agent Knowledge/Published` directory under the state root and demonstrate a local file link. In Obsidian mode ask separately about desktop installation and show the vault link. On an upgrade preserve the existing library and preference. Regenerate the new publication from the catalog before switching readers. Do not remove the previous library.
+
+## Choose how tasks start
+
+In a full Codex installation the managed chat instructions offer “work in this chat” or “start the full ecosystem” for task URLs and problem reports. Start with `ask`. Ask whether to set an explicit default now or leave this question for later. Use `scripts/Set-ChatExecutionMode.ps1` with the selected configuration and `-Mode chat`, `-Mode ecosystem` or `-Mode ask`. Show the saved setting. A project exception uses `-ProjectId` and can be removed with `-Mode inherit`. Current instructions override saved preferences for one request. A route grants no additional permissions. Explain that five tasks can run concurrently by default. Each has an isolated clone and one active workflow role. Additional tasks wait in FIFO order. Keep explicit operator limits on upgrades.
+
+### Connect monitoring for every project
+
+Run this interview at first setup and **every time a project or repository is added**, even if another project has a configured pipeline policy. Ask “Which service hosts your code, and which username receives review requests?” Then ask “Which CI/CD service runs the checks for each repository? Please share the pipeline links, one per line, or choose no monitoring.” Distinguish the Git host, PR/MR reviewer, CI provider, build URLs, and deployments. An installation can use several CI systems across its repositories. Ask for the read-only adapter address if the service lacks native support. Never infer a provider from a different project's settings.
+
+Use [the adapter guide](monitor-adapters.md) and `scripts/Get-PipelinePolicySetup.ps1`. Record the URL-to-repository mapping in the private instance. Check access by listing assigned reviews and observing an existing run. Never start a build for a test. Show any unavailable integrations as pending. Do not enable queueing, deployment or PR comments from a URL.
+
+## Check the installation
+
+The full installer runs `Invoke-SetupDiagnostics.ps1 -Regression` and then exercises the selected storage mode on an isolated project with synthetic verified and proposed knowledge. Require `Ready`, both cleanup checks, and successful diagnostics. Verify that disposable test data disappeared. Repairs may rebuild derived indexes and refresh generated files. For an unresolved error inspect the failed check, repair the approved configuration or dependency, retry the failing step and rerun diagnostics. Ask only for missing decisions or credentials via the official login flow. Never announce readiness while a required check is failing. Explain which components were declined or remain unverified. For standalone installations report readiness only for the selected agents and skills.
+
 ## Prerequisites
 
 Start with [the first-project tour](getting-started.md) and [the guided setup](../SETUP_WITH_LLM.md). For standalone agents use [the provider-specific guide](../INSTALL-CHAT-ONLY-AGENTS.md). The following steps cover the complete Windows runtime.
@@ -53,7 +71,9 @@ The installer imports configured seeds, publishes the local library, generates C
 
 Configure the private seed source in ignored `config/agents.local.json`. Import is read-only and its managed copy stays under the selected project's local domain root. Import provenance is recorded locally in `.knowledge-import.json`; other projects cannot consume it.
 
-## 3. Start the dashboard
+## 3. Verify the dashboard
+
+Full setup starts the local Agent Desk when needed and checks the health response, session marker, page and JavaScript against the installed revision. It never replaces a different listener. Use `-SkipDashboard` only for an explicitly headless installation. To start the service manually after a shutdown, run the following command.
 
 ```powershell
 pwsh -File .\scripts\Start-AgentDashboard.ps1

@@ -83,6 +83,11 @@ function Get-EcosystemConfig {
     }
     try { $config = Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json }
     catch { throw "Configuration is not valid JSON: $($_.Exception.Message)" }
+    if(-not $config.knowledge.PSObject.Properties['storageMode']){
+        $config.knowledge | Add-Member -NotePropertyName storageMode -NotePropertyValue 'obsidian'
+    }elseif($config.knowledge.storageMode -isnot [string] -or $config.knowledge.storageMode -cnotin @('obsidian','folders')){
+        throw 'knowledge.storageMode must be obsidian or folders.'
+    }
     if(-not $config.review.PSObject.Properties['monitorEnabled']){
         $config.review | Add-Member -NotePropertyName monitorEnabled -NotePropertyValue $true
     }elseif($config.review.monitorEnabled -isnot [bool]){throw 'review.monitorEnabled must be a boolean.'}
@@ -258,6 +263,12 @@ function Assert-EcosystemConfig {
         if ($repository.provider -ne $profileIds[[string]$repository.credentialProfile].provider) {
             throw "Repository '$($repository.id)' and credential profile '$($repository.credentialProfile)' use different providers."
         }
+        if ($repository.provider -in @('gitlab','json-feed')) {
+            $profile=$profileIds[[string]$repository.credentialProfile]
+            if($profile.mode -notin @('environment','none') -or ($profile.mode -eq 'environment' -and (-not $profile.PSObject.Properties['environmentVariable'] -or $profile.environmentVariable -notmatch '^[A-Za-z_][A-Za-z0-9_]*$'))){throw 'Configure a read-only review credential profile.'}
+            if($repository.url -notmatch '^https://[^@/?#\s]+/[^?#\s]+$' -or ($repository.provider -eq 'json-feed' -and (-not $repository.PSObject.Properties['reviewApiUrl'] -or $repository.reviewApiUrl -notmatch '^https://[^@/?#\s]+/[^?#\s]+$'))){throw 'Use clean HTTPS repository and review API URLs.'}
+            if($Config.review.monitorEnabled -and $repository.enabled -and $repository.reviewer -in @('@me','local-review','')){throw 'Enter the reviewer login for external review adapters.'}
+        }
         if ([string]$repository.provider -eq 'local-git') {
             if ([string]$repository.credentialProfile -ne 'local-git' -or [string]$profileIds[[string]$repository.credentialProfile].mode -ne 'none') { throw "Local repository '$($repository.id)' must use the credential-free local-git profile." }
             if ([string]::IsNullOrWhiteSpace([string]$repository.url) -or -not [IO.Path]::IsPathRooted(([string]$repository.url -replace '/', [IO.Path]::DirectorySeparatorChar))) { throw "Local repository '$($repository.id)' requires an absolute filesystem URL." }
@@ -304,8 +315,22 @@ function Assert-EcosystemConfig {
         if (-not $repositoryIds.ContainsKey($pipelineRepositoryId)) { throw "Pipeline configuration references unknown repository '$pipelineRepositoryId'." }
         if ($pipelineRepositoryIds.ContainsKey($pipelineRepositoryId)) { throw "Pipeline configuration repeats repository '$pipelineRepositoryId'." }
         $configuredRepository = @($Config.repositories | Where-Object { [string]$_.id -eq $pipelineRepositoryId }) | Select-Object -First 1
-        if ([string]$configuredRepository.provider -ne 'azure-devops') {
-            throw "Pipeline configuration for '$pipelineRepositoryId' requires an azure-devops repository because exact-SHA post-push monitoring is Azure DevOps-only."
+        $ci=if($pipelineRepository.PSObject.Properties['provider']){[string]$pipelineRepository.provider}else{'azure-devops'}
+        if ($ci -eq 'azure-devops') {
+            if ($configuredRepository.provider -ne 'azure-devops'){throw "Pipeline configuration for '$pipelineRepositoryId' requires an azure-devops repository or an explicit CI provider and pipeline links."}
+        }else{
+            if($ci -notin @('github-actions','gitlab','json-feed') -or -not $pipelineRepository.PSObject.Properties['pipelines'] -or -not @($pipelineRepository.pipelines).Count){throw "Missing CI provider or pipeline URLs for $pipelineRepositoryId."}
+            if(@($pipelineRepository.autoQueueDefinitionIds).Count){throw 'Read-only providers cannot auto-queue builds.'}
+            $ids=@{}
+            foreach($item in $pipelineRepository.pipelines){
+                if($ids.ContainsKey([string]$item.id) -or [int]$item.id -lt 1 -or [string]::IsNullOrWhiteSpace($item.name)){throw 'Invalid or duplicate pipeline definition.'}
+                $ids[[string]$item.id]=$true
+                if($item.url -notmatch '^https://[^@/?#\s]+/[^?#\s]+$' -or
+                   ($ci -eq 'github-actions' -and $item.url -notmatch '^https://[^/]+/[\w.-]+/[\w.-]+/actions/workflows/[\w.-]+$') -or
+                   ($ci -eq 'gitlab' -and $item.url -notmatch '/-/pipelines/?$') -or
+                   ($ci -eq 'json-feed' -and (-not $item.PSObject.Properties['apiUrl'] -or $item.apiUrl -notmatch '^https://[^@/?#\s]+/[^?#\s]+$'))){throw "Invalid $ci pipeline URL. Use a clean HTTPS link and no inline credentials."}
+            }
+            if(@($pipelineRepository.definitionIds | Where-Object {-not $ids.ContainsKey([string]$_)}).Count){throw 'Missing pipeline URL for a selected definition.'}
         }
         $pipelineRepositoryIds[$pipelineRepositoryId] = $true
         $deploymentDefinitionIds = @($pipelineRepository.deploymentDefinitionIds)
@@ -388,6 +413,17 @@ function ConvertTo-TomlString {
     $escaped = $Value.Replace($slash, $slash + $slash).Replace($quote, $slash + $quote)
     $escaped = $escaped.Replace("`r", $slash + 'r').Replace("`n", $slash + 'n').Replace("`t", $slash + 't')
     return $quote + $escaped + $quote
+}
+
+function Get-SetupRemoteIdentity([string]$Url){
+    # HTTPS credential helpers can add a login to a remote. The host,
+    # non-default port, case-sensitive project and repository must still match.
+    if($Url -match '^https://'){
+        $remote=[uri]$Url
+        if($remote.Query -or $remote.Fragment -or $remote.UserInfo.Contains(':')){throw 'Use a credential-free HTTPS remote.'}
+        $Url='https://'+$remote.Authority+$remote.AbsolutePath
+    }
+    $Url.TrimEnd('/') -replace '\.git$',''
 }
 
 function New-AgentToml {
@@ -759,4 +795,4 @@ function Get-TaskWorkspaceLayout {
         RepositoryKey = $repositoryKey
     }
 }
-Export-ModuleMember -Function Read-TaskStateWithRetry, Test-TaskTransitionSnapshot, ConvertTo-EcosystemIoPath, Resolve-EcosystemConfigPath, Get-EcosystemRoot, Get-DefaultCodexHome, Resolve-CodexCliPath, Resolve-RipgrepPath, Expand-EcosystemValue, Get-EcosystemConfig, Get-EcosystemStateRoot, Get-EcosystemWorkflowAgents, Resolve-EcosystemPath, Test-EcosystemRootInsideProductWorkspace, Resolve-AgentWorkingDirectory, Assert-EcosystemConfig, ConvertTo-TomlString, New-AgentToml, Write-Utf8NoBom, Get-EcosystemFileSha256, Write-Utf8NoBomAtomic, Get-EcosystemRelativePath, Invoke-EcosystemFileLock, Add-EcosystemUtf8Line, New-WorkspaceLeaseHeartbeatAction, Resolve-TaskWorkspaceLeaseContext, New-TaskBranchName, Test-TaskBranchName, Assert-TaskDeliveryBranch, Get-TaskWorkspaceLayout
+Export-ModuleMember -Function Get-SetupRemoteIdentity, Read-TaskStateWithRetry, Test-TaskTransitionSnapshot, ConvertTo-EcosystemIoPath, Resolve-EcosystemConfigPath, Get-EcosystemRoot, Get-DefaultCodexHome, Resolve-CodexCliPath, Resolve-RipgrepPath, Expand-EcosystemValue, Get-EcosystemConfig, Get-EcosystemStateRoot, Get-EcosystemWorkflowAgents, Resolve-EcosystemPath, Test-EcosystemRootInsideProductWorkspace, Resolve-AgentWorkingDirectory, Assert-EcosystemConfig, ConvertTo-TomlString, New-AgentToml, Write-Utf8NoBom, Get-EcosystemFileSha256, Write-Utf8NoBomAtomic, Get-EcosystemRelativePath, Invoke-EcosystemFileLock, Add-EcosystemUtf8Line, New-WorkspaceLeaseHeartbeatAction, Resolve-TaskWorkspaceLeaseContext, New-TaskBranchName, Test-TaskBranchName, Assert-TaskDeliveryBranch, Get-TaskWorkspaceLayout

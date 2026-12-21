@@ -161,10 +161,15 @@ function Assert-AgentConfig {
     foreach ($repository in @($Config.repositories)) {
         if (-not $repository.id -or $repositoryIds.ContainsKey([string]$repository.id)) { throw 'Every repository must have a unique non-empty id.' }
         $repositoryIds[[string]$repository.id] = $true
-        if ($repository.provider -notin @('azure-devops', 'github')) { throw "Unsupported provider '$($repository.provider)'." }
+        if ($repository.provider -notin @('azure-devops', 'github', 'gitlab', 'json-feed')) { throw "Unsupported provider '$($repository.provider)'." }
         $profile = Get-AgentCredentialProfile -Config $Config -Repository $repository
         if ($repository.provider -eq 'azure-devops' -and $profile.mode -notin @('azure-cli','environment')) { throw "Azure DevOps profile '$($profile.id)' must use azure-cli or environment mode." }
         if ($repository.provider -eq 'github' -and $profile.mode -notin @('gh-cli','environment')) { throw "GitHub profile '$($profile.id)' must use gh-cli or environment mode." }
+        if ($repository.provider -in @('gitlab','json-feed')) {
+            if ($profile.mode -notin @('environment','none') -or -not $repository.reviewer -or $repository.reviewer -in @('@me','local-review')) { throw 'Set an explicit reviewer and read-only API profile.' }
+            if ($repository.url -notmatch '^https://' -or ($repository.provider -eq 'json-feed' -and $repository.reviewApiUrl -notmatch '^https://')) { throw 'Set HTTPS repository and review API URLs.' }
+            continue
+        }
         $descriptor = Get-RepositoryDescriptor -Url ([string]$repository.url)
         if ($descriptor.provider -ne $repository.provider) { throw "Repository '$($repository.id)' URL does not match its provider." }
         if (-not $repository.reviewer) { throw "Repository '$($repository.id)' requires a reviewer identity." }

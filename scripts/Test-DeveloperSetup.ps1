@@ -6,7 +6,7 @@ param(
     [string]$ConfigPath=(Join-Path $PSScriptRoot '../config/agents.json'),
     [string]$CodexHome,
     [switch]$ChatOnly,
-    [ValidateSet('codex','copilot','claude')][string]$ChatProvider='codex',
+    [ValidateSet('codex','copilot','claude','gemini')][string]$ChatProvider='codex',
     [string]$ChatInstallRoot,
     [switch]$CheckChatKnowledge,
     [switch]$CheckSchedules,
@@ -48,6 +48,11 @@ try{
     if(-not $ChatOnly -and ($CheckChatKnowledge -or $config.review.monitorEnabled -or $config.knowledge.wiki.enabled)){$providers=@($providers)+@('codex')}
     foreach($provider in @($providers|Sort-Object -Unique)){
         Test-SetupStep "CLI / $provider" {
+            if($provider -eq 'gemini'){
+                $client=Get-Command gemini.exe,gemini.cmd,gemini -CommandType Application -ErrorAction SilentlyContinue|Select-Object -First 1
+                if(-not $client){throw 'Missing Gemini CLI'}
+                return 'Gemini CLI found. Confirm the selected account separately.'
+            }
             $info=& (Join-Path $PSScriptRoot 'Get-AgentProviderAuth.ps1') @common -Provider $provider
             if(-not $info.providers[0].installed){throw 'Missing CLI'}
             'Executable found. Check the signed-in account separately.'
@@ -80,12 +85,19 @@ try{
                 if($LASTEXITCODE -or [IO.Path]::GetFullPath($top) -ne [IO.Path]::GetFullPath($path).TrimEnd('\','/')){throw 'Workspace mismatch'}
                 if($repo.provider -ne 'local-git'){
                     $url=& git -C $path remote get-url origin 2>$null
-                    if($LASTEXITCODE -or ($url.TrimEnd('/') -replace '\.git$','') -cne (([string]$repo.url).TrimEnd('/') -replace '\.git$','')){throw 'Remote mismatch'}
+                    if($LASTEXITCODE -or (Get-SetupRemoteIdentity $url) -cne (Get-SetupRemoteIdentity $repo.url)){throw 'Remote mismatch'}
                 }
                 'Reference checkout located'
             } 'Check the reference directory and canonical remote. Resolve equivalent SSH and HTTPS URLs with the developer.'
         }
     }
+    Test-SetupStep 'Git publication guards' {
+        $guard=& (Join-Path $PSScriptRoot 'Install-PublicationGuards.ps1') -WhatIf
+        if(-not $guard.Enabled){throw 'Inactive hooks'}
+        $null=& (Join-Path $PSScriptRoot 'Test-PublicationBoundary.ps1') -Root $root
+        $null=& (Join-Path $PSScriptRoot 'Test-PublicationBoundary.ps1') -Root $root -Revision HEAD -History
+        'Index and reachable history passed'
+    } 'Review the affected paths and enable both repository-local privacy guards.'
     Test-SetupStep 'Task MCP' {
         $health=& (Join-Path $PSScriptRoot 'Test-McpServerHealth.ps1') @common
         if(-not $health.Healthy){throw 'Probe failed'}
@@ -124,7 +136,7 @@ try{
         . (Join-Path $PSScriptRoot 'McpKnowledge.ps1')
         $snapshot=Get-McpVaultSnapshot -Config $config -CodexHome $homeRoot
         foreach($entry in $snapshot.entries){$null=Read-McpVaultRecord $snapshot $entry}
-        "$($snapshot.entries.Count) records verified, $($snapshot.topics.Count) guides"
+        "$($snapshot.storageMode) · $($snapshot.entries.Count) records verified, $($snapshot.topics.Count) guides"
     } 'Rebuild the knowledge catalog and check the publication receipt.'
     foreach($service in 'wiki_curator','reviewer'){
         $enabled=if($service -eq 'wiki_curator'){$config.knowledge.wiki.enabled}else{$config.review.monitorEnabled}
@@ -180,7 +192,9 @@ try{
             "MCP discovery and available reads passed. $($found.total) guides"
         } 'Check the chat registration, user instructions and publication. Reopen the chat after registration.'
     }
-    if($CheckObsidian){
+    if($config.knowledge.storageMode -eq 'folders'){
+        Add-SetupResult 'Obsidian desktop' OFF 'Local Markdown folders selected'
+    }elseif($CheckObsidian){
         Test-SetupStep 'Obsidian desktop' {
             $state=Get-EcosystemStateRoot -Config $config -CodexHome $homeRoot
             $vault=Join-Path $state 'obsidian/Agent Knowledge'
@@ -206,9 +220,9 @@ try{
     }
     if($CheckDashboard){
         Test-SetupStep 'Agent Desk' {
-            $response=Invoke-RestMethod -Uri ('http://127.0.0.1:'+([int]$config.ui.port)+'/health') -TimeoutSec 10 -MaximumRedirection 0
-            if($response.status -ne 'ok'){throw 'Unexpected service'}
-            'Local dashboard responded'
+            $dashboard=& (Join-Path $PSScriptRoot 'Confirm-SetupDashboard.ps1') @common
+            if(-not $dashboard.Healthy){throw 'Dashboard unavailable'}
+            'Health, page and JavaScript match the local installation'
         } 'Check the dashboard process and loopback port.'
     }
     Get-SetupReport
