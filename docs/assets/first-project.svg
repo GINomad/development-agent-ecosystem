@@ -19,7 +19,7 @@
     <g transform="translate(655 68)">
       <rect width="484" height="126" rx="17" fill="#e7edf9"/>
       <text class="sub" x="23" y="36" fill="#284d87">Standalone agents</text>
-      <text class="copy" x="23" y="73">Codex · Claude · Copilot · Gemini</text>
+      <text class="copy" x="23" y="73">Choose your client and runner</text>
       <text class="copy" x="23" y="103">Terminal or editor setup</text>
     </g>
   </g>

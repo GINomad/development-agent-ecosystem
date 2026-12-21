@@ -438,8 +438,11 @@ try {
         $recovery = $existingRepairedResult
     }
     else {
-    $codexCliPath = Resolve-CodexCliPath
-    if (-not $codexCliPath) { throw 'Codex CLI was not found.' }
+    $healthDriver=if($healthAgentDefinition.provider -eq 'codex'){'codex'}else{'adapter'}
+    if($healthDriver -eq 'codex'){
+        $codexCliPath = Resolve-CodexCliPath
+        if (-not $codexCliPath) { throw 'Codex CLI was not found.' }
+    }
     if ($SuppressExternalDelivery -or [string]$env:ECOSYSTEM_MCP_DISABLED -eq 'true') {
         # Ignore user configuration as a whole: dotted enabled=false overrides can
         # replace a server transport table with an invalid partial table in the CLI.
@@ -453,18 +456,22 @@ try {
     $tokenRunId=if($ExecutionRunId){$ExecutionRunId}else{[string]$attempt.attemptId}
     $tokenState=Get-Content -LiteralPath (Join-Path $taskRoot 'task.json') -Raw -Encoding UTF8|ConvertFrom-Json
     $tokenRevision=if($tokenState.PSObject.Properties['revision']){[Nullable[int]][int]$tokenState.revision}else{$null}
-    $tokenHeader=[ordered]@{type='ecosystem-workflow-run';taskId=$TaskId;attemptId=[string]$attempt.attemptId;provider='codex';model=[string]$healthAgentDefinition.model;startedAtUtc=[DateTime]::UtcNow.ToString('o')}
+    $tokenHeader=[ordered]@{type='ecosystem-workflow-run';taskId=$TaskId;attemptId=[string]$attempt.attemptId;provider=$healthDriver;model=[string]$healthAgentDefinition.model;startedAtUtc=[DateTime]::UtcNow.ToString('o')}
     Add-EcosystemUtf8Line -Path $logPath -Line ($tokenHeader|ConvertTo-Json -Compress)
     try {
-    $guardResult = & (Join-Path $PSScriptRoot 'Invoke-GuardedCodex.ps1') -FilePath $codexCliPath -Arguments $arguments -Prompt $healthPrompt -WorkingDirectory $workspace -LogPath $logPath -GuardArtifactPath $guardArtifactPath -MaxIdenticalFailures ([int]$config.runtime.executionGuard.maxIdenticalFailures) -MaxRunMinutes ([int]$config.runtime.executionGuard.maxRunMinutes) -PollMilliseconds ([int]$config.runtime.executionGuard.pollMilliseconds)
+    if($healthDriver -eq 'adapter'){
+        $guardResult=& (Join-Path $PSScriptRoot 'Invoke-AgentAdapter.ps1') -Driver $config.providerRouting.providers.adapter -Kind health -Role health_check -Model $healthAgentDefinition.model -Prompt $healthPrompt -WorkingDirectory $workspace -LogPath $logPath -GuardArtifactPath $guardArtifactPath -OutputSchema $schemaPath -FinalResponsePath $resultPath -MaxRunMinutes $config.runtime.executionGuard.maxRunMinutes
+    }else{
+        $guardResult = & (Join-Path $PSScriptRoot 'Invoke-GuardedCodex.ps1') -FilePath $codexCliPath -Arguments $arguments -Prompt $healthPrompt -WorkingDirectory $workspace -LogPath $logPath -GuardArtifactPath $guardArtifactPath -MaxIdenticalFailures ([int]$config.runtime.executionGuard.maxIdenticalFailures) -MaxRunMinutes ([int]$config.runtime.executionGuard.maxRunMinutes) -PollMilliseconds ([int]$config.runtime.executionGuard.pollMilliseconds)
+    }
     } finally {
         try {
-            & (Join-Path $PSScriptRoot 'Write-AgentTokenUsage.ps1') -TaskRoot $taskRoot -TaskId $TaskId -AgentId health_check -RunId $tokenRunId -AttemptId ([string]$attempt.attemptId) -Provider codex -Model ([string]$healthAgentDefinition.model) -LogPath $logPath -TaskRevision $tokenRevision|Out-Null
+            & (Join-Path $PSScriptRoot 'Write-AgentTokenUsage.ps1') -TaskRoot $taskRoot -TaskId $TaskId -AgentId health_check -RunId $tokenRunId -AttemptId ([string]$attempt.attemptId) -Provider $healthDriver -Model ([string]$healthAgentDefinition.model) -LogPath $logPath -TaskRevision $tokenRevision|Out-Null
         } catch { Write-Warning "Health recovery token usage persistence failed: $($_.Exception.Message)" }
     }
     $codexExitCode = [int]$guardResult.exitCode
     if ([bool]$guardResult.guardTriggered) { throw [string]$guardResult.reason }
-    if ($codexExitCode -ne 0) { throw "Health recovery Codex exited with code $codexExitCode. See $logPath" }
+    if ($codexExitCode -ne 0) { throw "Health recovery runner exited with code $codexExitCode. See $logPath" }
     if (-not (Test-Path -LiteralPath $resultPath -PathType Leaf)) { throw 'Health recovery did not produce its required result artifact.' }
     $recovery = Get-Content -LiteralPath $resultPath -Raw -Encoding UTF8 | ConvertFrom-Json
     if ([string]$recovery.failureSignature -ne $signature) { throw 'Health recovery result has the wrong failure signature.' }

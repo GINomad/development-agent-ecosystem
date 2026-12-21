@@ -4,6 +4,10 @@ The standalone profile installs eight development agents, the portable engineeri
 
 Start with [the first-project tour](docs/getting-started.md) if you need help choosing a host or connecting existing repositories. For ordinary chat access to the published ecosystem library, scheduled reviews or Wiki generation choose [the full setup](SETUP_WITH_LLM.md). A standalone pack only installs files.
 
+## Any client with Markdown support
+
+Use the [portable pack](docs/portable-runners.md) for a dedicated client folder with eight role guides and 25 shared skills. Import the guide using the client’s supported settings and verify discovery in a new conversation. The native installers below use their own destination layouts and a smaller engineering skill set.
+
 ## Gemini CLI
 
 Choose `-Provider gemini`. Installation puts 15 portable skills and eight standalone role instructions in `~/.gemini/skills/` as user skills. Existing `GEMINI.md` settings remain untouched. Review the [Gemini skill discovery rules](https://geminicli.com/docs/cli/using-agent-skills/). These instructions do not start scheduled jobs or supply managed agent credentials.

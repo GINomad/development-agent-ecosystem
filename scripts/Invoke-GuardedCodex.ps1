@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('codex','claude')][string] $Provider = 'codex',
+    [ValidateSet('codex','claude','adapter')][string] $Provider = 'codex',
     [Parameter(Mandatory)][string] $FilePath,
     [Parameter(Mandatory)][string[]] $Arguments,
     [Parameter(Mandatory)][AllowEmptyString()][string] $Prompt,
@@ -150,6 +150,7 @@ function Test-ProviderCompletedEvent {
     try { $event = $Line | ConvertFrom-Json } catch { return $false }
     if ($null -eq $event -or $event -isnot [pscustomobject] -or -not $event.PSObject.Properties['type']) { return $false }
     if ($Provider -eq 'codex') { return [string]$event.type -eq 'turn.completed' }
+    if ($Provider -eq 'adapter') { return [string]$event.type -eq 'ecosystem.completed' }
     return [string]$event.type -eq 'result' -and
         $event.PSObject.Properties['subtype'] -and [string]$event.subtype -eq 'success' -and
         $event.PSObject.Properties['terminal_reason'] -and [string]$event.terminal_reason -eq 'completed' -and

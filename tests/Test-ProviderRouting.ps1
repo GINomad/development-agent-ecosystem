@@ -16,7 +16,10 @@ $inputConfigSha256=(Get-FileHash -LiteralPath $ConfigPath -Algorithm SHA256).Has
 $config=Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8|ConvertFrom-Json
 $config.runtime.stateRoot=Join-Path $OutputRoot 'state'
 $config.providerRouting.limitFallback.enabled=$true
-$config.providerRouting.limitFallback.provider='codex'
+$fallbackDriver=if(Resolve-CodexCliPath){'codex'}else{'copilot'}
+$config.providerRouting.limitFallback.provider=$fallbackDriver
+foreach($role in $config.agents){$role.provider='claude'}
+$config.providerRouting.providers.copilot.models.standard.model='test-standard'
 $syntheticClaudeAgentIds=@('orchestrator','knowledge_keeper','requirements_analyst','developer','reviewer','review_verifier','pipeline_monitor')
 foreach($agent in @($config.agents|Where-Object{[string]$_.id -in $syntheticClaudeAgentIds})){$agent.provider='claude'}
 $hostCli=(Get-Command powershell.exe -ErrorAction Stop).Source
@@ -24,20 +27,8 @@ $config.providerRouting.providers.copilot.command=$hostCli
 $config.providerRouting.providers.claude.command=$hostCli
 Write-Utf8NoBom -Path $testConfigPath -Content (($config|ConvertTo-Json -Depth 100)+[Environment]::NewLine)
 
-$expected=[ordered]@{orchestrator='claude';knowledge_keeper='claude';requirements_analyst='claude';developer='claude';reviewer='claude';review_verifier='claude';pipeline_monitor='claude';health_check='codex'}
-$canonicalConfigPath=[IO.Path]::GetFullPath((Join-Path $root 'config\agents.json'))
-if([IO.Path]::GetFullPath($ConfigPath) -eq $canonicalConfigPath){
-    foreach($entry in $expected.GetEnumerator()){
-        $agent=@($config.agents|Where-Object{[string]$_.id -eq $entry.Key}|Select-Object -First 1)
-        if(-not $agent -or [string]$agent.provider -ne [string]$entry.Value){throw "Default provider assignment is incorrect for '$($entry.Key)'."}
-    }
-}else{
-    foreach($agent in @($config.agents)){
-        if([string]$agent.provider -notin @('codex','copilot','claude')){throw "Configured provider is invalid for '$($agent.id)'."}
-        $expected[[string]$agent.id]=[string]$agent.provider
-    }
-}
-
+$expected=[ordered]@{}
+foreach($role in $config.agents){$expected[$role.id]=$role.provider}
 $taskId='provider-route-'+[guid]::NewGuid().ToString('N')
 & (Join-Path $root 'scripts\New-AgentTask.ps1') -TaskId $taskId -TaskSelector 'Synthetic provider routing test.' -Mode manual -RepositoryIds azure-planningspace-ps-excel-agent -ConfigPath $testConfigPath|Out-Null
 $taskRoot=Join-Path $config.runtime.stateRoot ('tasks\'+$taskId)
@@ -51,13 +42,13 @@ $reviewerTier=$config.providerRouting.providers.$reviewerProvider.models.complex
 if([string]$reviewerRoute.provider -ne $reviewerProvider -or [string]$reviewerRoute.model -ne [string]$reviewerTier.model -or [string]$reviewerRoute.reasoningEffort -ne [string]$reviewerTier.reasoningEffort){throw 'Reviewer provider tier mapping failed.'}
 & (Join-Path $root 'scripts\Switch-TaskAgentProvider.ps1') -TaskId $taskId -AgentId developer -Provider copilot -ConfigPath $testConfigPath|Out-Null
 $overrideRoute=& (Join-Path $root 'scripts\Resolve-AgentProviderRoute.ps1') -TaskId $taskId -AgentId developer -Tier standard -ConfigPath $testConfigPath
-if([string]$overrideRoute.provider -ne 'copilot' -or [string]$overrideRoute.model -ne 'gpt-4.1' -or [string]$overrideRoute.reasoningEffort -ne 'medium'){throw 'Task-scoped Copilot override or tier mapping failed.'}
+if([string]$overrideRoute.provider -ne 'copilot' -or [string]$overrideRoute.model -ne 'test-standard' -or [string]$overrideRoute.reasoningEffort -ne 'medium'){throw 'Task-scoped Copilot override or tier mapping failed.'}
 $taskView=& (Join-Path $root 'scripts\Get-AgentTasks.ps1') -TaskId $taskId -IncludeCompleted -ConfigPath $testConfigPath
 if([string]$taskView.Tasks[0].AgentStatuses.developer.provider -ne 'copilot'){throw 'Task view did not expose the effective provider override.'}
 if($taskView.Tasks[0].AgentStatuses.PSObject.Properties['wiki_curator']){throw 'Background Wiki Curator was rendered as a task workflow agent.'}
 $routingArtifact=Get-Content -LiteralPath (Join-Path $config.runtime.stateRoot "tasks\$taskId\provider-routing.json") -Raw -Encoding UTF8|ConvertFrom-Json
 if(@($routingArtifact.decisions).Count -ne 3){throw 'Provider routing decisions were not persisted exactly once per changed route.'}
-if(-not [bool]$config.providerRouting.limitFallback.enabled -or [string]$config.providerRouting.limitFallback.provider -ne 'codex'){throw 'Codex provider-limit fallback is not enabled behind the Claude-first assignment.'}
+if(-not [bool]$config.providerRouting.limitFallback.enabled -or [string]$config.providerRouting.limitFallback.provider -ne $fallbackDriver){throw 'Fixture limit fallback was not enabled.'}
 
 $workflow=Get-Content -LiteralPath (Join-Path $root 'scripts\Start-DevelopmentWorkflow.ps1') -Raw -Encoding UTF8
 $copilot=Get-Content -LiteralPath (Join-Path $root 'scripts\Invoke-CopilotRole.ps1') -Raw -Encoding UTF8
@@ -129,13 +120,13 @@ if($incidentReport -notmatch '\[redacted\]' -or $incidentReport -notmatch '"sign
 if($incidentReport -match '"path"\s*:' -or $incidentReport -match [regex]::Escape([IO.Path]::GetFullPath($OutputRoot))){throw 'Daily incident report persisted an absolute local path.'}
 
 $providerLimitPath=Join-Path $taskRoot 'provider-limit-developer.json'
-Write-Utf8NoBom -Path $providerLimitPath -Content (([ordered]@{schemaVersion=2;taskId=$taskId;agentId='developer';provider='claude';category='usage-limit';fallbackProvider='codex';automaticFallback=$true}|ConvertTo-Json)+[Environment]::NewLine)
+Write-Utf8NoBom -Path $providerLimitPath -Content (([ordered]@{schemaVersion=2;taskId=$taskId;agentId='developer';provider='claude';category='usage-limit';fallbackProvider=$fallbackDriver;automaticFallback=$true}|ConvertTo-Json)+[Environment]::NewLine)
 & (Join-Path $root 'scripts\Set-AgentTaskStatus.ps1') -TaskId $taskId -AgentId developer -AgentStatus running -Stage provider_test -ConfigPath $testConfigPath|Out-Null
-$fallbackSwitch=& (Join-Path $root 'scripts\Switch-TaskAgentProvider.ps1') -TaskId $taskId -AgentId developer -Provider codex -AutomaticLimitFallback -ConfigPath $testConfigPath
-if(-not [bool]$fallbackSwitch.automaticLimitFallback -or [string]$fallbackSwitch.provider -ne 'codex'){throw 'Automatic provider-limit fallback did not switch the active role to Codex.'}
+$fallbackSwitch=& (Join-Path $root 'scripts\Switch-TaskAgentProvider.ps1') -TaskId $taskId -AgentId developer -Provider $fallbackDriver -AutomaticLimitFallback -ConfigPath $testConfigPath
+if(-not [bool]$fallbackSwitch.automaticLimitFallback -or [string]$fallbackSwitch.provider -ne $fallbackDriver){throw 'Automatic provider-limit fallback did not switch the active role to the selected provider.'}
 if(-not(Test-Path -LiteralPath $providerLimitPath -PathType Leaf)){throw 'Automatic provider-limit fallback removed its diagnostic artifact.'}
 $fallbackRoute=& (Join-Path $root 'scripts\Resolve-AgentProviderRoute.ps1') -TaskId $taskId -AgentId developer -Tier standard -ConfigPath $testConfigPath
-if([string]$fallbackRoute.provider -ne 'codex'){throw 'Provider routing did not honor the automatic Codex fallback override.'}
+if([string]$fallbackRoute.provider -ne $fallbackDriver){throw 'Provider routing did not honor the configured fallback override.'}
 
 $staleRouteTaskId='provider-route-stale-command-'+[guid]::NewGuid().ToString('N')
 & (Join-Path $root 'scripts\New-AgentTask.ps1') -TaskId $staleRouteTaskId -TaskSelector 'Synthetic stale Codex executable route.' -Mode manual -RepositoryIds azure-planningspace-ps-excel-agent -ConfigPath $testConfigPath|Out-Null

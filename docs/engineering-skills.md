@@ -62,8 +62,8 @@ disabled project contributes nothing. Context packs carry paths and SHA-256
 bindings. Revalidate stale facts against the exact repository and revision.
 An absent local directory contributes no guessed rules.
 
-Generated runtime Codex roles can discover installed local project skills; they
-must consume only task-matched sources. Host-compatible profiles use the same
+Managed roles can use project skills available within their assigned scope. They
+must consume only task-matched sources. Codex compatibility profiles use the same
 selection. External PR review uses common reviewer skills and separately prepared,
 verified per-PR project context. Standalone installers distribute common skills
 only; separately provision local domain skills in the provider's private knowledge

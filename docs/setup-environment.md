@@ -29,20 +29,22 @@ Run the bootstrap from the repository root. It works in Windows PowerShell 5.1 b
 
 ```powershell
 .\scripts\Initialize-SetupEnvironment.ps1
-$plan = @{ Client='claude'; Providers=@('claude','codex'); Wiki=$true; Review=$true; GitHub=$true }
+$client = Read-Host 'Target client'
+$runner = Read-Host 'Selected runner (use adapter for a reviewed local driver)'
+$plan = @{ Client=$client; Providers=@($runner) }
 (.\scripts\Initialize-SetupEnvironment.ps1 @plan).Packages
 # After approving the preview
 .\scripts\Initialize-SetupEnvironment.ps1 @plan -InstallMissing
 ```
 
-Use only the switches that match the selected components. For the file-only Gemini route, preview with `-Standalone -Client gemini`. For a Gemini-led full installation select the supported task runners independently. Restricted editors can use [file-only installation](../INSTALL-CHAT-ONLY-AGENTS.md). Without terminal access, explicitly mark system checks pending.
+If the developer chose [automatic switching](portable-runners.md#automatic-switch-on-usage-limits), include the selected fallback in `Providers` before previewing packages. Use only the switches that match the selected components. For the file-only Gemini route, preview with `-Standalone -Client gemini`. For a Gemini-led full installation or any additional assistant, [select a native runner or a local adapter](portable-runners.md). The package preview reports `RequiresAdapter`. Check the driver before enabling a background job. Restricted editors can use [file-only installation](../INSTALL-CHAT-ONLY-AGENTS.md). Without terminal access, explicitly mark system checks pending.
 
 | Selected capability | Dependencies and evidence |
 |---|---|
 | Full workflow and Agent Desk | [PowerShell 7.4+](https://learn.microsoft.com/en-us/powershell/scripting/install/install-powershell-on-windows), Git, ripgrep and Node.js 22+ for verification. The local dashboard serves the checked-in assets. |
-| Codex roles, Wiki, Review Monitor or ordinary Codex chat search | [Codex CLI](https://github.com/openai/codex) and an authenticated account. The full installer handles plugin and MCP configuration. |
+| Explicit Codex roles or ordinary Codex chat integration | [Codex CLI](https://github.com/openai/codex) and an authenticated account. The full installer handles plugin and MCP configuration. |
 | Claude or Copilot roles | [Claude Code](https://code.claude.com/docs/en/setup) or [Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/install-copilot-cli) and the selected provider login. |
-| Gemini CLI as the setup client or standalone skill host | [Gemini CLI](https://geminicli.com/docs/get-started/installation/) and [user skills](https://geminicli.com/docs/cli/using-agent-skills/). Eight role skills and fifteen portable engineering skills are checked on disk. |
+| Gemini CLI as a standalone skill host | [Gemini CLI](https://geminicli.com/docs/get-started/installation/) and [user skills](https://geminicli.com/docs/cli/using-agent-skills/). Eight role skills and fifteen portable engineering skills are checked on disk. |
 | Azure DevOps or GitHub discovery | Azure CLI with the Azure DevOps extension or GitHub CLI. For other providers see [monitor adapters](monitor-adapters.md). |
 | Knowledge library | Obsidian is the default. The full installer offers the desktop app. Local Markdown folders use the same MCP tools without the app. |
 

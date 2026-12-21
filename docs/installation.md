@@ -6,7 +6,7 @@ Ask **“Would you like Obsidian (recommended) or normal Markdown folders on thi
 
 ## Choose how tasks start
 
-In a full Codex installation the managed chat instructions offer “work in this chat” or “start the full ecosystem” for task URLs and problem reports. Start with `ask`. Ask whether to set an explicit default now or leave this question for later. Use `scripts/Set-ChatExecutionMode.ps1` with the selected configuration and `-Mode chat`, `-Mode ecosystem` or `-Mode ask`. Show the saved setting. A project exception uses `-ProjectId` and can be removed with `-Mode inherit`. Current instructions override saved preferences for one request. A route grants no additional permissions. Explain that five tasks can run concurrently by default. Each has an isolated clone and one active workflow role. Additional tasks wait in FIFO order. Keep explicit operator limits on upgrades.
+When the chat client has the routing instructions, it offers to work in the conversation or start the full ecosystem for a task URL or problem report. Start with `ask`. Ask whether to set an explicit default now or leave this question for later. Use `scripts/Set-ChatExecutionMode.ps1` with the selected configuration and `-Mode chat`, `-Mode ecosystem` or `-Mode ask`. Show the saved setting. A project exception uses `-ProjectId` and can be removed with `-Mode inherit`. Current instructions override saved preferences for one request. A route grants no additional permissions. Explain that five tasks can run concurrently by default. Each has an isolated clone and one active workflow role. Additional tasks wait in FIFO order. Keep explicit operator limits on upgrades.
 
 ### Connect monitoring for every project
 
@@ -22,51 +22,66 @@ The full installer runs `Invoke-SetupDiagnostics.ps1 -Regression` and then exerc
 
 Start with [the first-project tour](getting-started.md) and [the guided setup](../SETUP_WITH_LLM.md). For standalone agents use [the provider-specific guide](../INSTALL-CHAT-ONLY-AGENTS.md). The following steps cover the complete Windows runtime.
 
-Use PowerShell 7, Git, Node.js and the CLIs selected for your roles. Check WinGet if the desktop app is requested. Confirm sign-in, repository access, writable private storage, disk space for isolated full clones and a free loopback port. Install only the Git provider tools you need. Codex is required for Wiki Curator, automated model-based PR review and ordinary Codex chat discovery. If you have only Copilot or Claude, assign every role to an available provider and turn off both background services.
+Use PowerShell 7.4+, Git, Node.js 22+ and the selected runners. [Create a private profile](portable-runners.md) after confirming the model names. Verify sign-in, storage, clone access and disk space. Choose Wiki, review and recovery independently. Those jobs can use the native Codex path or a reviewed adapter.
 
 ## 1. Configure your private instance
 
-Start from `config/agents.json` only when there is no existing local configuration. Save the complete edited copy as ignored `config/agents.local.json`. Replace all sample repositories and related settings. Preserve any existing private files and settings. Verify the following items.
+For a new host, replace all sample projects and repositories in a private `config/setup-input.local.json` based on `config/agents.json`. Follow [profile generation](portable-runners.md) to create the ignored `config/agents.local.json`. Choose available models for the selected runner before installing. On upgrade, back up your existing private profile and keep its settings. Verify the following items.
 
 - `pipeline.policy.configurationStatus` and `pipeline.policy.mode`; run `scripts/Get-PipelinePolicySetup.ps1` and choose `disabled`, `observe-only`, or `guarded-delivery` before installation;
 
-- each canonical repository URL, its operator/reference `repositories[].localWorkspace`, and the Azure organization, project, repository, and reviewer; task execution uses only isolated clones under `workflow.workspaceScheduling.workspaceRoot`;
+- each repository’s Git URL, reference checkout, provider-specific identifiers and selected reviewer. Tasks run only in isolated clones under `workflow.workspaceScheduling.workspaceRoot`.
 - `taskSources[]` for assigned work items;
 - `credentialProfiles[]`, which must contain only CLI or environment authentication strategy, never tokens or passwords;
 - `operation.mode`, set to `manual` or `automate`;
 - `projects[]`, including exclusive repository membership and one `domainKnowledgeRoot` per project;
 - `knowledge.technicalRoot`, `knowledge.globalStandardsPath`, and project-tagged `knowledge.seedSources[]`;
-- `knowledge.wiki`: enabled, `Friday`, `18:00`, `Europe/Kyiv`, and its private runtime output root. The configured `wiki_curator` uses the existing Codex CLI authentication and does not require an API key;
-- `workflow.workspaceScheduling`: `maxActiveTasks` is at least two, `queueWhenBusy=true`, `maxActiveAgentsPerTask=1`, and `workspaceRoot` plus `coordinatorStatePath` resolve outside every `repositories[].localWorkspace`;
+- `knowledge.wiki.enabled` and, if selected, the private output root and schedule. The suggested schedule is Friday at 18:00 in `Europe/Kyiv`. Confirm that the runner can process an isolated snapshot.
+- `workflow.workspaceScheduling`: `maxActiveTasks` is five by default and at least two, `queueWhenBusy=true`, `maxActiveAgentsPerTask=1`, and `workspaceRoot` plus `coordinatorStatePath` resolve outside every `repositories[].localWorkspace`;
 - `leaseHeartbeatSeconds` and `staleLeaseGraceSeconds`; stale grace must be at least three heartbeat intervals and no more than one hour;
 - `pipeline.ownership` and every `pipeline.repositories[]` observed, auto-queue, and deployment definition list; compare them with the [pipeline monitoring matrix](pipeline-monitoring.md).
 - the separate read-only `reviewer` and `review_verifier` roles, the mandatory ten-dimension `reviewCoverage` matrix, exact review-SHA binding, and `new`/`unchanged`/`resolved`/`regressed` lifecycle contract.
 
 ## 2. Install the plugin and agents
 
-The following example assumes the developer chose all Codex integrations, the desktop app and migration of all scheduled jobs. Review the [option table](#optional-components) first. Omit unapproved switches.
+Start in the repository root with your existing private profile and the confirmed chat target. This base command runs the managed installer and its diagnostics. Add only the [options you chose](#optional-components) to that invocation.
+
+```powershell
+$cfg = (Resolve-Path ./config/agents.local.json).Path
+$client = Read-Host 'Target chat client'
+./scripts/Get-PipelinePolicySetup.ps1 -ConfigPath $cfg
+$install = ./scripts/Install-AgentEcosystem.ps1 -ConfigPath $cfg -Client $client
+$install.Ready
+```
+
+For a portable client, add `-ChatInstallRoot` with a dedicated new directory for the pack. With `-EnableChatKnowledge`, import `ecosystem-chat.json` through the target client’s settings. Verify a fresh chat can call `get_overview`. A successful local host check cannot prove the client imported its settings.
+
+### Example with Codex and scheduled tasks
+
+Use this variant only if you chose Codex, both MCP integrations and migration of the scheduled jobs. Review the schedule preview before proceeding.
 
 ```powershell
 $cfg = (Resolve-Path .\config\agents.local.json).Path
 .\scripts\Get-AgentProviderAuth.ps1 -ConfigPath $cfg
 .\scripts\Get-PipelinePolicySetup.ps1 -ConfigPath $cfg
 .\scripts\Install-EcosystemScheduledTasks.ps1 -Action Preview -ConfigPath $cfg
-$install = .\scripts\Install-AgentEcosystem.ps1 -ConfigPath $cfg `
+$install = .\scripts\Install-AgentEcosystem.ps1 -ConfigPath $cfg -Client codex `
     -ConfirmMcpRegistration -EnableChatKnowledge -MigrateScheduledTasks
 $install.Tests.Passed
 ```
 
-The installer imports configured seeds, publishes the local library, generates Codex definitions where applicable, prepares the selected services and runs the regression suite. It uses the chosen Codex profile for plugin and MCP setup. If providers were already confirmed in chat, keep their saved assignments. Use `-InteractiveProviderSetup` to choose providers in the terminal instead.
+The installer imports configured seeds, publishes the local library, generates any selected client files, prepares the chosen services and runs the regression suite. Keep provider assignments confirmed in chat. Use `-InteractiveProviderSetup` if the developer prefers the terminal interview.
 
 ### Optional components
 
 | Component | Enable | Decline or defer |
 |---|---|---|
-| Wiki Curator | `knowledge.wiki.enabled = true` and the Codex curator role | Set the flag to false. Existing publications stay available. |
-| Review Monitor | `review.monitorEnabled = true` with approved remote repositories and Codex | Set it to false. Poll, Daily and the review dashboard register disabled on migration. Manual task review remains available. |
-| Obsidian desktop | Included by default on Windows | Pass `-SkipObsidian`. The published Markdown library still works. |
-| Managed task MCP | Approve `-ConfirmMcpRegistration` for `ecosystem-read` | Omit for an existing registration or a setup without Codex roles. |
-| Ordinary Codex knowledge | Approve `-EnableChatKnowledge` to register `ecosystem-chat` and its guidance | Omit the switch. Existing registrations remain untouched. |
+| Usage limits | [Choose an approved fallback](portable-runners.md#automatic-switch-on-usage-limits), verify its account and include it in dependency checks. | Leave off for a new profile or use `Set-ProviderFallback.ps1 -Disable`. |
+| Wiki Curator | `knowledge.wiki.enabled = true` and a runner with Wiki support (native Codex or a compatible snapshot driver) | Set the flag to false. Existing publications stay available. |
+| Review Monitor | `review.monitorEnabled = true` with approved remote repositories and a compatible review runner | Set it to false. Poll, Daily and the review dashboard register disabled on migration. Manual task review remains available. |
+| Obsidian desktop | Offered on Windows for Obsidian storage | Pass `-SkipObsidian`. The published Markdown library still works. |
+| Managed task MCP | Approve `-ConfirmMcpRegistration` for the Codex `ecosystem-read` registration. Other runners use the task session supplied by the host. | Omit for an existing registration or a setup without Codex roles. |
+| Chat knowledge | Choose `-EnableChatKnowledge`. Codex registers `ecosystem-chat` locally. Other clients use `-ChatInstallRoot` and import the descriptor. | Omit the switch. Existing registrations remain untouched. |
 | Schedules | Preview and approve `-MigrateScheduledTasks` | Omit the switch for manual operation. Review existing jobs on upgrades. |
 
 Configure the private seed source in ignored `config/agents.local.json`. Import is read-only and its managed copy stays under the selected project's local domain root. Import provenance is recorded locally in `.knowledge-import.json`; other projects cannot consume it.
@@ -88,7 +103,7 @@ The UI is available only on loopback. Its URL contains a random session token, a
 .\scripts\Install-EcosystemScheduledTasks.ps1 -Action Install
 ```
 
-When Review Monitor is enabled, `Install` first runs it with `-DryRun`. It then registers the review, dashboard, lifecycle, continuation, weekly-report, Wiki, and incident-health tasks, verifies that they exist, and only then disables the legacy `Codex PR Review - ...` tasks. Legacy task XML is saved under `%LOCALAPPDATA%\Codex\development-agent-ecosystem\scheduled-task-backup`.
+When Review Monitor is enabled, `Install` first runs it with `-DryRun`. It then registers the review, dashboard, lifecycle, continuation, weekly-report, Wiki, and incident-health tasks, verifies that they exist, and only then disables the legacy `Codex PR Review - ...` tasks. Legacy task XML is saved under `${STATE_ROOT}/scheduled-task-backup`.
 
 To add or refresh only the Wiki schedule on a live ecosystem, without rewriting its other scheduled tasks, use:
 
@@ -108,7 +123,7 @@ Enable-ScheduledTask -TaskName 'Development Ecosystem - Wiki Curator'
 
 ## Verify the installation
 
-Run diagnostics with the switches for the features you selected. The checks use the configured profiles and report local failures individually. CLI detection alone cannot confirm sign-in. Verify the approved accounts and repository access separately.
+Run diagnostics for the features you selected. The example below covers the native Codex chat registration, Obsidian, dashboard and schedules. For portable chat replace the registration check with `-CheckChatKnowledge -PortableChatRoot $pack` using the installed pack directory. Omit `-CheckObsidian` in folder mode and any unselected service checks. Verify sign-in, actual client discovery and repository access separately.
 
 ```powershell
 $report = .\scripts\Test-DeveloperSetup.ps1 -ConfigPath $cfg `
@@ -117,7 +132,7 @@ $report.Checks | Format-Table -AutoSize
 $report.Passed
 ```
 
-A standalone user can run `./scripts/Test-DeveloperSetup.ps1 -ChatOnly -ChatProvider claude` with the selected provider. Supply the same `-ChatInstallRoot` when you chose a custom destination.
+For standalone skill packs use `node scripts/Install-PortableAgent.cjs "My assistant" ./my-assistant --check` with the original client and destination. Native standalone installs use `./scripts/Test-DeveloperSetup.ps1 -ChatOnly -ChatProvider <provider>` with the same `-ChatInstallRoot` if customized.
 
 Confirm the installer returned a successful full suite. The suite validates the instance and uses example repositories for synthetic cases. Exercise the selected real project with a manual `Start-DevelopmentWorkflow.ps1 -PrepareOnly` check. Confirm the new chat can locate a feature, open its guide and verify a source. If no records are available, report an empty library. Inspect the next scheduled run, the selected account and the last outcome for enabled jobs. Record failed or untested steps separately.
 
@@ -127,6 +142,6 @@ Before the first live workflow, confirm that the configured clone root is writab
 
 The installer validates the local read-only MCP probe. During the setup interview, choose any external read-only servers by registered name and role; do not place commands, URLs, credentials, or secrets in `agents.json`. Leave unknown or write-capable integrations disabled. Azure DevOps server selection follows [the adapter contract](mcp-azure-adapter-contract.md).
 
-For a first interactive setup, run `Install-AgentEcosystem.ps1 -InteractiveProviderSetup`. It asks for each role's provider and can launch provider-owned Copilot or Claude login. The ecosystem stores no token. A selection with no Codex roles, Codex chat integration or Codex background jobs does not require Codex CLI, Codex MCP inventory, or the Codex plugin; the chosen provider CLIs remain required when those roles run. For a dashboard-free installation use `Install-AgentEcosystem.ps1 -ChatOnly -ChatProvider codex|copilot|claude`, or follow `INSTALL-CHAT-ONLY-AGENTS.md` to paste the installer request directly into provider chat.
+After [creating a profile](portable-runners.md), the optional `-InteractiveProviderSetup` terminal interview lists the configured providers for each role. Sign in through the selected CLI or driver. Install Codex CLI, its plugin and its MCP registration only for integrations that use them. For standalone skills follow [chat-only setup](../INSTALL-CHAT-ONLY-AGENTS.md) or generate the [portable pack](portable-runners.md).
 
 External MCP adapters are referenced by registered name. Register every selected external server separately in each provider CLI that will execute an MCP-enabled role. Copilot enables the named server with the role tool allowlist; Claude verifies `claude mcp get <name>` before execution. A missing or failed external server is observable as an MCP failure and the bounded retry uses classic context rather than silently omitting the server.

@@ -709,7 +709,7 @@ function renderTaskDetail(task) {
     const provider = document.createElement('span');
     provider.className = 'agent-provider-meta';
     const unreadCommentCount = Number(state.unreadCommentCount) || 0;
-    provider.textContent = (state.provider || 'codex') + (unreadCommentCount ? ` · ${unreadCommentCount} new` : '');
+    provider.textContent = (state.provider || 'unassigned') + (unreadCommentCount ? ` · ${unreadCommentCount} new` : '');
     top.append(heading, provider);
     const message = document.createElement('p');
     message.textContent = state.message || 'No activity recorded.';
@@ -1209,7 +1209,7 @@ function renderAgentOutcome() {
   document.querySelector('#agentOutcomePanel').classList.remove('hidden');
   document.querySelector('#agentOutcomeTitle').textContent = `${label} outcome`;
   const modelRoute = state.providerRoute || state.modelRoute;
-  document.querySelector('#agentOutcomeMeta').textContent = `${state.provider || 'codex'} - ${state.status || 'pending'} - updated ${formatDate(state.updatedAtUtc)}` +
+  document.querySelector('#agentOutcomeMeta').textContent = `${state.provider || 'unassigned'} - ${state.status || 'pending'} - updated ${formatDate(state.updatedAtUtc)}` +
     (modelRoute ? ` - ${modelRoute.tier || modelRoute.complexity}: ${modelRoute.model} / ${modelRoute.reasoningEffort}` : '');
   document.querySelector('#agentOutcomeSummary').textContent = state.message || 'No persisted outcome summary is available.';
   document.querySelector('#openReviewDiff').classList.toggle('hidden', agentId !== 'reviewer');
@@ -2463,7 +2463,7 @@ function closeAgentLog() {
 
 function openAgentLog(agentId) {
   selectedAgentId = agentId;
-  const provider = selectedTask?.agentStatuses?.[agentId]?.provider || 'codex';
+  const provider = selectedTask?.agentStatuses?.[agentId]?.provider || 'unassigned';
   document.querySelector('#agentProviderSelect').value = provider;
   document.querySelector('#agentLogPanel').classList.remove('hidden');
   document.querySelectorAll('.agent-state').forEach(card => card.classList.toggle('selected', card.dataset.agentId === agentId));
@@ -2809,7 +2809,7 @@ document.querySelector('#switchAgentProvider').addEventListener('click', async (
     const taskId = selectedTaskId;
     const agentId = selectedAgentId;
     const provider = document.querySelector('#agentProviderSelect').value;
-    const currentProvider = selectedTask?.agentStatuses?.[agentId]?.provider || 'codex';
+    const currentProvider = selectedTask?.agentStatuses?.[agentId]?.provider || 'unassigned';
     if (provider === currentProvider) throw new Error(`${agentLabels[agentId] || agentId} already uses ${provider}.`);
     const running = selectedTask?.status === 'running';
     const prompt = running
@@ -3106,6 +3106,11 @@ document.querySelector('#approveElevatedRecovery').addEventListener('click', asy
 (async () => {
   try {
     const config = await api('/api/config');
+    const chooseProvider = document.querySelector('#agentProviderSelect');
+    if (chooseProvider) {
+      const names = { codex: 'Codex', claude: 'Claude', copilot: 'GitHub Copilot', adapter: 'Local adapter' };
+      chooseProvider.replaceChildren(...(config.providers || []).map(id => new Option(names[id] || id, id)));
+    }
     const configuredAgents = Array.isArray(config.agents) ? config.agents : [];
     configuredAgents.forEach(agent => {
       if (!agentLabels[agent.id]) agentLabels[agent.id] = agent.name || agent.id;

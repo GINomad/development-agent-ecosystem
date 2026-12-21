@@ -6,7 +6,7 @@ Use [the setup report](installation.md#verify-the-installation) after installati
 
 For the background services inspect `knowledge.wiki.enabled`, `review.monitorEnabled` and the scheduled task settings. Check the latest successful Wiki generation, the publication receipt, the PR discovery timestamp and provider errors separately. The host passes shared role skills and verified sources to both jobs. Interactive MCP access remains disabled for scheduled review. Never use an ordinary chat server to repair a failed task session.
 
-To undo a setup, restore private settings from the user's backup. Reconcile scheduled jobs with the approved preview or use the rollback steps below. Remove the ordinary chat server and only its managed user instruction block as described in [Wiki operations](wiki.md#project-questions-in-ordinary-codex-chats). Preserve personal notes and local skills. Removing a registration leaves the published library intact.
+To undo a setup, restore private settings from the user's backup. Reconcile scheduled jobs with the approved preview or use the rollback steps below. Remove the ordinary chat server and only its managed user instruction block as described in [Wiki operations](wiki.md#project-questions-in-ordinary-chats). Preserve personal notes and local skills. Removing a registration leaves the published library intact.
 
 ## Daily use
 
@@ -44,12 +44,12 @@ The task action guide is also displayed directly below the buttons:
 
 - **Send comment** appends an operator instruction to the task ledger. A general comment is queued for Orchestrator classification; a selected agent or question target remains direct. At the next checkpoint Orchestrator writes an idempotent route, and the selected agent reads the routed batch after its current coherent block. A stopped workflow remains stopped until Resume.
 - **Resume workflow** computes `resume-plan.json` and continues only unfinished agents with the configured execution profile; the current standing policy resolves it to the host-compatible profile, and completed agents and their artifacts are not rerun.
-- **Resume workflow elevated** explicitly applies the same checkpoint plan without the Codex OS sandbox; all delivery gates remain active.
+- For Codex on Windows, **Resume workflow elevated** explicitly applies the same checkpoint plan without the Codex OS sandbox; all delivery gates remain active.
 - **Restart agent with comment** saves an addressable `targetAgentId` comment and schedules only the selected agent in the default elevated mode used on this machine. If scheduler capacity is full, this task remains `queued` in FIFO order and starts when a slot is released.
 - **Stop workflow** marks running agents `waiting` and the task `interrupted` after stopping its validated process tree or tracked in-process runspace.
 - **Approve elevated repair** gives Health Check one elevated ecosystem-repair attempt; it neither resumes implementation nor authorizes product-code changes.
 
-The task monitor refreshes every five seconds and reconstructs its state from `%LOCALAPPDATA%\Codex\development-agent-ecosystem\tasks`, so page reloads and dashboard restarts do not erase status. Dashboard and live-log polling are ordinary local HTTP/file reads and consume no AI tokens. A selected agent log refreshes every `ui.agentLogRefreshSeconds` (30 seconds by default). Orchestrator handles new intake, general comments, and durable authority handoffs in one batch per checkpoint and never idle-polls. Each delivery role similarly reads only its direct and routed comment batch; `Request-OrchestratorCommentRouting.ps1` atomically forwards and acknowledges comments outside that role's JSON responsibilities. The successful role handoff automatically prioritizes Orchestrator, so no operator restart is required. Any role that needs information calls `Open-AgentQuestion.ps1`; detailed unfinished context stays in `agent-checkpoints/<agent-id>.json`. Knowledge Keeper remains pull-based and consumes only successful outcomes.
+The task monitor refreshes every five seconds and reconstructs its state from `${STATE_ROOT}/tasks`, so page reloads and dashboard restarts do not erase status. Dashboard and live-log polling are ordinary local HTTP/file reads and consume no AI tokens. A selected agent log refreshes every `ui.agentLogRefreshSeconds` (30 seconds by default). Orchestrator handles new intake, general comments, and durable authority handoffs in one batch per checkpoint and never idle-polls. Each delivery role similarly reads only its direct and routed comment batch; `Request-OrchestratorCommentRouting.ps1` atomically forwards and acknowledges comments outside that role's JSON responsibilities. The successful role handoff automatically prioritizes Orchestrator, so no operator restart is required. Any role that needs information calls `Open-AgentQuestion.ps1`; detailed unfinished context stays in `agent-checkpoints/<agent-id>.json`. Knowledge Keeper remains pull-based and consumes only successful outcomes.
 
 Dashboard workflow and review actions run as tracked in-process PowerShell runspaces. They do not spawn nested `powershell.exe -EncodedCommand` children, so host security products can evaluate the stable dashboard process instead of blocking an encoded bootstrap before `task.json` and the Health Check failure envelope exist. The standing runtime policy resolves starts to the host-compatible profile; the dashboard also presents a warning before its elevated start control. Neither mechanism disables CrowdStrike or bypasses delivery gates.
 
@@ -73,20 +73,23 @@ In the dashboard, select each task separately and compare its run ID, lease ID, 
 | `failed` | The failed task releases only its lease. Other active tasks and their statuses continue unchanged; failed task evidence and clone remain. |
 | `completed` | The lease is released and the final state is retained. Reopen creates a new task revision rather than mutating another task. |
 
-Inspect scheduler and workspace state without starting an agent:
+Inspect scheduler and workspace state without starting an agent. Replace `task-101` and `library-app` with your own task and repository IDs.
 
 ```powershell
 # Task status plus global capacity, active count, queue position, and exact lease
-.\scripts\Get-AgentTasks.ps1 -TaskId task-1839566 -IncludeCompleted |
+.\scripts\Get-AgentTasks.ps1 -TaskId task-101 -IncludeCompleted |
   ConvertTo-Json -Depth 12
 
 # Manifest-backed workspace details; -AllowReleased is required after the lease exits
-.\scripts\Resolve-TaskWorkspace.ps1 -TaskId task-1839566 `
-  -RepositoryId azure-planningspace-ps-excel-agent -AllowReleased |
+.\scripts\Resolve-TaskWorkspace.ps1 -TaskId task-101 `
+  -RepositoryId library-app -AllowReleased |
   Format-List
 
 # Global lease registry (read-only inspection)
-Get-Content "$env:LOCALAPPDATA\Codex\development-agent-ecosystem\workspace-coordinator.json" -Raw |
+Import-Module ./scripts/AgentEcosystem.psm1 -Force
+$config = Get-EcosystemConfig
+$registry = Resolve-EcosystemPath -Value $config.workflow.workspaceScheduling.coordinatorStatePath -Config $config
+Get-Content -LiteralPath $registry -Raw |
   ConvertFrom-Json | ConvertTo-Json -Depth 12
 
 # Deterministically release terminal or expired leases while preserving every clone
@@ -116,8 +119,8 @@ Manual invocation after a successful push:
 
 ```powershell
 .\scripts\Invoke-PostPushPipeline.ps1 `
-  -TaskId task-1839566 `
-  -RepositoryId azure-planningspace-ps-excel-agent `
+  -TaskId task-101 `
+  -RepositoryId library-app `
   -PushWasSuccessful `
   -Branch feature/example `
   -Commit 0123456789abcdef0123456789abcdef01234567 `
@@ -126,7 +129,7 @@ Manual invocation after a successful push:
 
 ## Automatic agent health recovery
 
-Ecosystem maintenance is physically isolated from product repositories. When Orchestrator selects `ecosystem-repair`, the trusted workflow launcher automatically uses the development-agent-ecosystem repository as both the Codex `-C` directory and the child-process working directory. Product task clones remain read-only context and are not passed as writable additional directories; only task runtime state is added for outcome publication. A copied launcher still fails before execution when its own ecosystem root equals or is contained by a configured product `repositories[].localWorkspace`. Ecosystem code, configuration, prompts, skills, tests, documentation, temporary files, and recovery artifacts must never be created or modified beneath a product repository.
+Ecosystem maintenance is physically isolated from product repositories. When Orchestrator selects `ecosystem-repair`, the trusted workflow launcher automatically uses the development-agent-ecosystem repository as the working directory for the selected runner. Product task clones remain read-only context and are not passed as writable additional directories; only task runtime state is added for outcome publication. A copied launcher still fails before execution when its own ecosystem root equals or is contained by a configured product `repositories[].localWorkspace`. Ecosystem code, configuration, prompts, skills, tests, documentation, temporary files, and recovery artifacts must never be created or modified beneath a product repository.
 
 The scheduled task **Development Ecosystem - Task PR Lifecycle** runs every `pipeline.pullRequests.pollIntervalMinutes` (120 minutes by default). It performs Azure PR status reads without a model. When a matching manually created PR becomes completed, it sends the terminal evidence to Orchestrator; Orchestrator then routes the final update to Knowledge Keeper. Run `Sync-ActiveTaskPullRequests.ps1` for an immediate operator-triggered sync.
 
@@ -134,9 +137,9 @@ The scheduled task **Development Ecosystem - Continuation Recovery** starts one 
 
 Every failed agent handoff includes a structured failure artifact with the agent, stage, exit code, diagnostic, evidence paths, and stable failure signature. Orchestrator hands that bounded failure envelope to Health Check Agent; a root workflow crash uses the same path from the host wrapper.
 
-`Invoke-GuardedCodex.ps1` supervises the workflow and Health recovery runners. The same normalized failure signature may occur at most three times in one run. Waiting, changing shells, or re-emitting the same native-process error does not reset the counter. At the third occurrence the supervisor terminates the child process, marks the task failed, persists the execution-guard and agent-failure artifacts, and routes those artifacts to Health Check Agent. This prevents an agent from entering an execution or wait loop.
+The native Codex and Claude paths use `Invoke-GuardedCodex.ps1`. Copilot uses `Invoke-CopilotRole.ps1`. For a custom runner, check the [driver contract](portable-runners.md) and its timeout separately. For the native watchdog the following limits apply. The same normalized failure signature may occur at most three times in one run. Waiting, changing shells, or re-emitting the same native-process error does not reset the counter. At the third occurrence the supervisor terminates the child process, marks the task failed, persists the execution-guard and agent-failure artifacts, and routes those artifacts to Health Check Agent. This prevents an agent from entering an execution or wait loop.
 
-When the evidence contains `CreateProcessWithLogonW 1260`, Health Check verifies or recompiles all configured suffixed host-compatible agents. Each derived definition keeps its normal prompts and skills, adds the OS-policy compatibility rules, and changes only the Codex sandbox mode. Health Check marks the task `interrupted` at `os_policy_compatibility_ready`; the standing policy selects the compatible profile on the next targeted resume, while the explicit **Resume workflow elevated** action remains available in the dashboard. The dashboard starts this workflow in a tracked in-process runspace rather than a nested `powershell.exe -EncodedCommand`, then Codex launches directly. This changes Codex process isolation, not CrowdStrike, AppLocker, WDAC, repository permissions, or approval gates.
+For Codex on Windows, when the evidence contains `CreateProcessWithLogonW 1260`, Health Check verifies or recompiles all configured suffixed host-compatible agents. Each derived definition keeps its normal prompts and skills, adds the OS-policy compatibility rules, and changes only the Codex sandbox mode. Health Check marks the task `interrupted` at `os_policy_compatibility_ready`; the standing policy selects the compatible profile on the next targeted resume, while the explicit **Resume workflow elevated** action remains available in the dashboard. The dashboard starts this workflow in a tracked in-process runspace rather than a nested `powershell.exe -EncodedCommand`, then Codex launches directly. This changes Codex process isolation, not CrowdStrike, AppLocker, WDAC, repository permissions, or approval gates.
 
 Health recovery runs in three bounded phases:
 
@@ -150,7 +153,7 @@ When a completed Health Check diagnosis already exists, the coordinator reuses i
 
 Standing user policy selects the host-compatible `danger-full-access` profile for every workflow and Health recovery run to avoid Windows process-creation error 1260. Role, review, credential, and external-write gates still apply. Before Health repair, the trusted host commits every tracked and untracked non-ignored ecosystem change as a separate preservation commit, records `health-recovery-preservation.json`, and starts repair from that clean HEAD. After complete validation it commits any repair on top and may push the final chain under the exact-origin policy.
 
-If an existing task still records an OS-policy interruption, use **Resume workflow elevated** for that affected task. All agent roles in the resumed orchestration inherit the host-compatible outer Codex session, but they cannot disable the execution guard or bypass held scope, human review decisions, Git push, PR publication, pipeline queueing, or work-item mutation gates.
+For an interrupted Codex task, use **Resume workflow elevated** only if you approved Windows host-compatible execution. It changes the outer sandbox. The same execution guard, scope, human decisions and delivery gates still apply. For other runners, inspect their own failure report and capability settings before resuming.
 
 Manual health check:
 
@@ -165,7 +168,7 @@ The local task review diff includes the complete persisted Reviewer summary, pro
 Reviewer records candidates but does not authorize changes. Review Verifier independently tests the complete matrix, findings, and lifecycle in a separate read-only invocation. Human decisions are accepted only for `confirmed` or `needs-human` findings in a passing `review-verification.json` bound to the exact current review SHA. Record the decision separately:
 
 ```powershell
-.\scripts\Set-ReviewDecision.ps1 -TaskId task-1839566 -FindingId REV-001 -Decision approved -DecidedBy user -Note 'Fix before merge'
+.\scripts\Set-ReviewDecision.ps1 -TaskId task-101 -FindingId REV-001 -Decision approved -DecidedBy user -Note 'Fix before merge'
 ```
 
 Allowed decisions are `approved`, `rejected`, `deferred`, and `bypassed`. Developer must not apply a finding without an `approved` exact-review-bound decision. `deferred` remains blocking. `bypassed` requires a non-empty reason and atomically creates or reuses `TD-REV-NNN` in task-local `tech-debt-items.json`; both decision and debt record retain the reviewed revision, review SHA, and verification evidence. The finding remains unresolved but Pipeline Monitor may continue. A stale verification, verifier-rejected finding, blocked coverage dimension, or missing/closed/mismatched debt item fails the gate.
@@ -178,10 +181,10 @@ Allowed decisions are `approved`, `rejected`, `deferred`, and `bypassed`. Develo
 - `Development Ecosystem - Task PR Lifecycle`: synchronizes task PR state every `pipeline.pullRequests.pollIntervalMinutes` without model polling;
 - `Development Ecosystem - Continuation Recovery`: keeps one hidden resident host that reconciles missing durable continuations;
 - `Development Ecosystem - Knowledge Weekly Report`: renders the configured weekly evidence report without invoking AI.
-- `Development Ecosystem - Wiki Curator`: wakes hourly, then runs one guarded Codex curation on Friday at 18:00 `Europe/Kyiv`; it retains the previous Wiki if generation or validation fails.
+- `Development Ecosystem - Wiki Curator` checks the schedule hourly when enabled. The default publication time is Friday at 18:00 in `Europe/Kyiv`. The configured runner receives a snapshot. Generation or validation failure leaves the previous Wiki in place.
 - `Development Ecosystem - Daily Incident Health Check`: at 23:55 local, scans the preceding bounded 24-hour failure window and runs local ecosystem-only recovery only when incidents exist.
 
-Review reports are local by default. The monitor writes Markdown and interactive HTML reports to `%LOCALAPPDATA%\Codex\development-agent-ecosystem\azure-pr-review-monitor\reports`; `latest-summary.md` points to the newest run state. Comment hashes are tracked per PR. A changed comment forces only that PR, and `pending-review-changes.json` keeps the change visible as `pending-ai-review` or `requires-human-intervention` until a successful review consumes it. Nothing is emailed or posted to Azure DevOps automatically; publishing a selected finding remains an explicit, approval-gated action.
+Review reports are local by default. The monitor writes Markdown and interactive HTML reports to `reports` under the configured `review.monitorDataRoot`; `latest-summary.md` points to the newest run state. Comment hashes are tracked per PR. A changed comment forces only that PR, and `pending-review-changes.json` keeps the change visible as `pending-ai-review` or `requires-human-intervention` until a successful review consumes it. Nothing is emailed or posted to Azure DevOps automatically; publishing a selected finding remains an explicit, approval-gated action.
 
 For a review that needs ecosystem knowledge, prepare a per-PR context pack before invoking the monitor. It is a read-only handoff from managed versioned knowledge, not a live agent conversation. The pack records each selected source and SHA-256 digest; the monitor recomputes them before review and retains provenance in the report, summary, review state, and rendered local board. Provider PR comments remain a separate untrusted input. Task artifacts are not accepted until an explicit public-artifact exposure contract exists. For example:
 
@@ -203,7 +206,7 @@ $pack = .\scripts\New-PrReviewContextPack.ps1 `
 .\scripts\Install-EcosystemScheduledTasks.ps1 -Action Rollback
 ```
 
-Rollback disables the new tasks and enables the legacy `Codex PR Review - ...` tasks. It does not remove the new plugin, its isolated `DataRoot`, or either global monitor skill, so diagnostics and forward migration remain available.
+For an upgrade with legacy `Codex PR Review - ...` jobs, review the rollback preview before re-enabling those jobs. Keep the existing data root, local skills and backups. On a new installation there may be no legacy jobs to restore.
 
 After the new ecosystem is stable, the global `azure-pr-review-monitor` and `azure-pipeline-monitor` copies may be removed manually as a separate decision. They are never deleted automatically.
 
@@ -231,9 +234,11 @@ If the new review dry run fails, legacy scheduled tasks remain enabled. If insta
 
 `Invoke-DailyHealthIncidentScan.ps1 -Repair` scans only the previous 24 hours of bounded workflow/failure tails. With no incident it performs a true no-op and writes no report. On matched failures, capacity/quota errors, or MCP errors it records bounded evidence, runs deterministic repair, and may create a validated local ecosystem recovery commit. It never pushes or restarts a product task from the nightly schedule.
 
-To change an agent during a task, use the dashboard's **Switch and restart** control. It confirms and stops an active workflow first, then persists a task-scoped override and schedules only that role. From the command line, stop the workflow first and run `Switch-TaskAgentProvider.ps1 -TaskId <id> -AgentId <agent> -Provider codex`; then use the normal targeted resume path. Other agents and task artifacts are preserved.
+## Switch the runner for one role
 
-When Copilot or Claude reports a usage, quota, rate-limit, or capacity exhaustion, the workflow performs the Codex switch automatically. It preserves `provider-limit-<agent>.json`, records `provider-limit-fallback`, and restarts only the affected role. This path is limited to the configured Codex target and therefore cannot recurse if Codex itself reports a limit.
+To change an agent during a task, use the dashboard's **Switch and restart** control. It confirms and stops an active workflow first, then persists a task-scoped override and schedules only that role. For the command line, set `$selectedProvider` to a configured provider ID, stop the workflow and run `Switch-TaskAgentProvider.ps1 -TaskId <id> -AgentId <agent> -Provider $selectedProvider`; then use the normal targeted resume path. Other agents and task artifacts are preserved.
+
+A new profile has automatic provider fallback disabled. Use [the fallback settings](portable-runners.md#automatic-switch-on-usage-limits) to check, change or turn off switching at any time. A usage limit leaves diagnostic evidence for the affected role. If you explicitly enable `providerRouting.limitFallback` with a different configured runner, the host can restart that role on the selected fallback and record `provider-limit-fallback`. Verify the effective runner on the task card before resuming.
 
 ## Change the default task route
 

@@ -255,8 +255,8 @@
     </g>
     <g data-card="compiled-agents">
       <rect x="1600" y="1550" width="980" height="145" rx="25" fill="#192b47" stroke="#57759f" stroke-width="2"/>
-      <text x="1645" y="1602" class="mono">${CODEX_HOME}/agents/*.toml</text>
-      <text x="1645" y="1642" class="copy">Nine standard roles plus compatibility profiles</text>
+      <text x="1645" y="1602" class="mono">Selected runner and role profiles</text>
+      <text x="1645" y="1642" class="copy">Eight workflow roles and optional Wiki Curator</text>
       <text x="1645" y="1672" class="small">Canonical prompts, skills, sandbox, model route, and required artifacts</text>
     </g>
     <g data-card="task-artifacts">
@@ -297,7 +297,7 @@
     <g data-card="local-state">
       <rect x="2720" y="1225" width="575" height="265" rx="25" fill="#25203a" stroke="#6a5689" stroke-width="2"/>
       <text x="2765" y="1280" class="card-title">Task-local state + full clones</text>
-      <text x="2765" y="1328" class="copy">%LOCALAPPDATA%/Codex/...</text>
+      <text x="2765" y="1328" class="copy">${STATE_ROOT}/tasks/</text>
       <text x="2765" y="1364" class="small">One clone per task/repository pair</text>
       <text x="2765" y="1393" class="small">Run/lease heartbeat · FIFO queue</text>
       <text x="2765" y="1422" class="small">Immutable review history and verifier artifact</text>
@@ -372,7 +372,7 @@
       <rect width="1050" height="192" fill="#122538" stroke="#61e8ba" stroke-width="2" rx="18"/>
       <text x="30" y="44" font-size="30" font-weight="700" fill="#61e8ba">User profile</text>
       <text x="30" y="89" font-size="26" font-weight="400" fill="#deebf7">Install-ChatKnowledge.ps1</text>
-      <text x="30" y="128" font-size="26" font-weight="400" fill="#deebf7">AGENTS.md and chat MCP</text>
+      <text x="30" y="128" font-size="26" font-weight="400" fill="#deebf7">Client guide and chat MCP</text>
       <text x="30" y="165" font-size="26" font-weight="400" fill="#deebf7">Read published notes</text>
     </g>
     <g transform="translate(1162 68)">

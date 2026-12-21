@@ -1520,6 +1520,12 @@ Add-Check -Name 'parallel-clone-workspace-scheduler' -Detail 'Two tasks can run 
 $resumeScopeRoot = Join-Path $OutputRoot ('resume-repository-scope-' + [guid]::NewGuid().ToString('N'))
 $resumeScopeConfigPath = Join-Path $resumeScopeRoot 'agents.json'
 $resumeScopeConfig = Get-Content -LiteralPath $schedulerConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
+# PrepareOnly resolves the configured executable but never launches it. Keep
+# the fixture independent of any installed assistant or production account.
+foreach($role in $resumeScopeConfig.agents){$role.provider='claude'}
+$resumeScopeConfig.providerRouting.defaultProvider='claude'
+$resumeScopeConfig.providerRouting.providers.claude.command=(Get-Command powershell.exe -ErrorAction Stop).Source
+$resumeScopeConfig.providerRouting.providers.claude.models.standard.model='synthetic-resume'
 $resumeScopeConfig.runtime.stateRoot = Join-Path $resumeScopeRoot 'state'
 $resumeScopeConfig.workflow.workspaceScheduling.coordinatorStatePath = Join-Path $resumeScopeRoot 'state\workspace-coordinator.json'
 $resumeScopeConfig.workflow.workspaceScheduling.workspaceRoot = Join-Path $resumeScopeRoot 'state\workspaces'
@@ -1610,7 +1616,7 @@ if ([int]$config.ui.agentLogRefreshSeconds -ne 30) { throw 'Default ui.agentLogR
 if ([int]$config.runtime.contextLimits.maxSourceFiles -gt 100 -or [int]$config.runtime.contextLimits.maxCommandOutputBytes -gt 65536) { throw 'Default AI context limits are too broad.' }
 if ([int]$config.review.maxFilesPerReview -gt 80 -or [int]$config.review.maxDiffCharacters -gt 500000) { throw 'Default PR review model-input limits are too broad.' }
 $pipelineAgent = @($config.agents | Where-Object id -eq 'pipeline_monitor') | Select-Object -First 1
-if ([string]$pipelineAgent.reasoningEffort -ne 'low' -or [string]$pipelineAgent.model -ne 'gpt-5.6-luna') { throw 'Pipeline Monitor must use the routine low-cost model tier for deterministic monitoring.' }
+if ([string]$pipelineAgent.reasoningEffort -ne 'low' -or [string]$pipelineAgent.model -ne [string](@($config.modelRouting.tiers|Where-Object id -eq 'routine')[0].model)) { throw 'Pipeline Monitor must use the routine low-cost model tier for deterministic monitoring.' }
 $modelRouter = Get-Content -LiteralPath (Join-Path $root 'scripts\Resolve-AgentModelRoute.ps1') -Raw -Encoding UTF8
 if (-not [bool]$config.modelRouting.enabled -or [string]$config.modelRouting.artifactName -ne 'model-routing.json' -or @($config.modelRouting.tiers).Count -ne 4 -or @($config.modelRouting.rolePolicies).Count -ne @($config.agents).Count -or $workflowRunner -notmatch "--model" -or $workflowRunner -notmatch 'model_reasoning_effort=' -or $workflowRunner -notmatch 'Resolve-AgentModelRoute.ps1' -or $modelRouter -notmatch 'inputFingerprint' -or $modelRouter -notmatch 'role-policy-clamp' -or $getTasksScript -notmatch 'modelRouteDecisions' -or $dashboardClient -notmatch 'modelRoute\.complexity') { throw 'Deterministic per-agent model routing is incomplete.' }
 $modelRouteRoot = Join-Path $OutputRoot 'model-routing'
@@ -1625,8 +1631,8 @@ $routineRoute = & (Join-Path $root 'scripts\Resolve-AgentModelRoute.ps1') -TaskI
 $reusedRoute = & (Join-Path $root 'scripts\Resolve-AgentModelRoute.ps1') -TaskId $modelRouteTaskId -AgentId pipeline_monitor -TaskSelector 'Classify the known test result.' -RepositoryIds azure-planningspace-ps-excel-agent -ConfigPath $modelRouteConfigPath
 $criticalRoute = & (Join-Path $root 'scripts\Resolve-AgentModelRoute.ps1') -TaskId $modelRouteTaskId -AgentId developer -TaskSelector 'Correct the security vulnerability in authentication and Key Vault code signing across repositories.' -RepositoryIds @('azure-planningspace-ps-excel-agent','azure-planningspace-ps-bicep') -ConfigPath $modelRouteConfigPath
 $routingArtifact = Get-Content -LiteralPath (Join-Path $modelRouteConfig.runtime.stateRoot "tasks\$modelRouteTaskId\model-routing.json") -Raw -Encoding UTF8 | ConvertFrom-Json
-if ([string]$routineRoute.complexity -ne 'routine' -or [string]$routineRoute.model -ne 'gpt-5.6-luna' -or -not [bool]$reusedRoute.reused -or [string]$criticalRoute.complexity -ne 'critical' -or [string]$criticalRoute.model -ne 'gpt-6.1-sol' -or @($routingArtifact.decisions).Count -ne 2) { throw 'Model router did not preserve routine cost, reuse an unchanged fingerprint, or escalate critical multi-repository security work.' }
-Add-Check -Name 'deterministic-model-routing' -Detail 'Every Codex role run receives an auditable JSON-selected model/effort with deterministic reuse, risk escalation, and role floors/caps'
+if ([string]$routineRoute.complexity -ne 'routine' -or [string]$routineRoute.model -ne [string](@($config.modelRouting.tiers|Where-Object id -eq 'routine')[0].model) -or -not [bool]$reusedRoute.reused -or [string]$criticalRoute.complexity -ne 'critical' -or [string]$criticalRoute.model -ne [string](@($config.modelRouting.tiers|Where-Object id -eq 'critical')[0].model) -or @($routingArtifact.decisions).Count -ne 2) { throw 'Model router did not preserve routine cost, reuse an unchanged fingerprint, or escalate critical multi-repository security work.' }
+Add-Check -Name 'deterministic-model-routing' -Detail 'Every role run receives an auditable JSON-selected model/effort with deterministic reuse, risk escalation, and role floors/caps'
 $pipelinePrompt = Get-Content -LiteralPath (Join-Path $root 'prompts\roles\pipeline-monitor.md') -Raw -Encoding UTF8
 if ($pipelinePrompt -notmatch 'Refresh-TaskPipelineResult.ps1' -or $pipelinePrompt -notmatch 'Pull-request creation is never a prerequisite' -or $pipelinePrompt -notmatch 'older in-progress retry must not hide a newer terminal run' -or $pipelinePrompt -notmatch 'Terminal-outcome rule' -or $pipelinePrompt -notmatch 'Publish-AgentOutcome\.ps1') { throw 'Pipeline Monitor instructions must refresh the newest exact-SHA logs before PR synchronization and always publish a terminal monitor outcome.' }
 $pipelineDeliverySkill = Get-Content -LiteralPath (Join-Path $root 'plugins\development-agent-ecosystem\skills\monitor-delivery-pipelines\SKILL.md') -Raw -Encoding UTF8
@@ -3213,7 +3219,7 @@ Add-Check -Name 'wiki-incremental-refresh' -Detail 'Version/hash delta, unchange
 & (Join-Path $root 'tests/Test-WikiChatArtifacts.ps1') | Out-Null
 & (Join-Path $root 'tests/Test-WikiMedia.ps1') -ConfigPath $ConfigPath | Out-Null
 if ($PSVersionTable.PSVersion.Major -ge 7) {
-    foreach ($case in @('BackgroundServices','KnowledgeChatEvidence','ChatKnowledgeConfirmationE2E','WorkflowRecoveryDecember','ObsidianCatalog','GuidedSetup','FolderKnowledge','MonitorAdapters')) {
+    foreach ($case in @('BackgroundServices','KnowledgeChatEvidence','ChatKnowledgeConfirmationE2E','WorkflowRecoveryDecember','ObsidianCatalog','GuidedSetup','FolderKnowledge','MonitorAdapters','PortableRunners')) {
         & (Join-Path $root "tests/Test-$case.ps1") -OutputRoot $OutputRoot | Out-Null
         Add-Check -Name $case -Detail 'Isolated regression suite passed'
     }

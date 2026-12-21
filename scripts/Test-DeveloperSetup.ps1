@@ -8,7 +8,7 @@ param(
     [switch]$ChatOnly,
     [ValidateSet('codex','copilot','claude','gemini')][string]$ChatProvider='codex',
     [string]$ChatInstallRoot,
-    [switch]$CheckChatKnowledge,
+    [switch]$CheckChatKnowledge,[string]$PortableChatRoot,
     [switch]$CheckSchedules,
     [switch]$CheckDashboard,
     [switch]$CheckObsidian,
@@ -45,7 +45,11 @@ try{
     try{$config=Get-EcosystemConfig @common}
     catch{Add-SetupResult Configuration FAIL 'Validate the selected configuration and project memberships with Get-EcosystemConfig.';return Get-SetupReport}
     $providers=if($ChatOnly){@($ChatProvider)}else{@($config.agents.provider|Sort-Object -Unique)}
-    if(-not $ChatOnly -and ($CheckChatKnowledge -or $config.review.monitorEnabled -or $config.knowledge.wiki.enabled)){$providers=@($providers)+@('codex')}
+    if(-not $ChatOnly -and $config.providerRouting.limitFallback.enabled){
+        $providers=@($providers)+@($config.providerRouting.limitFallback.provider)
+    }
+    $codexRunner='codex' -in $providers
+    if(-not $ChatOnly -and $CheckChatKnowledge -and -not $PortableChatRoot){$providers=@($providers)+@('codex')}
     foreach($provider in @($providers|Sort-Object -Unique)){
         Test-SetupStep "CLI / $provider" {
             if($provider -eq 'gemini'){
@@ -71,10 +75,10 @@ try{
     $projects=@($config.projects|Where-Object enabled)
     Test-SetupStep 'Project settings' {
         if($ConfigPath -eq (Join-Path $root 'config/agents.json') -or -not $projects.Count){throw 'Example configuration'}
-        if(($config.knowledge.wiki.enabled -and ($config.agents|Where-Object id -eq 'wiki_curator').provider -ne 'codex')){throw 'Wrong Wiki provider'}
+        $null=& (Join-Path $PSScriptRoot 'Test-RunnerConfiguration.ps1') -Config $config
         if((& (Join-Path $PSScriptRoot 'Get-PipelinePolicySetup.ps1') @common).requiresDecision){throw 'Pipeline mode required'}
         "$($projects.Count) enabled projects, $($config.agents.Count) roles, pipeline mode $($config.pipeline.policy.mode)"
-    } 'Confirm real projects, pipeline policy and the background Wiki provider in the local configuration.'
+    } 'Confirm real projects, pipeline policy and the runner capabilities in the local configuration.'
     foreach($project in $projects){
         $repos=@($config.repositories|Where-Object {$_.enabled -and $_.id -in $project.repositoryIds})
         if(-not $repos.Count){Add-SetupResult "Project / $($project.id)" FAIL 'Connect at least one enabled repository.'}
@@ -103,7 +107,7 @@ try{
         if(-not $health.Healthy){throw 'Probe failed'}
         'ecosystem-read probe passed'
     } 'Check the local MCP command and script location.'
-    if('codex' -in $config.agents.provider){
+    if($codexRunner){
         Test-SetupStep 'Codex definitions' {
             $agentRoot=Resolve-EcosystemPath -Value $config.runtime.agentInstallRoot -Config $config -CodexHome $homeRoot
             foreach($role in $config.agents){
@@ -123,7 +127,7 @@ try{
             'Configured servers enabled'
         } 'Check the selected Codex profile and approved MCP registrations.'
     }
-    if(('codex' -in $config.agents.provider -or $CheckChatKnowledge) -and -not $SkipPlugin){
+    if(($codexRunner -or ($CheckChatKnowledge -and -not $PortableChatRoot)) -and -not $SkipPlugin){
         Test-SetupStep 'Codex plugin' {
             $cli=Resolve-CodexCliPath
             $version=(Get-Content (Join-Path $root 'plugins/development-agent-ecosystem/.codex-plugin/plugin.json') -Raw|ConvertFrom-Json).version
@@ -169,9 +173,16 @@ try{
         } 'Check the service provider, role skills, published sources and derived configuration.'
     }
     if($CheckChatKnowledge){
-        Test-SetupStep 'Ordinary Codex chats' {
-            $setup=& (Join-Path $PSScriptRoot 'Install-ChatKnowledge.ps1') @common -WhatIf
-            if(-not $setup.AlreadyRegistered -or -not $setup.InstructionsCurrent){throw 'Setup incomplete'}
+        $chatLabel=if($PortableChatRoot){'Portable chat MCP descriptor'}else{'Ordinary Codex chats'}
+        Test-SetupStep $chatLabel {
+            if($PortableChatRoot){
+                $descriptor=Get-Content (Join-Path $PortableChatRoot 'ecosystem-chat.json') -Raw|ConvertFrom-Json
+                $server=$descriptor.mcpServers.'ecosystem-chat'
+                if($server.command -ne (Join-Path $PSHOME 'pwsh.exe') -or $server.args[-1] -ne $ConfigPath -or $server.args[3] -ne (Join-Path $PSScriptRoot 'Start-EcosystemChatMcpServer.ps1')){throw 'Wrong portable server.'}
+            }else{
+                $setup=& (Join-Path $PSScriptRoot 'Install-ChatKnowledge.ps1') @common -WhatIf
+                if(-not $setup.AlreadyRegistered -or -not $setup.InstructionsCurrent){throw 'Setup incomplete'}
+            }
             $client=Join-Path $PSScriptRoot 'Invoke-EcosystemChat.ps1'
             $map=& $client -ConfigPath $ConfigPath -Tool get_overview|ConvertFrom-Json
             if('find-project-knowledge' -notin $map.skills -or @($projects|Where-Object {$_.id -notin @($map.projects|ForEach-Object sourceProjects)}).Count){throw 'Incomplete map'}

@@ -2,6 +2,8 @@
 
 Status: accepted for the 2026-10-31 stabilization scope (STAB-001 through STAB-009).
 
+This decision records the original Windows and Codex implementation. For current installation choices, including custom drivers, see [client and runner selection](portable-runners.md).
+
 ## Context and evidence
 
 The audit of revision `754fc6f` found concurrent global profile replacement, a semantic-validator failure that the existing 153-check suite did not exercise, coordinator lock timeouts, and a task marked running after its controller and lease disappeared. These are local control-plane failures. An expired or exhausted provider account is an external availability condition and does not authorize credential changes or source recovery.

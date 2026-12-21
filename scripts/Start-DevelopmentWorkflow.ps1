@@ -315,7 +315,13 @@ $bootstrap = Invoke-EcosystemFileLock -LockPath $bootstrapLockPath -TimeoutSecon
     Update-CurrentWorkspaceLeaseHeartbeat -HeartbeatConfigPath $ConfigPath
     $standardsPath = Resolve-EcosystemPath -Value ([string]$config.knowledge.globalStandardsPath) -Config $config -CodexHome $CodexHome
     if (-not (Test-Path -LiteralPath $standardsPath -PathType Leaf)) { throw "Configured global coding standards were not found: $standardsPath" }
-    $codexSelected=@($config.agents|Where-Object{[string]$_.provider -eq 'codex'}).Count -gt 0
+    $codexSelected='codex' -in $config.agents.provider -or
+        ($config.providerRouting.limitFallback.enabled -and $config.providerRouting.limitFallback.provider -eq 'codex')
+    $overridePath=Join-Path $task.TaskRoot 'provider-overrides.json'
+    if(-not $codexSelected -and (Test-Path -LiteralPath $overridePath -PathType Leaf)){
+        $overrides=Get-Content -LiteralPath $overridePath -Raw|ConvertFrom-Json
+        $codexSelected=@($overrides.agents.PSObject.Properties|Where-Object {$_.Value.provider -eq 'codex'}).Count -gt 0
+    }
     if($codexSelected){
         $syncParameters = @{ TaskRoot=$task.TaskRoot; RunId=$ExecutionRunId; InvocationId=$roleAttemptId; ConfigPath=$ConfigPath; CodexHome=$CodexHome }
         if ($ElevatedApproved) { $syncParameters.IncludeHostCompatibilityProfile = $true }
@@ -662,7 +668,19 @@ try {
         throw "Initial workspace lease heartbeat was not accepted: $([string]$initialHeartbeat.Detail)"
     }
     try {
-    if ([string]$providerRoute.provider -eq 'copilot') {
+    if ([string]$providerRoute.provider -eq 'adapter') {
+        $roleArgs=@{
+            Driver=$config.providerRouting.providers.adapter;Kind='role';Role=$executedAgentId;Model=$providerRoute.model
+            Prompt=$prompt;WorkingDirectory=$agentWorkingDirectory;Directories=@($additionalDirectories)
+            LogPath=$codexLogPath;GuardArtifactPath=$guardArtifactPath;FinalResponsePath=$finalResponsePath
+            ReadOnly=($activeAgent.sandboxMode -eq 'read-only');Servers=@($mcpExecution.Servers)
+            MaxRunMinutes=$config.runtime.executionGuard.maxRunMinutes;MaxIdenticalFailures=$config.runtime.executionGuard.maxIdenticalFailures
+            PollMilliseconds=$config.runtime.executionGuard.pollMilliseconds;HeartbeatAction=$leaseHeartbeatAction
+            HeartbeatIntervalSeconds=$config.workflow.workspaceScheduling.leaseHeartbeatSeconds
+        }
+        if($mcpSession){$roleArgs.Session=[string]$mcpSession.Path}
+        $guardResult=& (Join-Path $PSScriptRoot 'Invoke-AgentAdapter.ps1') @roleArgs @transportGuardParameters
+    } elseif ([string]$providerRoute.provider -eq 'copilot') {
         $copilotParams=@{ Prompt=$prompt; WorkingDirectory=$agentWorkingDirectory; LogPath=$codexLogPath; FinalResponsePath=$finalResponsePath; GuardArtifactPath=$guardArtifactPath; Model=[string]$providerRoute.model; ReasoningEffort=[string]$providerRoute.reasoningEffort; MaxIdenticalFailures=[int]$config.runtime.executionGuard.maxIdenticalFailures; MaxRunMinutes=[int]$config.runtime.executionGuard.maxRunMinutes; PollMilliseconds=[int]$config.runtime.executionGuard.pollMilliseconds; HeartbeatAction=$leaseHeartbeatAction; HeartbeatIntervalSeconds=[int]$config.workflow.workspaceScheduling.leaseHeartbeatSeconds; CliPath=[string]$providerRoute.command; AdditionalDirectories=$additionalDirectories; ReadOnly=([string]$activeAgent.sandboxMode -eq 'read-only'); McpServers=@($mcpExecution.Servers) }
         if ($mcpSession) { $copilotParams.McpSessionPath=[string]$mcpSession.Path }
         $guardResult=& (Join-Path $PSScriptRoot 'Invoke-CopilotRole.ps1') @copilotParams
@@ -1001,7 +1019,9 @@ catch {
         $providerLimitPath=Join-Path $task.TaskRoot ('provider-limit-'+$failureAgentId+'.json')
         $providerLimitMessage=if($automaticProviderFallback){
             "Provider '$([string]$providerRoute.provider)' reached a usage or capacity limit. Automatically switching this role to '$limitFallbackProvider' and restarting it."
-        }elseif([string]$providerRoute.provider -eq $limitFallbackProvider){
+        }elseif(-not $alternativeProviders.Count){
+            "Provider '$([string]$providerRoute.provider)' reached a usage limit. Resume after the limit resets or configure another runner."
+        }elseif($config.providerRouting.limitFallback.enabled -and [string]$providerRoute.provider -eq $limitFallbackProvider){
             "Provider '$([string]$providerRoute.provider)' reached a usage or capacity limit. Automatic fallback is unavailable because this role already uses '$limitFallbackProvider'."
         }else{
             "Provider '$([string]$providerRoute.provider)' reached a usage or capacity limit. Switch this agent to $($alternativeProviders -join ' or ') and restart only this role."

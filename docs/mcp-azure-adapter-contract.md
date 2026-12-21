@@ -4,7 +4,7 @@ An external Azure DevOps MCP server is an optional, read-only evidence adapter. 
 
 ## Registration and role policy
 
-The setup interview records only the provider's registered server name and the role allowlist. Connection commands, non-secret arguments, and credentials are local runtime configuration; canonical `agents.json` contains neither service URLs nor secrets. The server must already be registered with the Codex runtime before it can be selected. Unknown server names, write-capable tools, or a role without an explicit allowlist are denied.
+The setup interview records only the provider's registered server name and the role allowlist. Connection commands, non-secret arguments, and credentials are local runtime configuration; canonical `agents.json` contains neither service URLs nor secrets. The server must already be registered with the runner that will use it before it can be selected. Unknown server names, write-capable tools, or a role without an explicit allowlist are denied.
 
 Only Requirements Analyst is normally granted Azure Boards relation traversal. Reviewer and Review Verifier consume the published, revision-bound requirements analysis rather than independently exploring an unbounded work-item graph. This preserves an auditable requirement-to-review chain and the Review Verifier's isolation.
 
