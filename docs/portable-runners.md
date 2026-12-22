@@ -7,7 +7,7 @@ flowchart TD
     Start[Identify client, OS and available tools] --> Mode{What should run?}
     Mode -->|Conversation only| Pack[Create a portable Markdown package]
     Mode -->|Managed workflow| Host[Prepare the Windows host and choose a runner]
-    Host --> Builtin[Codex, Claude Code or GitHub Copilot]
+    Host --> Builtin[Supported native AI Provider]
     Host --> Bridge[Reviewed local driver for another agent]
     Builtin --> Profile[Create local profile and choose model tiers]
     Bridge --> Profile
@@ -37,11 +37,12 @@ Without a terminal, use the Markdown files in the release through the client's i
 
 ## Create a managed profile
 
-The full host currently uses Windows, PowerShell 7.4+, Git, Node.js 22+ and ripgrep. Run the package preview in [machine setup](setup-environment.md). Ask for the model name reported by the selected account. Use the [guided interview](../SETUP_WITH_LLM.md) to prepare an ignored `config/setup-input.local.json` from the template with the real repositories, projects, source roots, CI settings and account references. Remove every demonstration project. Choose storage and optional services explicitly. Existing `agents.local.json` files take precedence and are never overwritten by the profile generator.
+The full host currently uses Windows, PowerShell 7.4+, Git, Node.js 22+ and ripgrep. Run the package preview in [machine setup](setup-environment.md). Ask for the model name reported by the selected account. For an empty installation omit `SourcePath` in the example below or set `NoProject=$true` in its place. Leave Wiki, review and recovery off until the first project is connected. For one or more projects, use the [guided interview](../SETUP_WITH_LLM.md) to prepare an ignored `config/setup-input.local.json` from the template with the real repositories, projects, source roots, CI settings and account references. Remove every demonstration project. Choose storage and optional services explicitly. Existing `agents.local.json` files take precedence and are never overwritten by the profile generator.
 
 ```powershell
 $chosenModel = Read-Host 'Model ID available in your account'
-$chosenRunner = Read-Host 'Native task runner (codex, claude or copilot)'
+$choices = (Get-Content ./config/agents.json -Raw | ConvertFrom-Json).providerRouting.providers.PSObject.Properties.Name
+$chosenRunner = Read-Host "Native AI Provider ID ($($choices -join ', '))"
 $client = Read-Host 'Target chat client'
 $profile = @{
     Provider=$chosenRunner
@@ -53,7 +54,7 @@ $profile = @{
 ./scripts/New-AgentProfile.ps1 @profile
 # If requested, configure the fallback below before continuing.
 $options = @{ Client=$client; EnableChatKnowledge=$true }
-if ($client -ne 'codex') {
+if ((Read-Host 'Does this client require a portable pack? [y/n]') -eq 'y') {
     $options.ChatInstallRoot = Read-Host 'New directory for the portable pack'
 }
 ./scripts/Install-AgentEcosystem.ps1 @options
@@ -90,7 +91,7 @@ To disable automatic switching, run `./scripts/Set-ProviderFallback.ps1 -ConfigP
 
 ## Connect an additional managed runner
 
-Use `-Provider adapter` for an external worker. For a different native task runner, a bridge can also supply just the optional Wiki, PR review and recovery jobs via `-Wiki`, `-Review` and `-Recovery`. Codex has a native path for these jobs. Other clients need a compatible bridge for selected jobs. The managed host does not assume Gemini or any arbitrary executable is compatible. Inspect the client's supported non-interactive interface and permissions. If a driver is missing, offer to implement a local one against that interface, or offer standalone operation. Never activate an unverified bridge.
+Use `-Provider adapter` for an external worker. For a different native task runner, a bridge can also supply just the optional Wiki, PR review and recovery jobs via `-Wiki`, `-Review` and `-Recovery`. The native plugin runner supports these background jobs directly. Other clients need a compatible bridge for selected jobs. The managed host does not assume Gemini or any arbitrary executable is compatible. Inspect the client's supported non-interactive interface and permissions. If a driver is missing, offer to implement a local one against that interface, or offer standalone operation. Never activate an unverified bridge.
 
 A driver is executable, trusted software. Keep it outside repositories controlled by tasks, in a directory writable only by the operator. Review the file, its dependencies, the model endpoint, data handling and permissions with the developer. Supply the approved file and digest to the generator. The digest check detects later changes. It does not sandbox a driver.
 

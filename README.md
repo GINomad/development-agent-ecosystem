@@ -1,15 +1,19 @@
 # Development Agent Ecosystem
 
+Browse [role prompts and shared skills](docs/roles-and-skills.md) or jump to the [Developer’s 15 skills and 4 prompts](docs/roles-and-skills.md#developer).
+
 Use the [guided installer](SETUP_WITH_LLM.md) to choose Obsidian or local Markdown folders, configure [CI/CD and assigned reviews](docs/monitor-adapters.md), and check the first project. In a connected chat, paste a task URL or describe a problem. Choose to work in the conversation or start a managed workflow. Say “always use this chat” or “always use the ecosystem” to save your preference.
 
-Start with the [illustrated first-project tour](docs/getting-started.md). Open this checkout in your assistant and ask it to follow [the guided installation prompt](SETUP_WITH_LLM.md). It will identify the host, ask for a project name and clone links, offer optional services, then verify the installation. For an existing installation, see [diagnostics and updates](docs/installation.md#verify-the-installation).
+Start with the [illustrated first-project tour](docs/getting-started.md). Open this checkout in your assistant and ask it to follow [the guided installation prompt](SETUP_WITH_LLM.md). It will identify the host, offer to connect zero or more projects now, offer optional services, then verify the installation. Without projects, setup removes the temporary project after diagnostics and waits for your first real request. For an existing installation, see [diagnostics and updates](docs/installation.md#verify-the-installation).
+
+Contribute changes to this ecosystem through a pull request. Only the repository owner can push directly to `main`. This rule grants no delivery access to product repositories.
 
 Shared engineering/architecture skills and local-only project domain knowledge:
 see [engineering skills](docs/engineering-skills.md). Run the publication boundary
 check before committing; preserve local project knowledge when applying the
 untracking migration to an existing checkout.
 
-Start with [the client and runner guide](docs/portable-runners.md). Any Markdown-capable client can import the release package. The Windows host supports Codex, GitHub Copilot, Claude and compatible local adapters. The installer asks which model to use before starting a managed job. You can [choose a fallback runner](docs/portable-runners.md#automatic-switch-on-usage-limits) for usage limits or leave automatic switching off. Upgrades preserve existing choices.
+Start with [the client and runner guide](docs/portable-runners.md). Any Markdown-capable client can import the release package. The Windows host runs the selected AI Provider through a supported native runner or a compatible local adapter. The installer asks which model to use before starting a managed job. You can [choose a fallback runner](docs/portable-runners.md#automatic-switch-on-usage-limits) for usage limits or leave automatic switching off. Upgrades preserve existing choices.
 
 The host coordinates requirements, project knowledge, implementation, review, independent verification and CI/CD monitoring. A standalone client can use the instructions and skills without installing the host.
 

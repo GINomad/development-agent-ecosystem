@@ -14,7 +14,11 @@ Open the ecosystem checkout and send this request in your language.
 
 Tell the assistant which client should receive the setup. [Choose a portable pack or a managed host](portable-runners.md). A Markdown-capable client can import the roles and skills. The full workflow runs on Windows with PowerShell 7.4+ and a configured runner. For file-only setup in VS Code use the [Claude](../INSTALL-CLAUDE-VSCODE-AGENTS.md) or [Copilot](../INSTALL-COPILOT-VSCODE-AGENTS.md) instructions. For standalone agents in a supported terminal, follow [chat-only setup](../INSTALL-CHAT-ONLY-AGENTS.md).
 
-## Connect your first project
+## Connect projects now or later
+
+You can install without a repository. The installer exercises a temporary project, checks the dashboard, roles and knowledge access, then removes the sample data. When you are ready, say “Connect my first project” and provide its name and Git links. The assistant adds it to the same installation. With projects supplied during setup, the installer checks each project and its repositories.
+
+### For each project
 
 1. Give the product a familiar name, such as **Library**. Confirm the suggested ID, such as `library`. Keep that ID stable if you later change the displayed name.
 2. Share a clone link for each repository. Find it under **Code** or **Clone** in your Git provider. Remove any credentials. If the project lives only on your computer, use the location of the Git directory.

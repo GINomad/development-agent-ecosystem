@@ -91,16 +91,30 @@ try {
     if (@(& $resolver -Config $fixtureConfig -AgentId developer -AllProjects).Count -ne 1) { throw 'Disabled project skills were exposed.' }
     # Exercise the real context issuer, including deterministic reuse and local
     # source changes. No product checkout or model is launched.
-    $contextConfig = $config | ConvertTo-Json -Depth 100 | ConvertFrom-Json
+    # The operator can have just one project. The two-project isolation test
+    # needs its own repository bindings regardless of the active profile.
+    $contextConfig = Get-Content -LiteralPath (Join-Path $Root 'config/agents.json') -Raw -Encoding UTF8 | ConvertFrom-Json
     $contextConfig.runtime.stateRoot = Join-Path $fixture 'state'
-    $contextConfig.projects[0].domainKnowledgeRoot = Join-Path $fixture 'a'
-    $contextConfig.projects[1].domainKnowledgeRoot = Join-Path $fixture 'b'
+    $contextConfig.taskSources = @()
+    $contextConfig.knowledge.seedSources = @()
+    $contextConfig.pipeline.repositories = @()
+    $localRepo = $contextConfig.repositories | Where-Object provider -eq 'local-git' | Select-Object -First 1
+    $contextConfig.repositories = @(foreach ($key in 'a','b') {
+        $repo = $localRepo | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+        $repo.id = $repo.repository = "repo-$key"
+        $repo.url = Join-Path $fixture "repo-$key.git"
+        $repo.localWorkspace = Join-Path $fixture "checkout-$key"
+        $repo
+    })
+    $contextConfig.projects = @(foreach ($key in 'a','b') {
+        [pscustomobject]@{id=$key;name="Project $key";enabled=$true;repositoryIds=@("repo-$key");domainKnowledgeRoot=(Join-Path $fixture $key)}
+    })
     $contextConfigPath = Join-Path $fixture 'agents.json'
     Write-Utf8NoBom -Path $contextConfigPath -Content ($contextConfig | ConvertTo-Json -Depth 100)
     Write-Utf8NoBom -Path (Join-Path $fixture 'agents.local.json') -Content 'Invalid adjacent local file must not override an explicit fixture.'
     if ((Resolve-EcosystemConfigPath -ConfigPath $contextConfigPath) -ne [IO.Path]::GetFullPath($contextConfigPath)) { throw 'Explicit configuration was silently replaced.' }
     $taskId = 'project-skills-' + [guid]::NewGuid().ToString('N')
-    $task = & (Join-Path $Root 'scripts/New-AgentTask.ps1') -TaskId $taskId -TaskSelector synthetic-project-skills -Mode manual -RepositoryIds azure-planningspace-planningspace -ConfigPath $contextConfigPath
+    $task = & (Join-Path $Root 'scripts/New-AgentTask.ps1') -TaskId $taskId -TaskSelector synthetic-project-skills -Mode manual -RepositoryIds repo-a -ConfigPath $contextConfigPath
     & (Join-Path $Root 'scripts/Update-AgentContextPack.ps1') -TaskId $taskId -RecipientAgentId requirements_analyst -ConfigPath $contextConfigPath | Out-Null
     $packPath = Join-Path $task.TaskRoot 'context-pack.json'
     $pack = Get-Content -LiteralPath $packPath -Raw | ConvertFrom-Json

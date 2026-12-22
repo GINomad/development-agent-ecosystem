@@ -74,11 +74,12 @@ try{
     }
     $projects=@($config.projects|Where-Object enabled)
     Test-SetupStep 'Project settings' {
-        if($ConfigPath -eq (Join-Path $root 'config/agents.json') -or -not $projects.Count){throw 'Example configuration'}
+        if($ConfigPath -eq (Join-Path $root 'config/agents.json')){throw 'Example configuration'}
+        if(-not $projects.Count -and @($config.projects).Count){throw 'All configured projects are disabled'}
         $null=& (Join-Path $PSScriptRoot 'Test-RunnerConfiguration.ps1') -Config $config
         if((& (Join-Path $PSScriptRoot 'Get-PipelinePolicySetup.ps1') @common).requiresDecision){throw 'Pipeline mode required'}
         "$($projects.Count) enabled projects, $($config.agents.Count) roles, pipeline mode $($config.pipeline.policy.mode)"
-    } 'Confirm real projects, pipeline policy and the runner capabilities in the local configuration.'
+    } 'Confirm the project selection, pipeline policy and runner capabilities in the local configuration.'
     foreach($project in $projects){
         $repos=@($config.repositories|Where-Object {$_.enabled -and $_.id -in $project.repositoryIds})
         if(-not $repos.Count){Add-SetupResult "Project / $($project.id)" FAIL 'Connect at least one enabled repository.'}

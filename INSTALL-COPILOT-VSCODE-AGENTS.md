@@ -4,7 +4,7 @@ First confirm that the target is GitHub Copilot in VS Code and that the develope
 
 This checkout includes eight native `.agent.md` profiles and the portable skills, including a standalone review-verification skill.
 
-The installer uses file operations only. It does not install the PowerShell host, dashboard, schedules, automatic recovery, automatic push, or build queueing. The existing Codex runtime remains a separate installation path.
+The installer copies files only. The full AI Provider runtime, dashboard, schedules, recovery, automatic push and build queueing require a separate managed installation.
 
 ## Start installation
 
@@ -53,7 +53,7 @@ Prefer user scope on the host running the selected Copilot session:
 - skills: `~/.copilot/skills/`
 - knowledge: `~/.copilot/development-agent-knowledge/`
 
-Keep `.agent.md` extensions. The model field is intentionally omitted: agents use the model selected in Copilot, avoiding account-specific model IDs. Do not translate Codex model tiers or Claude `effort`, `maxTurns`, `disallowedTools`, or `skills` headers into unsupported VS Code properties.
+Keep `.agent.md` extensions. Leave the model field out so agents use the model selected in Copilot. Avoid mapping another AI Provider’s model tiers or unsupported headers such as `effort`, `maxTurns`, `disallowedTools` and `skills` into VS Code properties.
 
 User agents include their own contracts; do not assume that `~/.copilot/copilot-instructions.md` is loaded as global routing. User-scope installation works by selecting the orchestrator or specialist from the Agent dropdown. For repository-wide routing, merge the managed block into `<TARGET_REPOSITORY>/.github/copilot-instructions.md` only when the user chooses that target repository.
 
@@ -104,7 +104,7 @@ Do not persist transcripts, hidden reasoning, raw logs, source-code copies, secr
 
 1. Compare each installed profile and skill against the manifest source. Confirm eight unique agent names, five skill names matching their directories, and exactly one YAML header per file.
 2. Check that analyst, reviewer, verifier, and pipeline monitor have no edit or execution tools. Only the orchestrator has `agent` access and it lists the seven specialists. Other roles use `agents: []`.
-3. Confirm all handoff targets exist and every handoff uses `send: false`. Confirm there are no Claude/Codex model IDs or unsupported frontmatter properties.
+3. Confirm all handoff targets exist and every handoff uses `send: false`. Check for hard-coded AI Provider model IDs and unsupported frontmatter properties.
 4. If repository routing was requested, verify exactly one complete managed block and preservation of surrounding text.
 5. Verify the resolved external knowledge root, one catalog entry per project, and the four project files. Confirm no generated knowledge was placed in a product repository.
 6. Report chosen scope and absolute destinations, installed/unchanged/conflicting files, routing status, project identity, external root, and blocked operations. Report discovery and live agent behavior as unverified until the user checks the Agent dropdown in a new chat.

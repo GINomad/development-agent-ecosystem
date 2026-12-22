@@ -42,7 +42,7 @@ If the developer chose [automatic switching](portable-runners.md#automatic-switc
 | Selected capability | Dependencies and evidence |
 |---|---|
 | Full workflow and Agent Desk | [PowerShell 7.4+](https://learn.microsoft.com/en-us/powershell/scripting/install/install-powershell-on-windows), Git, ripgrep and Node.js 22+ for verification. The local dashboard serves the checked-in assets. |
-| Explicit Codex roles or ordinary Codex chat integration | [Codex CLI](https://github.com/openai/codex) and an authenticated account. The full installer handles plugin and MCP configuration. |
+| AI Provider with native plugin support | Install the CLI selected by the [environment preview](../scripts/Initialize-SetupEnvironment.ps1) and verify the signed-in account. The full installer handles plugin and MCP configuration. |
 | Claude or Copilot roles | [Claude Code](https://code.claude.com/docs/en/setup) or [Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/install-copilot-cli) and the selected provider login. |
 | Gemini CLI as a standalone skill host | [Gemini CLI](https://geminicli.com/docs/get-started/installation/) and [user skills](https://geminicli.com/docs/cli/using-agent-skills/). Eight role skills and fifteen portable engineering skills are checked on disk. |
 | Azure DevOps or GitHub discovery | Azure CLI with the Azure DevOps extension or GitHub CLI. For other providers see [monitor adapters](monitor-adapters.md). |

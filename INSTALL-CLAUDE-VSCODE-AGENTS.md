@@ -72,7 +72,7 @@ The installation must be idempotent: a second run produces no duplicate routing 
 
 ### 3. Install the portable skills
 
-Copy each skill directory listed below from `SOURCE_ROOT/plugins/development-agent-ecosystem/skills/` into the destination skills directory. Copy `SKILL.md` and any referenced `references/`, `scripts/`, or `assets/` content. Omit `agents/openai.yaml` because it is Codex-specific presentation metadata.
+Copy each skill directory listed below from `SOURCE_ROOT/plugins/development-agent-ecosystem/skills/` into the destination skills directory. Copy `SKILL.md` and any referenced `references/`, `scripts/`, or `assets/` content. Skip presentation metadata for other AI Provider integrations in the skill's `agents/` folder.
 
 - `apply-engineering-principles`
 - `develop-dotnet`

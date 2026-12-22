@@ -259,6 +259,12 @@ function Assert-EcosystemConfig {
         }
     }
     $repositoryIds = @{}
+    if(@($Config.projects).Count -eq 0 -and (
+        @($Config.repositories).Count -or @($Config.taskSources).Count -or @($Config.pipeline.repositories).Count -or
+        $Config.operation.mode -ne 'manual' -or $Config.pipeline.policy.mode -ne 'disabled' -or
+        $Config.knowledge.wiki.enabled -or $Config.review.monitorEnabled -or $Config.health.automaticRecovery.enabled)){
+        throw 'An empty installation requires manual mode, no project bindings and disabled delivery and background services.'
+    }
     $ecosystemRoot = [IO.Path]::GetFullPath((Get-EcosystemRoot))
     foreach ($repository in @($Config.repositories)) {
         if (-not $repository.id -or $repositoryIds.ContainsKey([string]$repository.id)) { throw 'Repository IDs must be unique and non-empty.' }

@@ -40,7 +40,15 @@ if(-not (Test-SetupDashboardEndpoint)){
     $end=[datetime]::UtcNow.AddSeconds(60)
     do{
         Start-Sleep -Milliseconds 500
-        if($child.HasExited){throw 'Dashboard exited at startup. Inspect the selected configuration.'}
+        if($child.HasExited){
+            $network=[Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
+            $port=[int]$cfg.ui.port
+            if($port -in $network.GetActiveTcpListeners().Port -or
+               @($network.GetActiveTcpConnections()|Where-Object {$_.LocalEndPoint.Port -eq $port}).Count){
+                throw "Dashboard port $port is in use. Keep the other connection, select a free ui.port in the local profile and retry."
+            }
+            throw "Dashboard exited at startup. Check ui.port $port, Windows port reservations and the selected configuration."
+        }
         if(Test-SetupDashboardEndpoint){break}
         if([datetime]::UtcNow -gt $end){throw 'Dashboard startup timed out.'}
     }while($true)

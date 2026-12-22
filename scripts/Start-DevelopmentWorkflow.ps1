@@ -132,6 +132,7 @@ function Test-CurrentPartialKnowledgePublication {
 
 
 $config = Get-EcosystemConfig -ConfigPath $ConfigPath -CodexHome $CodexHome
+if(-not @($config.projects|Where-Object enabled).Count){throw 'Connect a real project and its repositories using SETUP_WITH_LLM.md before starting a workflow.'}
 $manualTargetedResumeException = [bool]$ManualTargetedResumeAuthorizationPath
 $continuationInProgress = $false
 if ([bool]$config.runtime.elevatedFallback.useByDefault) { $ElevatedApproved = $true }
@@ -591,7 +592,14 @@ function Complete-CurrentMcpCanary([bool]$Succeeded) {
     if (-not $mcpExecution -or [string]$mcpExecution.Mode -ne 'mcp') { return }
     foreach($candidate in @($mcpExecution.Servers)){
         $statePath=Join-Path $mcpStateRoot ('health\mcp\'+[string]$candidate.name+'.json')
-        try{$state=Get-Content -LiteralPath $statePath -Raw -Encoding UTF8|ConvertFrom-Json;if([string]$state.state -eq 'half-open' -and [string]$state.canaryClaimId -eq $mcpCanaryClaimId){& (Join-Path $PSScriptRoot 'Complete-McpCanary.ps1') -ServerName ([string]$candidate.name) -ClaimId $mcpCanaryClaimId -Succeeded $Succeeded -ConfigPath $ConfigPath -CodexHome $CodexHome|Out-Null}}catch{Write-Warning "MCP canary completion failed: $($_.Exception.Message)"}
+        try{
+            # A server without a previous circuit failure has no recovery claim.
+            if(-not (Test-Path -LiteralPath $statePath -ErrorAction Stop)){continue}
+            $state=Get-Content -LiteralPath $statePath -Raw -Encoding UTF8 -ErrorAction Stop|ConvertFrom-Json
+            if([string]$state.state -eq 'half-open' -and [string]$state.canaryClaimId -eq $mcpCanaryClaimId){
+                & (Join-Path $PSScriptRoot 'Complete-McpCanary.ps1') -ServerName ([string]$candidate.name) -ClaimId $mcpCanaryClaimId -Succeeded $Succeeded -ConfigPath $ConfigPath -CodexHome $CodexHome|Out-Null
+            }
+        }catch{Write-Warning "MCP canary completion failed: $($_.Exception.Message)"}
     }
 }
 

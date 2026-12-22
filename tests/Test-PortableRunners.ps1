@@ -12,12 +12,48 @@ $create=Join-Path $scriptDir 'New-AgentProfile.ps1'
 $check=Join-Path $scriptDir 'Test-RunnerConfiguration.ps1'
 $invoke=Join-Path $scriptDir 'Invoke-AgentAdapter.ps1'
 $example=Get-Content (Join-Path $root 'config/agents.json') -Raw|ConvertFrom-Json
+$index=Get-Content (Join-Path $root 'docs/roles-and-skills.md') -Raw
+foreach($role in $example.agents){
+    $section=@($index -split '(?m)^## '|Where-Object {($_ -split '\r?\n')[0].Replace(' ','_') -eq $role.id})
+    if($section.Count -ne 1){throw "Missing or duplicate role index entry for $($role.id)."}
+    foreach($entry in @($role.promptPaths)+@($role.skillPaths)){
+        $relative=$entry.Replace('${REPO_ROOT}/','')
+        if(-not $section[0].Contains("(../$relative)") -or -not (Test-Path -LiteralPath (Join-Path $root $relative) -PathType Leaf)){
+            throw "Missing role input or documentation link for $($role.id) / $relative"
+        }
+    }
+}
 if($example.providerRouting.defaultProvider -ne 'auto' -or $example.providerRouting.limitFallback.enabled -or
    @($example.agents|Where-Object provider -ne 'auto').Count -or $example.runtime.stateRoot -match 'codex'){throw 'Template has a provider binding.'}
+$noSeedInput=Join-Path $run 'empty-import.local.json'
+$example.knowledge.seedSources=@()
+$example|ConvertTo-Json -Depth 100|Set-Content -LiteralPath $noSeedInput
+$noSeedProfile=Join-Path $run 'no-seed.local.json'
+$null=& $create -Provider claude -Model synthetic -SourcePath $noSeedInput -Destination $noSeedProfile -Storage folders
+$emptyConfig=Get-EcosystemConfig -ConfigPath $noSeedProfile
+if(@($emptyConfig.knowledge.seedSources).Count){throw 'An empty knowledge library received unexpected imports.'}
+$prepare=Join-Path $scriptDir 'Test-SetupProjects.ps1'
+foreach($count in 1,3){
+    $caseRoot=Join-Path $run "scope-$count"
+    $null=New-Item -ItemType Directory -Path $caseRoot
+    $scope=Get-Content $noSeedProfile -Raw|ConvertFrom-Json
+    $scope.projects=@($scope.projects|Where-Object enabled|Select-Object -First $count)
+    $scope.repositories=@($scope.repositories|Where-Object id -in $scope.projects.repositoryIds)
+    $scope.pipeline.repositories=@($scope.pipeline.repositories|Where-Object repositoryId -in $scope.repositories.id)
+    $casePath=Join-Path $caseRoot 'profile.json'
+    $scope|ConvertTo-Json -Depth 100|Set-Content $casePath
+    $hash=(Get-FileHash $casePath).Hash
+    $tested=& $prepare -ConfigPath $casePath -OutputRoot $caseRoot
+    if($tested.Temporary -or $tested.Projects.Count -ne $count -or (Compare-Object $scope.projects.id $tested.Projects.ProjectId) -or
+       (Get-FileHash $casePath).Hash -ne $hash){throw 'Project count, identity or source profile changed during setup.'}
+}
 foreach($provider in 'claude','copilot','codex'){
     $destination=Join-Path $run "$provider.local.json"
     $null=& $create -Provider $provider -Destination $destination -Model synthetic -TierModels @{critical='large'}
     $profile=Get-EcosystemConfig -ConfigPath $destination
+    if($profile.projects.Count -or $profile.repositories.Count -or $profile.taskSources.Count -or
+       $profile.knowledge.seedSources.Count -or $profile.pipeline.enabled -or $profile.review.monitorEnabled -or
+       $profile.knowledge.wiki.enabled -or $profile.health.automaticRecovery.enabled){throw 'An unbound installation imported sample data or enabled automation.'}
     $state=& $check -Config $profile
     if($state.Selected.Count -ne 1 -or $state.Selected[0] -ne $provider -or $profile.providerRouting.limitFallback.enabled -or
        $profile.providerRouting.providers.$provider.models.critical.model -ne 'large' -or @($profile.agents|Where-Object provider -ne $provider).Count){throw "Profile binding failed $provider"}
@@ -53,7 +89,9 @@ if($disabled.Enabled -or -not $disabled.Written -or ($remaining.Selected -join '
 $existing=& $fallback -ConfigPath $private -Provider codex
 if(-not $existing.Enabled -or ($existing.Configured.Count -ne 3)){throw 'Previously configured provider did not resume.'}
 $legacyPath=Join-Path $run 'legacy.local.json'
-$legacy=Get-Content (Join-Path $run 'codex.local.json') -Raw|ConvertFrom-Json -Depth 100
+$legacySource=Join-Path $run 'with-projects.local.json'
+$null=& $create -Provider codex -Model synthetic -SourcePath $noSeedInput -Destination $legacySource
+$legacy=Get-Content $legacySource -Raw|ConvertFrom-Json -Depth 100
 $legacy.review.PSObject.Properties.Remove('monitorEnabled')
 $legacy|ConvertTo-Json -Depth 100|Set-Content -LiteralPath $legacyPath
 $null=& $fallback -ConfigPath $legacyPath -Provider codex
@@ -80,7 +118,7 @@ module.exports={
 };
 '@)
 $profilePath=Join-Path $run 'custom.local.json'
-$null=& $create -Provider adapter -Model local-model -AdapterPath $driver -AdapterSha256 (Get-FileHash $driver).Hash -Wiki -Review -Recovery -Storage folders -Destination $profilePath
+$null=& $create -Provider adapter -Model local-model -AdapterPath $driver -AdapterSha256 (Get-FileHash $driver).Hash -Wiki -Review -Recovery -Storage folders -SourcePath $noSeedInput -Destination $profilePath
 $custom=Get-Content -LiteralPath $profilePath -Raw|ConvertFrom-Json
 $custom.runtime.stateRoot=Join-Path $run 'state'
 $custom|ConvertTo-Json -Depth 100|Set-Content -LiteralPath $profilePath

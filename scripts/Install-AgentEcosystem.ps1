@@ -53,6 +53,7 @@ if($ChatOnly){
     return $standalone
 }
 
+if($ConfigPath -eq (Join-Path $root 'config/agents.json')){throw 'Generate a local profile with New-AgentProfile.ps1. Omit -SourcePath to install without projects.'}
 $pipelinePolicySetup = & (Join-Path $PSScriptRoot 'Get-PipelinePolicySetup.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome
 if ([bool]$pipelinePolicySetup.requiresDecision) {
     throw 'Pipeline policy is unconfigured. Choose disabled, observe-only, or guarded-delivery through the LLM setup interview before installation.'
@@ -213,6 +214,7 @@ $ready=$tests.Passed -and $tests.CleanedUp -and $selfTest.Passed -and $selfTest.
 [pscustomobject]@{
     Installed = $true
     Ready = $ready
+    AwaitingProject = (@($config.projects).Count -eq 0)
     Message = if(-not $ready){'Setup requires attention. Review the failed checks before use.'}elseif($portableChat -and $EnableChatKnowledge){'Local host ready. Import the generated MCP descriptor in the selected client and verify a live read.'}else{'Ready for use. Local diagnostics passed and test data was removed.'}
     Diagnostics = $report
     Dashboard = $dashboard
