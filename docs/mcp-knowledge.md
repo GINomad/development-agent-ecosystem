@@ -14,6 +14,8 @@ Local server call metrics are the authoritative source for actual usage across s
 
 Validate with `tests/Test-McpKnowledge.ps1`, `tests/Test-McpResilience.ps1`, and `scripts/Test-AgentEcosystem.ps1`. The knowledge test sends real JSON-RPC calls to a PowerShell server process for all eight roles and checks scoped sources, pagination, revisions, rejected paths, Reviewer isolation, and per-call metrics.
 
+The signed `get_context_pack` response can include [code graph previews](code-graph.md) for the current role and project repositories. The host generates these before dispatch. MCP accepts `graphMode` and `query` for pinned search, context, impact or an indexed read-only sibling source excerpt. It returns no cache path, accepts no checkout path and cannot rebuild an index. `codeGraphsOmitted` indicates that the previews would exceed the response budget.
+
 ## Ordinary chats and background jobs
 
 | Reader | What it receives | Where to check |

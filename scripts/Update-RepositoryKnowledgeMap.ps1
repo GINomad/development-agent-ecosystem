@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^[a-z0-9][a-z0-9-]*$')][string] $RepositoryId,
     [Parameter(Mandatory)][string] $Workspace,
     [Parameter(Mandatory)][string] $OutputRoot,
-    [switch] $Force
+    [switch] $Force,
+    [switch] $FingerprintOnly
 )
 
 Set-StrictMode -Version Latest
@@ -13,7 +14,7 @@ $generatorVersion = '1.0.0'
 
 function Invoke-GitMapCommand {
     param([Parameter(Mandatory)][string[]] $Arguments)
-    $output = @(& git -C $script:resolvedWorkspace @Arguments 2>&1)
+    $output = @(& git -C $script:resolvedWorkspace -c core.quotepath=false @Arguments 2>&1)
     if ($LASTEXITCODE -ne 0) { throw "git $($Arguments -join ' ') failed: $($output -join [Environment]::NewLine)" }
     @($output | ForEach-Object { [string]$_ })
 }
@@ -75,6 +76,9 @@ if ($status.Count) {
     }
 }
 $sourceFingerprint = Get-MapHash -Text (($revision + [Environment]::NewLine + ($status -join [Environment]::NewLine) + [Environment]::NewLine + ($dirtyEvidence -join [Environment]::NewLine)).Trim())
+if ($FingerprintOnly) {
+    return [pscustomobject]@{ RepositoryId=$RepositoryId; Revision=$revision; SourceFingerprint=$sourceFingerprint }
+}
 $resolvedOutputRoot = [IO.Path]::GetFullPath($OutputRoot)
 if (-not (Test-Path -LiteralPath $resolvedOutputRoot -PathType Container)) { New-Item -ItemType Directory -Path $resolvedOutputRoot -Force | Out-Null }
 $mapPath = Join-Path $resolvedOutputRoot "$RepositoryId-$sourceFingerprint.json"

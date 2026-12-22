@@ -126,7 +126,49 @@ function ToolResult($Name,$ToolArguments) {
   'get_context_pack' {
     $path=TaskPath 'context-pack.json';$contextSnapshot=Read-McpBoundSnapshot -Path $path -ExpectedSha256 ([string]$session.contextPackSha256) -Label 'Context pack';$pack=$contextSnapshot.Text|ConvertFrom-Json
     if([string]$pack.taskId -ne [string]$session.taskId -or [string]$pack.recipient -ne [string]$session.agentId){throw 'Context pack does not belong to the active task and role.'}
+    if ($ToolArguments.PSObject.Properties['graphMode']) {
+        if (!$session.PSObject.Properties['codeGraphSnapshots'] -or !$session.codeGraphSnapshots.Count) { throw 'No signed graph for this role.' }
+        $mode = [string]$ToolArguments.graphMode
+        $query = [string](Get-KnowledgeProperty $ToolArguments 'query' '')
+        if ($mode -cnotin 'contracts','search','context','impact','source' -or ($mode -ne 'contracts' -and !$query.Trim()) -or $query.Length -gt 512) { throw 'Invalid signed graph query.' }
+        if ($ToolArguments.PSObject.Properties['projectId'] -and $ToolArguments.projectId -cne $session.codeGraphProject) { throw 'Wrong project.' }
+        foreach ($id in $session.codeGraphTaskRepositories) {
+            $manifest = Get-Content -LiteralPath (Join-Path $taskRoot "workspaces/$id.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($manifest.lifecycle -ne 'active' -or $manifest.runId -cne $session.runId -or $manifest.leaseId -cne $session.leaseId -or
+                $manifest.taskId -cne $session.taskId -or $manifest.repositoryId -cne $id) { throw 'Graph assignment expired.' }
+        }
+        $graphRequest = @{
+            mode=$mode; query=$query; projectId=$session.codeGraphProject; pinned=$true
+            repositories=@($session.codeGraphSnapshots); depth=2
+            limit=[Math]::Min(20,[Math]::Max(1,[int](Get-KnowledgeProperty $ToolArguments 'limit' 8)))
+            offset=[Math]::Max(0,[int](Get-KnowledgeProperty $ToolArguments 'offset' 0))
+            startLine=[Math]::Max(1,[int](Get-KnowledgeProperty $ToolArguments 'startLine' 1))
+            maxLines=[Math]::Min(80,[Math]::Max(1,[int](Get-KnowledgeProperty $ToolArguments 'maxLines' 40)))
+        }
+        $answer = & (Join-Path $PSScriptRoot 'Invoke-CodeGraphNode.ps1') -InputJson ($graphRequest | ConvertTo-Json -Compress -Depth 6) -TimeoutMs ([int]$session.toolTimeoutSeconds * 1000)
+        $value=Envelope 'context-pack.json' $answer ([bool]$answer.truncated) $contextSnapshot.Sha256
+        break
+    }
     $data=@{taskId=$pack.taskId;recipient=$pack.recipient;acceptedKnowledge=@($pack.acceptedKnowledge);heldScope=@($pack.heldScope);openQuestions=@($pack.openQuestions);engineeringGuidance=$pack.engineeringGuidance;artifactSummaries=@($pack.artifactSummaries|Where-Object{[string]$_.name -in @($session.publicArtifacts)})}
+    if ($session.PSObject.Properties['codeGraphTaskRepositories'] -and $pack.PSObject.Properties['repositoryMaps']) {
+        $data.codeGraphs = @($pack.repositoryMaps | Where-Object {
+            $_.PSObject.Properties['codeGraph'] -and $_.repositoryId -cin $session.codeGraphTaskRepositories
+        } | Select-Object repositoryId,revision,sourceFingerprint,codeGraph)
+        if ($session.PSObject.Properties['codeGraphProject'] -and $data.codeGraphs.Count) {
+            $data.codeGraphBinding = @{
+                taskId=$session.taskId; projectId=$session.codeGraphProject
+                repositoryIds=@($session.codeGraphTaskRepositories); runId=$session.runId; leaseId=$session.leaseId
+                readOnlyRepositoryIds=@($session.codeGraphRepositories | Where-Object { $_ -cnotin $session.codeGraphTaskRepositories })
+            }
+            $data.codeGraphHistory = @(& (Join-Path $PSScriptRoot 'Get-CodeGraphHistory.ps1') -Session $session -Graphs $data.codeGraphs)
+        }
+        if ([Text.Encoding]::UTF8.GetByteCount(($data | ConvertTo-Json -Depth 12 -Compress)) -gt [int]$session.maxResponseBytes - 512) {
+            $data.Remove('codeGraphs')
+            $data.Remove('codeGraphBinding')
+            $data.Remove('codeGraphHistory')
+            $data.codeGraphsOmitted = $true
+        }
+    }
     $value=Envelope 'context-pack.json' $data $false $contextSnapshot.Sha256
   }
   'list_knowledge' { $value=Get-SourcePage 'knowledge' $ToolArguments }
@@ -162,5 +204,11 @@ function ToolResult($Name,$ToolArguments) {
  } catch {WriteMetric 'failed' $Name $started.ElapsedMilliseconds 0 (Get-McpToolErrorClass $_.Exception.Message) $script:requestBytes;throw}
 }
 $tools=@(); foreach($tool in @($session.allowedTools)){ $tools += @{name=$tool;description=$(switch($tool){'get_context_pack'{'Read accepted knowledge, held scope and role-filtered artifact summaries first.'};'list_knowledge'{'Find scoped knowledge by content, projectId, category, tags (all), freshness and status. Includes legacy source IDs. Paginate with offset/limit.'};'list_skills'{'List skills allowed for this role and task repository. Paginate with offset/limit.'};'read_knowledge'{'Read a catalog knowledge ID using name, startLine and maxLines; follow nextLine when truncated.'};'read_skill'{'Read a catalog skill ID using name, startLine and maxLines; follow nextLine when truncated.'};default{'Task-scoped read-only ecosystem data.'}});inputSchema=@{type='object';properties=@{projectId=@{type='string'};category=@{type='string';enum=@('architecture & design','coding standards and practices','business')};tags=@{type='array';items=@{type='string'}};freshness=@{type='string'};status=@{type='string'};name=@{type='string'};query=@{type='string'};offset=@{type='integer';minimum=0};limit=@{type='integer';minimum=1;maximum=50};startLine=@{type='integer';minimum=1};maxLines=@{type='integer';minimum=1;maximum=200}};additionalProperties=$false}} }
+if ($session.PSObject.Properties['codeGraphSnapshots'] -and $session.codeGraphSnapshots.Count) {
+    foreach ($tool in $tools | Where-Object { $_.name -eq 'get_context_pack' }) {
+        $tool.inputSchema.properties.graphMode = @{type='string';enum=@('contracts','search','context','impact','source')}
+        $tool.description += ' Use graphMode contracts with offset/limit to discover cross-repository links. Other modes require query. For source use repositoryId/path with startLine and maxLines on a read-only dependency.'
+    }
+}
 $script:requestBytes=0
 while(($line=[Console]::In.ReadLine()) -ne $null){$id=$null;try{$script:requestBytes=[Text.Encoding]::UTF8.GetByteCount($line);$request=$line|ConvertFrom-Json;$id=if($request.PSObject.Properties['id']){$request.id}else{$null};switch([string]$request.method){'initialize'{Reply @{jsonrpc='2.0';id=$id;result=@{protocolVersion='2024-11-05';capabilities=@{tools=@{}};serverInfo=@{name='ecosystem-read';version='1.3.0'}}}}'notifications/initialized'{}'tools/list'{Reply @{jsonrpc='2.0';id=$id;result=@{tools=$tools}}}'tools/call'{Reply @{jsonrpc='2.0';id=$id;result=(ToolResult $request.params.name $request.params.arguments)}}default{Reply @{jsonrpc='2.0';id=$id;error=@{code=-32601;message='Method not found'}}}}}catch{Reply @{jsonrpc='2.0';id=$id;error=@{code=-32603;message=$_.Exception.Message}}}}

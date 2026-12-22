@@ -69,7 +69,7 @@ foreach($role in $roles){
     $taskRoot=Join-Path $OutputRoot $taskId
     New-Item -ItemType Directory -Path $taskRoot -Force|Out-Null
     $runId='run-123456789012';$leaseId='lease-123456789012';$attemptId=[guid]::NewGuid().ToString('N')
-    Write-Json (Join-Path $taskRoot 'task.json') @{taskId=$taskId;status='running';practiceVersion='spec-practices-1.0.0';repositoryIds=@($repositoryId);agentStatuses=@{$role=@{status='running'}}}
+    Write-Json (Join-Path $taskRoot 'task.json') @{taskId=$taskId;projectId=$projects[0].id;status='running';practiceVersion='spec-practices-1.0.0';repositoryIds=@($repositoryId);agentStatuses=@{$role=@{status='running'}}}
     Write-Json (Join-Path $taskRoot ('execution-context-'+$runId+'.json')) @{runId=$runId;leaseId=$leaseId}
     foreach($artifact in @('requirements-analysis.json','review-history-index.json','review-decisions.json','workflow-routing.jsonl','review-result.json','review-verification.json')){
         [IO.File]::WriteAllText((Join-Path $taskRoot $artifact),('{"name":"'+$artifact+'"}'))
@@ -79,6 +79,13 @@ foreach($role in $roles){
         $artifactSummaries+=@{name=$artifact;sha256=(Get-FileHash -LiteralPath (Join-Path $taskRoot $artifact) -Algorithm SHA256).Hash.ToLowerInvariant();summary='Synthetic public artifact'}
     }
     Write-Json (Join-Path $taskRoot 'context-pack.json') @{taskId=$taskId;recipient=$role;acceptedKnowledge=@('Verified knowledge');heldScope=@('held-1',('check-'+[char]0x0416+[char]0x03bb+[char]0x2713));openQuestions=@();engineeringGuidance=@{selectedSkills=@('skill')};artifactSummaries=$artifactSummaries}
+    $contextFile=Join-Path $taskRoot 'context-pack.json'
+    $context=Get-Content $contextFile -Raw | ConvertFrom-Json
+    $context | Add-Member repositoryMaps @(
+        @{repositoryId=$repositoryId;path='private-cache';revision='rev';sourceFingerprint='fixture';codeGraph=@{status='indexed'}},
+        @{repositoryId='outside-task';path='private-cache';revision='other';sourceFingerprint='other';codeGraph=@{status='indexed'}}
+    )
+    Write-Json $contextFile $context
     $published=Join-Path (Get-KnowledgeStorage $config $config.runtime.stateRoot).vault 'Published'
     & (Join-Path $root 'scripts/Export-ObsidianVault.ps1') -Config $config -IfChanged | Out-Null
     $session=& (Join-Path $root 'scripts\New-McpSession.ps1') -TaskId $taskId -AgentId $role -RunId $runId -LeaseId $leaseId -AttemptId $attemptId -TaskRoot $taskRoot -Workspaces @($taskRoot) -Config $config
@@ -123,6 +130,13 @@ foreach($role in $roles){
         $tools=$process.StandardOutput.ReadLine()|ConvertFrom-Json
         Assert-That ($tools.id -eq 101 -and 'read_skill' -in @($tools.result.tools.name)) 'MCP notification handling or tool discovery failed.'
         $pack=Rpc 'get_context_pack' @{}
+        $allowedGraphRole=$role -in @('requirements_analyst','developer','reviewer','review_verifier','knowledge_keeper')
+        Assert-That (@($pack.data.codeGraphs).Count -eq [int]$allowedGraphRole) "Wrong graph scope for $role."
+        if ($allowedGraphRole) {
+            Assert-That ($pack.data.codeGraphBinding.runId -ceq $runId -and $pack.data.codeGraphBinding.leaseId -ceq $leaseId -and $pack.data.codeGraphBinding.projectId -ceq $projects[0].id) 'Wrong graph execution binding.'
+            Assert-That ($pack.data.codeGraphs[0].repositoryId -eq $repositoryId -and !$pack.data.codeGraphs[0].PSObject.Properties['path']) 'MCP leaked a cache path or an unrelated repository.'
+        }
+        else { Assert-That (!$pack.data.PSObject.Properties['codeGraphBinding']) 'Non-code role received graph binding.' }
         Assert-That ($pack.data.heldScope -contains ('check-'+[char]0x0416+[char]0x03bb+[char]0x2713)) "MCP Unicode data corrupted for $role."
         Assert-That ($pack.data.heldScope -contains 'held-1') "Held scope missing for $role."
         if($role -eq 'reviewer'){Assert-That (@($pack.data.artifactSummaries|Where-Object name -eq 'review-verification.json').Count -eq 0) 'Context summary leaked verifier evidence to reviewer.'}

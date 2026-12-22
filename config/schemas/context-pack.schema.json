@@ -38,7 +38,35 @@
           "sourceFingerprint": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
           "fileCount": { "type": "integer", "minimum": 0 },
           "componentCount": { "type": "integer", "minimum": 0 },
-          "recommendedStart": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true, "maxItems": 30 }
+          "recommendedStart": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true, "maxItems": 30 },
+          "codeGraph": {
+            "type": "object", "additionalProperties": false, "required": ["status"],
+            "properties": {
+              "status": { "enum": ["indexed", "partial", "unavailable"] },
+              "files": { "type": "integer", "minimum": 0 },
+              "symbols": { "type": "integer", "minimum": 0 },
+              "edges": { "type": "integer", "minimum": 0 },
+              "skipped": { "type": "integer", "minimum": 0 },
+              "ambiguous": { "type": "integer", "minimum": 0 },
+              "projectSources": { "type": "array", "items": {
+                "type": "object", "additionalProperties": false, "required": ["repositoryId", "readOnly", "status"],
+                "properties": {
+                  "repositoryId": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+                  "readOnly": { "type": "boolean" },
+                  "status": { "enum": ["indexed", "partial", "unavailable"] },
+                  "ref": { "type": "string" },
+                  "revision": { "type": "string" },
+                  "sourceFingerprint": { "type": "string" },
+                  "digest": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+                }
+              } },
+              "matches": { "type": "array", "maxItems": 3, "items": { "type": "object", "required": ["path"] } },
+              "dependencies": { "type": "array", "maxItems": 3, "items": { "type": "object", "required": ["from", "to", "line", "kind", "distance", "confidence"] } },
+              "dependents": { "type": "array", "maxItems": 3, "items": { "type": "object", "required": ["from", "to", "line", "kind", "distance", "confidence"] } },
+              "tests": { "type": "array", "maxItems": 3, "items": { "type": "string" } },
+              "truncated": { "type": "boolean" }
+            }
+          }
         }
       }
     },
