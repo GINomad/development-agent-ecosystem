@@ -185,6 +185,12 @@ try {
 catch {
     $taskWorkspaces = @()
 }
+$graphMaps = [Collections.Generic.List[object]]::new()
+$canPreview = $RunId -and $LeaseId -and $RecipientAgentId -in @('requirements_analyst','developer','reviewer','review_verifier','knowledge_keeper')
+if ($taskWorkspaces.Count -and $RunId -and $LeaseId) {
+    . (Join-Path $PSScriptRoot 'TaskCodeGraphScope.ps1')
+    $null = Assert-TaskCodeGraphScope -Config $config -TaskRoot $taskRoot -Workspaces $taskWorkspaces -RunId $RunId -LeaseId $LeaseId -CodexHome $CodexHome
+}
 foreach ($taskWorkspace in $taskWorkspaces) {
     $repositoryId = [string]$taskWorkspace.RepositoryId
     $workspacePath = [string]$taskWorkspace.Path
@@ -192,7 +198,7 @@ foreach ($taskWorkspace in $taskWorkspaces) {
     $mapResult = & (Join-Path $PSScriptRoot 'Update-RepositoryKnowledgeMap.ps1') -RepositoryId $repositoryId -Workspace $workspacePath -OutputRoot $repositoryMapRoot
     $map = Get-Content -LiteralPath $mapResult.MapPath -Raw -Encoding UTF8 | ConvertFrom-Json
     $mapSha = Get-EcosystemFileSha256 -Path $mapResult.MapPath
-    $repositoryMaps.Add([ordered]@{
+    $mapEntry = [ordered]@{
         repositoryId = $repositoryId
         path = [string]$mapResult.MapPath
         sha256 = $mapSha
@@ -201,7 +207,9 @@ foreach ($taskWorkspace in $taskWorkspaces) {
         fileCount = [int]$map.summary.fileCount
         componentCount = [int]$map.summary.componentCount
         recommendedStart = @($map.recommendedStart | ForEach-Object { [string]$_ })
-    })
+    }
+    $graphMaps.Add($mapResult)
+    $repositoryMaps.Add($mapEntry)
     Write-KnowledgeUsage -SourceKind repository-map -AccessMode $(if ($mapResult.Reused) { 'reused' } else { 'rebuilt' }) -SourceId $repositoryId -SourceLocation ([string]$mapResult.MapPath) -SourceRevision ([string]$map.sourceFingerprint) -RepositoryId $repositoryId -CacheHit:([bool]$mapResult.Reused) -Detail $(if ($mapResult.Reused) { 'Content-addressed repository map reused without rebuilding the index.' } else { 'Repository map built for a new revision or dirty-state fingerprint.' })
     $repositoryMapSources.Add([ordered]@{
         kind = 'code'
@@ -209,6 +217,34 @@ foreach ($taskWorkspace in $taskWorkspaces) {
         revision = $mapSha
         reason = "Revision-bound repository graph for targeted discovery in '$repositoryId'."
     })
+}
+
+# Keep code discovery separate from the durable, audited map. Use only inputs
+# already visible to this recipient. Cache state must not change pack identity.
+if ($canPreview -and $graphMaps.Count) {
+    try {
+        $hints = @([string]$taskDocument.selector)
+        if ($taskDocument.PSObject.Properties['taskName']) { $hints += [string]$taskDocument.taskName }
+        $hints += @($artifactSummaries | Where-Object {
+            $RecipientAgentId -ne 'reviewer' -or $_.name -ne 'review-verification.json'
+        } | ForEach-Object { $_.summary })
+        $hint = $hints -join ' '
+        $graphArgs = @{
+            Workspaces=$taskWorkspaces; Maps=$graphMaps.ToArray(); Config=$config; CodexHome=$CodexHome; TaskRoot=$taskRoot; RunId=$RunId; LeaseId=$LeaseId
+            Mode='preview'; ProjectScope=$true; Query=$hint.Substring(0,[Math]::Min(4096,$hint.Length)); Limit=3
+            Depth=2
+        }
+        $graph = & (Join-Path $PSScriptRoot 'Invoke-RepositoryCodeGraph.ps1') @graphArgs
+        foreach ($entry in $repositoryMaps) {
+            $summary = @($graph.previews | Where-Object repositoryId -CEQ $entry.repositoryId)
+            if ($summary.Count -ne 1) { throw 'Missing repository code graph preview.' }
+            $entry.codeGraph = $summary[0] | Select-Object status,files,symbols,edges,skipped,ambiguous,matches,dependencies,dependents,tests,truncated
+        }
+        $repositoryMaps[0].codeGraph | Add-Member -NotePropertyName projectSources -NotePropertyValue @($graph.sources)
+    } catch {
+        # A missing optional index cannot stop delivery or grant a broader search.
+        foreach ($entry in $repositoryMaps) { $entry.codeGraph = [ordered]@{ status='unavailable' } }
+    }
 }
 
 $pack = [ordered]@{
@@ -240,7 +276,9 @@ function ConvertTo-ContextPackIdentityJson {
             [ordered]@{ name=[string]$_.name; sha256=[string]$_.sha256; summary=[string]$_.summary }
         })
         repositoryMaps = @($Value.repositoryMaps | ForEach-Object {
-            [ordered]@{ repositoryId=[string]$_.repositoryId; sha256=[string]$_.sha256; revision=[string]$_.revision; sourceFingerprint=[string]$_.sourceFingerprint; recommendedStart=@($_.recommendedStart) }
+            $entry = [ordered]@{ repositoryId=[string]$_.repositoryId; sha256=[string]$_.sha256; revision=[string]$_.revision; sourceFingerprint=[string]$_.sourceFingerprint; recommendedStart=@($_.recommendedStart) }
+            if ($_ -is [Collections.IDictionary] -and $_.Contains('codeGraph') -or $_.PSObject.Properties['codeGraph']) { $entry.codeGraph = $_.codeGraph }
+            $entry
         })
         engineeringGuidance = $Value.engineeringGuidance
         openQuestions = @($Value.openQuestions)

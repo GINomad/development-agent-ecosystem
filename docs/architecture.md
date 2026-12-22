@@ -27,6 +27,10 @@ The editable vector overview is available below and as a standalone file: [ecosy
 
 ![Development Agent Ecosystem architecture](assets/ecosystem-architecture.svg)
 
+## Code discovery in a task clone
+
+The [task code graph](code-graph.md) adds symbol locations, inferred references, project dependencies and candidate tests to the repository map. Five code-reading roles receive a preview tied to assigned workspaces and read-only base commits of enabled sibling repositories in the same project. Siblings never join the workspace lease or delivery scope. The graph stays outside the published knowledge catalog.
+
 ## Repository composition
 
 The repository-level diagram shows how source-controlled configuration, prompts, skills, scripts, generated agents, runtime state, and external services interact: [repository-architecture.svg](assets/repository-architecture.svg).
