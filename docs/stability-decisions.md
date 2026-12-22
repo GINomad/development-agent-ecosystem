@@ -2,7 +2,7 @@
 
 Status: accepted for the 2026-10-31 stabilization scope (STAB-001 through STAB-009).
 
-This decision records the original Windows and Codex implementation. For current installation choices, including custom drivers, see [client and runner selection](portable-runners.md).
+This decision records the original Windows implementation for the first AI Provider integration. For current installation choices, including custom drivers, see [client and runner selection](portable-runners.md).
 
 ## Context and evidence
 
@@ -10,13 +10,13 @@ The audit of revision `754fc6f` found concurrent global profile replacement, a s
 
 ## Decisions
 
-1. Generate profiles in a task/run-specific launch bundle and register explicit Codex CLI `agents.<name>.config_file` overrides. Record the effective configuration hash, profile hashes and a fingerprint of the exact current source files, including an explicit dirty-worktree indicator. Reusing a run requires the same source/configuration and expected profile contents. Setup may still install global definitions; executing a task does not overwrite them.
+1. Generate profiles in a task/run-specific launch bundle and register explicit native CLI `agents.<name>.config_file` overrides. Record the effective configuration hash, profile hashes and a fingerprint of the exact current source files, including an explicit dirty-worktree indicator. Reusing a run requires the same source/configuration and expected profile contents. Setup may still install global definitions; executing a task does not overwrite them.
 2. Keep the coordinator lock limited to authoritative admission/lease/queue state. Perform task and manifest updates with exact identity checks under their own locks. Persist queue registrations for normal queue transitions. Direct manual editing of task state is not a supported queue-admission mechanism.
 3. Diagnose missing leases read-only by default. Mutating recovery names an exact task and checks liveness and ownership; a prior attempt cannot alter a replacement run. File existence alone is not evidence that an OS lock is held.
 4. Classify structured provider failures and explicit failure assertions. Transport retries have a separate finite budget, reset by actual provider progress; a long-running product command is not a transport timeout. Provider authentication/usage/transport failures preserve checkpoints as interrupted external availability, without source recovery.
 5. Publish bounded scheduled-operation results and heartbeat even on a clean cycle. Deduplicate by full task/run/attempt identity. Report only measured lock percentiles and explicitly correlated repair/resume outcomes; missing historical identity is excluded, never imputed.
 
-The profile override uses the supported [Codex configuration reference](https://learn.chatgpt.com/docs/config-file/config-reference); the implementation remains a local PowerShell runner rather than a new provider or credential store.
+The original runner follows the [configuration reference for that AI Provider](https://learn.chatgpt.com/docs/config-file/config-reference). The PowerShell host delegates sign-in to the provider.
 
 ## Alternatives and consequences
 

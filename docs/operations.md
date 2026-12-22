@@ -44,7 +44,7 @@ The task action guide is also displayed directly below the buttons:
 
 - **Send comment** appends an operator instruction to the task ledger. A general comment is queued for Orchestrator classification; a selected agent or question target remains direct. At the next checkpoint Orchestrator writes an idempotent route, and the selected agent reads the routed batch after its current coherent block. A stopped workflow remains stopped until Resume.
 - **Resume workflow** computes `resume-plan.json` and continues only unfinished agents with the configured execution profile; the current standing policy resolves it to the host-compatible profile, and completed agents and their artifacts are not rerun.
-- For Codex on Windows, **Resume workflow elevated** explicitly applies the same checkpoint plan without the Codex OS sandbox; all delivery gates remain active.
+- With the native Windows runner, **Resume workflow elevated** applies the checkpoint plan without the AI Provider’s outer OS sandbox. All delivery gates remain active.
 - **Restart agent with comment** saves an addressable `targetAgentId` comment and schedules only the selected agent in the default elevated mode used on this machine. If scheduler capacity is full, this task remains `queued` in FIFO order and starts when a slot is released.
 - **Stop workflow** marks running agents `waiting` and the task `interrupted` after stopping its validated process tree or tracked in-process runspace.
 - **Approve elevated repair** gives Health Check one elevated ecosystem-repair attempt; it neither resumes implementation nor authorizes product-code changes.
@@ -137,9 +137,9 @@ The scheduled task **Development Ecosystem - Continuation Recovery** starts one 
 
 Every failed agent handoff includes a structured failure artifact with the agent, stage, exit code, diagnostic, evidence paths, and stable failure signature. Orchestrator hands that bounded failure envelope to Health Check Agent; a root workflow crash uses the same path from the host wrapper.
 
-The native Codex and Claude paths use `Invoke-GuardedCodex.ps1`. Copilot uses `Invoke-CopilotRole.ps1`. For a custom runner, check the [driver contract](portable-runners.md) and its timeout separately. For the native watchdog the following limits apply. The same normalized failure signature may occur at most three times in one run. Waiting, changing shells, or re-emitting the same native-process error does not reset the counter. At the third occurrence the supervisor terminates the child process, marks the task failed, persists the execution-guard and agent-failure artifacts, and routes those artifacts to Health Check Agent. This prevents an agent from entering an execution or wait loop.
+The built-in AI Provider runners with a shared watchdog use the same failure limits. Copilot uses `Invoke-CopilotRole.ps1`. For a custom runner, check the [driver contract](portable-runners.md) and its timeout separately. For the native watchdog the following limits apply. The same normalized failure signature may occur at most three times in one run. Waiting, changing shells, or re-emitting the same native-process error does not reset the counter. At the third occurrence the supervisor terminates the child process, marks the task failed, persists the execution-guard and agent-failure artifacts, and routes those artifacts to Health Check Agent. This prevents an agent from entering an execution or wait loop.
 
-For Codex on Windows, when the evidence contains `CreateProcessWithLogonW 1260`, Health Check verifies or recompiles all configured suffixed host-compatible agents. Each derived definition keeps its normal prompts and skills, adds the OS-policy compatibility rules, and changes only the Codex sandbox mode. Health Check marks the task `interrupted` at `os_policy_compatibility_ready`; the standing policy selects the compatible profile on the next targeted resume, while the explicit **Resume workflow elevated** action remains available in the dashboard. The dashboard starts this workflow in a tracked in-process runspace rather than a nested `powershell.exe -EncodedCommand`, then Codex launches directly. This changes Codex process isolation, not CrowdStrike, AppLocker, WDAC, repository permissions, or approval gates.
+For the native Windows plugin, a `CreateProcessWithLogonW 1260` error triggers Health Check verification of the host-compatible agent definitions. Health Check regenerates missing or stale definitions with the same prompts and skills, compatibility instructions and the approved sandbox setting. It marks the task `interrupted` at `os_policy_compatibility_ready`. The next targeted resume follows the saved policy. The dashboard also offers **Resume workflow elevated** and launches the AI Provider directly from a tracked PowerShell runspace. Windows security controls, repository permissions and approval gates remain in effect.
 
 Health recovery runs in three bounded phases:
 
@@ -153,7 +153,7 @@ When a completed Health Check diagnosis already exists, the coordinator reuses i
 
 Standing user policy selects the host-compatible `danger-full-access` profile for every workflow and Health recovery run to avoid Windows process-creation error 1260. Role, review, credential, and external-write gates still apply. Before Health repair, the trusted host commits every tracked and untracked non-ignored ecosystem change as a separate preservation commit, records `health-recovery-preservation.json`, and starts repair from that clean HEAD. After complete validation it commits any repair on top and may push the final chain under the exact-origin policy.
 
-For an interrupted Codex task, use **Resume workflow elevated** only if you approved Windows host-compatible execution. It changes the outer sandbox. The same execution guard, scope, human decisions and delivery gates still apply. For other runners, inspect their own failure report and capability settings before resuming.
+For a task interrupted in the native Windows runner, use **Resume workflow elevated** only if you approved Windows host-compatible execution. It changes the outer sandbox. The same execution guard, scope, human decisions and delivery gates still apply. For other runners, inspect their own failure report and capability settings before resuming.
 
 Manual health check:
 
@@ -206,7 +206,7 @@ $pack = .\scripts\New-PrReviewContextPack.ps1 `
 .\scripts\Install-EcosystemScheduledTasks.ps1 -Action Rollback
 ```
 
-For an upgrade with legacy `Codex PR Review - ...` jobs, review the rollback preview before re-enabling those jobs. Keep the existing data root, local skills and backups. On a new installation there may be no legacy jobs to restore.
+For an upgrade with legacy PR review jobs, review the rollback preview before re-enabling those jobs. Keep the existing data root, local skills and backups. On a new installation there may be no legacy jobs to restore.
 
 After the new ecosystem is stable, the global `azure-pr-review-monitor` and `azure-pipeline-monitor` copies may be removed manually as a separate decision. They are never deleted automatically.
 

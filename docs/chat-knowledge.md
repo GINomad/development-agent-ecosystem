@@ -1,26 +1,27 @@
-# Подтверждение знаний из чатов
+# Confirm knowledge from a conversation
 
-Для любого клиента можно подтвердить правило по постоянной HTTPS-ссылке на исходное сообщение. Этот способ описан ниже в разделе «Письма и другие переписки». Для опубликованных фрагментов из архива Codex предусмотрена отдельная проверка.
+Use a task comment to confirm a rule you verified in a conversation. Any client can use a permanent HTTPS link. Published excerpts from a supported AI Provider archive have a separate confirmation format.
 
-## Опубликованные фрагменты Codex
+## Email and other messages
 
-Откройте нужную тему в Obsidian или в локальной папке Markdown и разверните «Confirm a specific source in a task comment». Сверьте переписку по ссылке на поток Codex. Скопируйте строку только для того фрагмента, который вы проверили.
+Open the original message and check the exact wording. Post a separate comment on the relevant task, replacing the link and statement in this example.
 
-Пользователь подтверждает сведения из опубликованной Wiki обычным комментарием к задаче. Отдельная строка комментария должна иметь один из форматов:
-
-```
-Confirm knowledge: codex://threads/<threadId> chat-<artifactId>
-Подтверждаю знание: codex://threads/<threadId> chat-<artifactId>
+```text
+Confirm knowledge: https://example.org/messages/123 | Assign refunds to the original reporting period.
 ```
 
-`Add-TaskComment.ps1` записывает идентификаторы артефакта и потока в событие пользователя. Затем он находит этот артефакт в массиве `artifacts` опубликованной страницы Wiki и создаёт неизменяемую квитанцию задачи в `chat-evidence/`.
+The system records this as `confirmed-correspondence`. It checks the author, timestamp, task ledger event, URL and exact statement. It does not fetch the private conversation. Keep secrets and temporary access links out of comments.
 
-Knowledge Keeper может использовать эту квитанцию только с `chatEvidence` в `knowledge-update.json`. Проверка публикации требует совпадение проекта, идентификатора потока, SHA-256 текста, ссылки `codex://threads/<threadId>`, автора события и обоих маркеров в журнале. Изменённый артефакт, другой проект, произвольная ссылка или несвязанное событие отклоняются.
+## Published AI Provider excerpts
 
-## Письма и другие переписки
+1. Open the topic in Obsidian or the local Markdown folder.
+2. Expand **Confirm a specific source in a task comment**. Follow the thread link and verify the excerpt against the original conversation.
+3. Copy the line for that excerpt only. Paste it on its own line in a comment on the task.
 
-Для сообщения с постоянной ссылкой оставьте отдельный комментарий к задаче. Замените пример постоянной HTTPS-ссылкой на исходное сообщение и точной формулировкой подтверждаемого правила.
+```text
+Confirm knowledge: <exact-thread-link-from-the-guide> chat-<artifactId>
+```
 
-    Подтверждаю знание: https://example.org/messages/123 | Возврат относится к исходному периоду.
+The parser also accepts the localized Russian confirmation command. `Add-TaskComment.ps1` records both identifiers in the user event, finds the matching entry in the published Wiki page’s `artifacts` array and writes an immutable receipt under the task’s `chat-evidence/` directory.
 
-Проверка связывает автора, время, событие в журнале этой задачи, ссылку и дословный текст правила. Содержимое внешней переписки автоматически не загружается. Для этой формы подтверждения используется тип confirmed-correspondence. Не вставляйте секреты или временные ссылки доступа.
+Knowledge Keeper must reference that receipt in `chatEvidence` in `knowledge-update.json`. Publication checks the project, thread ID, text SHA-256, thread URL, event author and both ledger markers. A changed excerpt, another project, an arbitrary link or an unrelated event fails validation.

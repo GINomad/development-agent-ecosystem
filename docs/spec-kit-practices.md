@@ -43,7 +43,7 @@ The initial pre-adoption snapshot found 23 historical tasks, zero eligible compl
 
 ## Distribution and rollback
 
-`plugins/development-agent-ecosystem/practice-bundle.json` versions the native skill asset set with SHA-256 checksums and upstream provenance. `Export-PracticeBundle.ps1` validates the manifest and creates a reviewable ZIP with its manifest and the hash-matched skill assets. It never installs a workflow or executes a payload. The existing full plugin installer delivers the skill tree; Install-ChatOnlyAgents copies the same guides for Codex, Claude and Copilot. Runtime Analyst config already selects analyze-requirements; its references load only for the relevant task. Standalone roles remain read-only and return assessments inline.
+`plugins/development-agent-ecosystem/practice-bundle.json` versions the native skill asset set with SHA-256 checksums and upstream provenance. `Export-PracticeBundle.ps1` validates the manifest and creates a reviewable ZIP with its manifest and the hash-matched skill assets. It never installs a workflow or executes a payload. The existing full plugin installer delivers the skill tree; Install-ChatOnlyAgents copies the same guides for each supported AI Provider. Runtime Analyst config already selects analyze-requirements; its references load only for the relevant task. Standalone roles remain read-only and return assessments inline.
 
 The byte-pinned assets and collector use explicit LF checkout rules in .gitattributes, so Windows autocrlf cannot silently invalidate a bundle digest or split identical collector revisions into different pilot versions.
 

@@ -63,7 +63,7 @@ bindings. Revalidate stale facts against the exact repository and revision.
 An absent local directory contributes no guessed rules.
 
 Managed roles can use project skills available within their assigned scope. They
-must consume only task-matched sources. Codex compatibility profiles use the same
+must consume only task-matched sources. Native AI Provider compatibility profiles use the same
 selection. External PR review uses common reviewer skills and separately prepared,
 verified per-PR project context. Standalone installers distribute common skills
 only; separately provision local domain skills in the provider's private knowledge

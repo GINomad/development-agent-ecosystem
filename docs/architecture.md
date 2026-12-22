@@ -59,7 +59,7 @@ The repository-level diagram shows how source-controlled configuration, prompts,
 | `scripts/Invoke-PostPushPipeline.ps1` | Exact pushed-ref verification, allowlisted build queueing, native run monitoring, result publication, and bounded Developer remediation routing |
 | `scripts/Sync-TaskPullRequestStatus.ps1` | One-shot task-branch PR correlation; completed PR triggers final Keeper work, abandoned PR opens a question |
 | `scripts/Sync-ActiveTaskPullRequests.ps1` | Shared model-free PR lifecycle index on a configurable schedule (120 minutes by default) |
-| `scripts/Invoke-GuardedCodex.ps1` | Native Codex/Claude supervision, UTF-8 log normalization, provider failure and repeated-failure cutoffs, and execution-guard artifacts |
+| Native runner supervisor | Monitors the AI Provider process, normalizes UTF-8 logs, enforces failure limits and records execution evidence. See [runner operations](operations.md). |
 | `scripts/Invoke-CopilotRole.ps1` | Copilot CLI supervision with provider model/effort mapping, least-privilege tools, MCP session injection, and final response extraction |
 | `scripts/Invoke-EcosystemHealthCheck.ps1` | Deterministic diagnostics, safe derived-state repairs, and OS-policy compatibility profile generation |
 | `scripts/Start-AgentHealthRecovery.ps1` | One-attempt, ecosystem-only automatic source recovery using a bounded recent-log diagnostic bundle |

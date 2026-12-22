@@ -103,6 +103,20 @@ param([Parameter(ValueFromRemainingArguments=$true)][object[]]$Arguments)
 
 $testRoot=Join-Path ([IO.Path]::GetTempPath()) ('ecosystem-mcp-circuit-'+[guid]::NewGuid().ToString('N'));New-Item -ItemType Directory -Path $testRoot -Force|Out-Null
 try {
+    # Exercise the workflow helper without starting a model or writing to the real health directory.
+    $canary=[scriptblock]::Create($workflowSource).Ast.Find({
+        param($node)
+        $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Complete-CurrentMcpCanary'
+    },$true).Body.GetScriptBlock()
+    $mcpExecution=[pscustomobject]@{Mode='mcp';Servers=@([pscustomobject]@{name='ecosystem-read'})}
+    $mcpStateRoot=Join-Path $testRoot 'first-use'
+    $firstUse=@(& $canary $true 3>&1)
+    Assert-That ($firstUse.Count -eq 0 -and -not (Test-Path $mcpStateRoot)) 'A healthy first run reported or created a recovery claim.'
+    $invalidRoot=Join-Path $mcpStateRoot 'health\mcp'
+    $null=New-Item -ItemType Directory -Path $invalidRoot
+    [IO.File]::WriteAllText((Join-Path $invalidRoot 'ecosystem-read.json'),'{bad')
+    $badState=@(& $canary $true 3>&1)
+    Assert-That ($badState.Count -eq 1 -and $badState[0] -is [Management.Automation.WarningRecord]) 'A corrupt MCP health record was silently ignored.'
     $testConfig=Get-Content -LiteralPath $ConfigPath -Raw|ConvertFrom-Json;$testConfig.runtime.stateRoot=Join-Path $testRoot 'state';$testConfig.mcp.defaultMode='allowlist';$testConfigPath=Join-Path $testRoot 'agents.json';[IO.File]::WriteAllText($testConfigPath,(($testConfig|ConvertTo-Json -Depth 40)+[Environment]::NewLine),(New-Object Text.UTF8Encoding($false)))
     $server='ecosystem-read';$opened=$null;for($i=1;$i -le [int]$testConfig.mcp.resilience.failureThreshold;$i++){$opened=& (Join-Path $root 'scripts\Set-McpCircuitState.ps1') -ServerName $server -State open -FailureSignature ('test-'+$i) -ConfigPath $testConfigPath -CodexHome $CodexHome};Assert-That ($opened.state -eq 'open') 'Circuit did not open after its configured threshold.'
     $resolvedTestConfig=Get-EcosystemConfig -ConfigPath $testConfigPath -CodexHome $CodexHome;$statePath=Join-Path (Get-EcosystemStateRoot -Config $resolvedTestConfig -CodexHome $CodexHome) ('health\mcp\'+$server+'.json');$state=Get-Content $statePath -Raw|ConvertFrom-Json;$state.retryAfterUtc=[DateTime]::UtcNow.AddSeconds(-1).ToString('o');[IO.File]::WriteAllText($statePath,(($state|ConvertTo-Json -Depth 8)+[Environment]::NewLine))

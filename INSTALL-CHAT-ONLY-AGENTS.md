@@ -17,17 +17,15 @@ Choose `-Provider gemini`. Installation puts 15 portable skills and eight standa
 Preview the exact destinations first, then repeat without `-Preview`:
 
 ```powershell
-.\scripts\Install-ChatOnlyAgents.ps1 -Provider codex -Preview
-.\scripts\Install-ChatOnlyAgents.ps1 -Provider copilot -Preview
-.\scripts\Install-ChatOnlyAgents.ps1 -Provider claude -Preview
-.\scripts\Install-ChatOnlyAgents.ps1 -Provider gemini -Preview
+$provider = Read-Host 'Selected AI Provider ID'
+.\scripts\Install-ChatOnlyAgents.ps1 -Provider $provider -Preview
 ```
 
-Use `-DestinationRoot` for project scope. Without it, the script targets the current user's `.codex`, `.copilot`, or `.claude` directory. Existing identical files are preserved; a differing file is reported as a conflict and is never overwritten.
+Use `-DestinationRoot` for project scope. Otherwise, check the preview for the selected AI Provider’s user directory. Existing matching files are preserved. A differing file causes a conflict and remains untouched.
 
-After installation, run `./scripts/Test-DeveloperSetup.ps1 -ChatOnly -ChatProvider codex` with the selected provider. For a custom destination pass the same directory as `-ChatInstallRoot`. Confirm that the target chat can see the agents and skills after a reload.
+After installation, run `./scripts/Test-DeveloperSetup.ps1 -ChatOnly -ChatProvider $provider` with the selected provider. For a custom destination pass the same directory as `-ChatInstallRoot`. Confirm that the target chat can see the agents and skills after a reload.
 
-Authentication remains provider-owned. Codex uses the application account session. For the other CLIs run:
+Use the AI Provider’s own sign-in flow. For a client with an application session, verify the signed-in account there. The following commands apply to the two listed CLIs.
 
 ```powershell
 .\scripts\Start-AgentProviderLogin.ps1 -Provider copilot
@@ -40,6 +38,6 @@ The ecosystem never reads or stores provider tokens.
 
 - GitHub Copilot: paste the request in `INSTALL-COPILOT-VSCODE-AGENTS.md` into Copilot Chat.
 - Claude: paste the request in `INSTALL-CLAUDE-VSCODE-AGENTS.md` into Claude Code.
-- Codex: ask Codex to read this file and run `Install-ChatOnlyAgents.ps1 -Provider codex -Preview`, report conflicts, and continue without `-Preview` only after you approve the destinations.
+- For another supported AI Provider, ask the assistant to read this file, preview the destination for the selected provider ID and report conflicts. Apply the installation after approving the destinations.
 
 Standalone agents do not claim dashboard/runtime capabilities. Their knowledge directories remain outside product repositories.

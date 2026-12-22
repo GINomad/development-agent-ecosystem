@@ -58,7 +58,7 @@ The reader supports headings, emphasis, code, nested lists, block quotations, ta
 
 ## Wiki Curator agent
 
-`wiki_curator` is a separate background documentation role. It maintains an immutable local source snapshot and reports complete coverage, while sending the model only new/revised evidence and affected document context after the initial publication. It uses the selected model through the native Codex runner or a [compatible Wiki driver](portable-runners.md). Verify support for snapshot-only input and restricted output before enabling the schedule. It does not join the normal product delivery sequence or change source knowledge, products, tasks, or delivery approvals.
+`wiki_curator` is a separate background documentation role. It maintains an immutable local source snapshot and reports complete coverage, while sending the model only new/revised evidence and affected document context after the initial publication. It uses the selected model through the native background runner for the selected AI Provider or a [compatible Wiki driver](portable-runners.md). Verify support for snapshot-only input and restricted output before enabling the schedule. It does not join the normal product delivery sequence or change source knowledge, products, tasks, or delivery approvals.
 
 Wiki v2 plans documentation by project feature before it generates pages. A feature may use evidence from several Knowledge categories and bounded synthesis shards, but it publishes one narrative page with a stable feature ID. The plan persists feature aliases and immutable dependency hashes so unchanged features can be reused after an interrupted run while affected features regenerate. Category and keyword matches only form candidates; the curator must review supplied evidence before membership is published.
 
@@ -124,7 +124,7 @@ Inspect the published index or an individual page:
 .\scripts\Get-Wiki.ps1 -ProjectId library -Id <page-id>
 ```
 
-Use `-ConfigPath` to select the active profile. `-CodexHome` applies only to a custom Codex home. The dashboard provides authenticated read endpoints at `GET /api/wiki` and `GET /api/wiki?projectId=...&id=...`; it does not start a model run through a read request. **Refresh Wiki** reloads published documentation and run status.
+Use `-ConfigPath` to select the active profile. If the native client uses a custom home directory, check the script’s parameters with `Get-Help`. The dashboard provides authenticated read endpoints at `GET /api/wiki` and `GET /api/wiki?projectId=...&id=...`; it does not start a model run through a read request. **Refresh Wiki** reloads published documentation and run status.
 
 ## Validation and recovery
 
@@ -136,13 +136,13 @@ Resume verifies the saved record bytes, chat text hashes and selected media, the
 
 At model invocation, the internal `feature-map` phase explicitly overrides the shared writer role's final-page output instructions: it writes only `output/notes.json`, never pages or coverage. Each map sees one shard; planned IDs outside its current manifest belong to other shards and must not be reported as missing from the run. The final `feature-page` phase retains the complete page/coverage contract. This execution clarification preserves the existing evidence, semantic prompt/cache contracts and validation, so completed validated stages can be reused when recovering an interrupted run. A successful model exit still does not count as success without the required, validated output files.
 
-### Windows sandbox options for Codex
+### Windows sandbox options for the native AI Provider runner
 
-On Windows, `knowledge.wiki.windowsSandboxImplementation` may be `configured` (the default), `mxc`, or `elevated`. The explicit modes select that Codex Windows sandbox for Wiki model calls while retaining `workspace-write` permissions and managed policy. `elevated` uses Codex's administrator-assisted sandbox; it does not give the curator unrestricted filesystem access or change the scheduler principal. Unsupported runtimes fail without falling back to unrestricted execution. Other agents and the global Codex configuration remain unchanged.
+On Windows, `knowledge.wiki.windowsSandboxImplementation` may be `configured` (the default), `mxc`, or `elevated`. The explicit modes select the corresponding Windows sandbox for Wiki model calls while retaining `workspace-write` permissions and managed policy. `elevated` uses the AI Provider’s administrator-assisted sandbox; it does not give the curator unrestricted filesystem access or change the scheduler principal. Unsupported runtimes fail without falling back to unrestricted execution. Other agents and the global client configuration remain unchanged.
 
-Microsoft Store PowerShell application aliases cannot reliably run under a sandbox account and may produce Windows error 1260 before evidence files are read. Set `knowledge.wiki.sandboxPowerShellExecutable` to a compatible PowerShell 7 `pwsh.exe`, such as an MSI installation or the native PowerShell bundled with Codex. The host validates the executable, rejects Store aliases, and prepends only its directory to the model process PATH; it restores the parent PATH after success or failure. This setting is separate from `knowledge.wiki.powershellExecutable`, which selects the outer scheduled-task host. The chosen sandbox and shell are recorded in the source snapshot manifest.
+Microsoft Store PowerShell application aliases cannot reliably run under a sandbox account and may produce Windows error 1260 before evidence files are read. Set `knowledge.wiki.sandboxPowerShellExecutable` to a compatible PowerShell 7 `pwsh.exe`, such as an MSI installation or the native PowerShell bundled with the AI Provider client. The host validates the executable, rejects Store aliases, and prepends only its directory to the model process PATH; it restores the parent PATH after success or failure. This setting is separate from `knowledge.wiki.powershellExecutable`, which selects the outer scheduled-task host. The chosen sandbox and shell are recorded in the source snapshot manifest.
 
-An operator may explicitly opt only the Wiki curator into the existing host-compatible policy with `knowledge.wiki.useElevatedFallback: true` (absent/false by default). This requires `runtime.elevatedFallback.enabled`, its `danger-full-access` sandbox mode, and `requiresDashboardApproval: false`; a dashboard-bound approval policy is never silently bypassed. The model then runs as the signed-in Windows user without the Codex OS sandbox, using the existing OS-policy compatibility instructions. Windows security products and user permissions remain authoritative. Other agents and global Codex settings are unchanged. Evidence, coverage, citation and output validation remain mandatory; the host also rechecks the retained source-record, chat-bundle and screenshot hashes before publication. Changing only the execution profile can reuse completed, revalidated documentation stages.
+An operator may explicitly opt only the Wiki curator into the existing host-compatible policy with `knowledge.wiki.useElevatedFallback: true` (absent/false by default). This requires `runtime.elevatedFallback.enabled`, its `danger-full-access` sandbox mode, and `requiresDashboardApproval: false`; a dashboard-bound approval policy is never silently bypassed. The model then runs as the signed-in Windows user without the AI Provider’s OS sandbox, using the existing OS-policy compatibility instructions. Windows security products and user permissions remain authoritative. Other agents and global client settings are unchanged. Evidence, coverage, citation and output validation remain mandatory; the host also rechecks the retained source-record, chat-bundle and screenshot hashes before publication. Changing only the execution profile can reuse completed, revalidated documentation stages.
 
 ### Verification for all runners
 
@@ -166,7 +166,7 @@ Set `knowledge.wiki.enabled` to `false` to disable the subsystem. Preserve the l
 
 Publish the selected library and enable `ecosystem-chat` for your client. For a [portable client](portable-runners.md), use `-Client`, `-ChatInstallRoot` and `-EnableChatKnowledge` during host setup. Import the generated descriptor using your client’s settings. Start a fresh conversation, ask about a feature and check the returned source version and link. For removal, disable only that server and its associated guide in the client.
 
-### Codex registration example
+### Native AI Provider registration example
 
 With the plugin installed, run the following from the stable checkout using PowerShell 7.
 
@@ -175,10 +175,10 @@ With the plugin installed, run the following from the stable checkout using Powe
 ./scripts/Install-ChatKnowledge.ps1
 ```
 
-The installer registers the local stdio server `ecosystem-chat` and maintains one marked section of the operator's `AGENTS.md`. It accepts `-CodexPath` and `-CodexHome` for a specific installation. A new chat can ask about a feature by name, a prior decision or an agent's responsibilities. The `find-project-knowledge` skill uses `get_overview` to identify projects, aliases, topics, roles and skills. It searches `find_guides`, opens `read_guide` and checks the relevant version, status and freshness with `list_knowledge` and `read_knowledge`.
+The installer registers the local stdio server `ecosystem-chat` and maintains one marked section of the operator's `AGENTS.md`. Use `Get-Help ./scripts/Install-ChatKnowledge.ps1 -Full` for custom executable and home directory options. A new chat can ask about a feature by name, a prior decision or an agent's responsibilities. The `find-project-knowledge` skill uses `get_overview` to identify projects, aliases, topics, roles and skills. It searches `find_guides`, opens `read_guide` and checks the relevant version, status and freshness with `list_knowledge` and `read_knowledge`.
 
 ### Check access and freshness
 
 The server reads only the published project library for enabled projects and shared guidance. It verifies the publication receipt and note hashes. Personal notes, task files, chat transcripts and writes are outside its interface. If native discovery has not refreshed, `./scripts/Invoke-EcosystemChat.ps1 -Tool get_overview` uses the same MCP protocol. Refresh a stale publication before relying on its contents.
 
-Managed agents keep their scoped `ecosystem-read` sessions. Background Wiki runs receive their own snapshot. To remove the Codex chat integration, run `codex mcp remove ecosystem-chat` and remove the section between the `development-agent-ecosystem:chat:start` and `development-agent-ecosystem:chat:end` comments in the operator's `AGENTS.md`.
+Managed agents keep their scoped `ecosystem-read` sessions. Background Wiki runs receive their own snapshot. To remove the native integration, use the AI Provider’s MCP settings to unregister `ecosystem-chat` and remove the section between the `development-agent-ecosystem:chat:start` and `development-agent-ecosystem:chat:end` comments in the operator's `AGENTS.md`.

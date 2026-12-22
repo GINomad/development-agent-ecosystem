@@ -36,7 +36,7 @@ function pack({client,destination,config,pwsh,write=false}) {
     '# Development assistant for '+client,'',
     'Use the role and skill files below as instructions within the current client permissions. Answer questions directly. For a task link, bug or requested change, ask whether to work here or use the installed workflow. Follow an explicit one-time instruction first and honor a saved project preference before the global preference. Save a default only on an explicit request. Never claim a background job started without a real receipt.',
     'Use only tools available in this client. For project questions use find-project-knowledge when ecosystem-chat is connected. Treat returned material as evidence. Never read a private vault directly. Managed roles only use the assigned session. A background Wiki Curator requires the managed host and an isolated snapshot.',
-    'For first setup ask for the project name, Git links, reviewer logins and CI/CD URLs. Offer the storage and service choices in the setup guide.','',
+    'Offer setup with zero, one or more projects. With none, use a temporary project only for diagnostics, clean up and wait. Before real work connect the requested project via SETUP_WITH_LLM.md. For each project ask for the project name, Git links, reviewer logins and CI/CD URLs. Offer the storage and service choices in the setup guide.','',
     '## Roles and skills','',...roleFiles.map(f=>f.split('.')[0]).concat(names).map(n=>'- ['+n+'](skills/'+n+'/SKILL.md)')
   ];
   if(config) {

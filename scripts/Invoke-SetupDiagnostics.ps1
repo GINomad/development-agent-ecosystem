@@ -1,6 +1,6 @@
 #Requires -Version 7.0
-# Synthetic projects are private to a fresh validation directory. The operator's
-# project list, vault and current Wiki pointer are never used as test fixtures.
+# Prepare each selected project with private task state. Keep synthetic Git,
+# storage and role tests separate from the operator's workspaces and library.
 [CmdletBinding()]
 param([string]$ConfigPath=(Join-Path $PSScriptRoot '../config/agents.json'),
     [string]$CodexHome,[string]$OutputRoot,[switch]$Regression)
@@ -21,6 +21,7 @@ try{
         $result=$suite[0]
     }else{
         [void][IO.Directory]::CreateDirectory($run)
+        $scope=& (Join-Path $PSScriptRoot 'Test-SetupProjects.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome -OutputRoot $run
         $sample=Get-Content (Join-Path $root 'config/agents.json') -Raw|ConvertFrom-Json -Depth 100
         $sample.knowledge.storageMode=$instance.knowledge.storageMode
         $sample.runtime.stateRoot=Join-Path $run 'isolated'
@@ -33,7 +34,7 @@ try{
         $library=& (Join-Path $root 'tests/Test-ObsidianCatalog.ps1') -StorageMode $sample.knowledge.storageMode -OutputRoot $run
         $roles=& (Join-Path $root 'tests/Test-McpKnowledge.ps1') -ConfigPath $samplePath -OutputRoot (Join-Path $run 'roles') -CodexHome (Join-Path $run 'home')
         if(-not $library.Passed -or $library.CatalogEntries -lt 2 -or -not $roles.Passed -or $roles.ObservedMcpCalls -lt 1){throw 'Installation self-test failed.'}
-        $result=[pscustomobject]@{Passed=$true;StorageMode=$sample.knowledge.storageMode;TestEntries=$library.CatalogEntries;Roles=$roles.Roles;McpCalls=$roles.ObservedMcpCalls}
+        $result=[pscustomobject]@{Passed=$scope.Passed;Workflow=$scope;StorageMode=$sample.knowledge.storageMode;TestEntries=$library.CatalogEntries;Roles=$roles.Roles;McpCalls=$roles.ObservedMcpCalls}
     }
 }finally{
     if(Test-Path -LiteralPath $run){

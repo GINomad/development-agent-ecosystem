@@ -8,7 +8,7 @@ param(
     [string]$Destination=(Join-Path $PSScriptRoot '../config/agents.local.json'),
     [string]$AdapterPath,[string]$AdapterSha256,
     [ValidateSet('obsidian','folders')][string]$Storage='obsidian',
-    [switch]$Wiki,[switch]$Review,[switch]$Recovery
+    [switch]$Wiki,[switch]$Review,[switch]$Recovery,[switch]$NoProject
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
@@ -16,6 +16,31 @@ Import-Module (Join-Path $PSScriptRoot 'AgentEcosystem.psm1') -Force
 $target=[IO.Path]::GetFullPath($Destination)
 if($target -notmatch '\.local\.json$' -or (Test-Path -LiteralPath $target)){throw 'Choose a new *.local.json destination. Existing profiles are preserved.'}
 $config=Get-Content -LiteralPath $SourcePath -Raw|ConvertFrom-Json -Depth 100
+# The public example belongs to regression tests. Never install its bindings.
+$template=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../config/agents.json'))
+$fromTemplate=[IO.Path]::GetFullPath($SourcePath) -eq $template
+if($NoProject -and -not $fromTemplate -and @($config.projects).Count){throw 'Omit -SourcePath for an empty installation. Preserve configured projects.'}
+if($fromTemplate -or $NoProject -or @($config.projects).Count -eq 0){
+    if(-not $fromTemplate -and @($config.repositories).Count){throw 'Assign each repository to a project before installation.'}
+    if($Wiki -or $Review -or $Recovery){throw 'Enable background services when connecting the first project.'}
+    $config.projects=@()
+    $config.repositories=@()
+    $config.taskSources=@()
+    $config.operation.mode='manual'
+    $config.workflow.workspaceScheduling.workspaceRoot='${STATE_ROOT}/workspaces'
+    $config.credentialProfiles=@($config.credentialProfiles|Where-Object id -eq 'local-git')
+    $config.knowledge.seedSources=@()
+    $config.knowledge.versionedRoots=@($config.knowledge.technicalRoot)
+    $config.knowledge.wiki.chatArtifacts.projects=@()
+    $config.pipeline.repositories=@()
+    $config.pipeline.policy.mode='disabled'
+    $config.pipeline.policy.configurationStatus='disabled'
+    $config.pipeline.enabled=$false
+    $config.pipeline.delivery.autoPushAfterCleanReview=$false
+    $config.pipeline.pullRequests.enabled=$false
+    $config.pipeline.postPush.enabled=$false
+    $config.pipeline.postPush.autoQueueApprovedBuilds=$false
+}
 $tiers=@('routine','standard','complex','critical')
 if(@($TierModels.Keys|Where-Object {$_ -notin $tiers}).Count){throw 'Unknown model tier.'}
 foreach($value in @($Model)+@($TierModels.Values)){
