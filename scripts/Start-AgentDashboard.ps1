@@ -2,6 +2,7 @@
 param(
     [switch] $NoOpen,
     [int] $MaxRequests = 0,
+    [ValidateRange(1024,65535)][int] $ReviewDashboardPort = 47831,
     [string] $ConfigPath,
     [string] $CodexHome
 )
@@ -1036,7 +1037,31 @@ try {
                 $reviewRoot = [IO.Path]::GetFullPath((Join-Path (Resolve-EcosystemPath -Value ([string]$config.review.monitorDataRoot) -Config $config -CodexHome $CodexHome) 'reports'))
                 $reportPath = [IO.Path]::GetFullPath((Join-Path $reviewRoot $reportName))
                 if ([IO.Path]::GetDirectoryName($reportPath) -ne $reviewRoot -or -not (Test-Path -LiteralPath $reportPath -PathType Leaf)) { Send-Json -Response $response -Value @{ error='HTML review report was not found.' } -StatusCode 404; continue }
-                $bytes = [IO.File]::ReadAllBytes($reportPath)
+                # The review server owns /api/findings, /api/action and the review
+                # token. Keep the two applications on their own loopback origins.
+                $reportHtml = [IO.File]::ReadAllText($reportPath)
+                if ($reportHtml.Contains("data-csrf='__CODEX_REVIEW_CSRF__'")) {
+                    $reviewBase = "http://127.0.0.1:$ReviewDashboardPort"
+                    $encodedName = [Uri]::EscapeDataString($reportName)
+                    $available = $false
+                    if ($ReviewDashboardPort -ne $port) {
+                        try {
+                            $health = Invoke-RestMethod -Uri "$reviewBase/health?report=$encodedName" -MaximumRedirection 0 -TimeoutSec 2 -ErrorAction Stop
+                            $available = $health.service -eq 'codex-pr-review-dashboard' -and $health.status -eq 'ok' -and $health.reportAvailable -eq $true
+                        } catch { $available = $false }
+                    }
+                    if ($available) {
+                        $response.StatusCode = 302
+                        $response.RedirectLocation = "$reviewBase/review/$encodedName"
+                        $response.Headers['Cache-Control'] = 'no-store'
+                        $response.Headers['Referrer-Policy'] = 'no-referrer'
+                        $response.Close()
+                        continue
+                    }
+                    $uiScript = Join-Path $root 'plugins/development-agent-ecosystem/skills/azure-pr-review-monitor/scripts/review_report_ui.ps1'
+                    $reportHtml = & $uiScript -Html $reportHtml
+                }
+                $bytes = [Text.Encoding]::UTF8.GetBytes($reportHtml)
                 $response.StatusCode = 200
                 $response.ContentType = 'text/html; charset=utf-8'
                 $response.ContentLength64 = $bytes.Length
@@ -1044,7 +1069,7 @@ try {
                 $response.Headers['X-Content-Type-Options'] = 'nosniff'
                 $response.Headers['X-Frame-Options'] = 'DENY'
                 $response.Headers['Referrer-Policy'] = 'no-referrer'
-                $response.Headers['Content-Security-Policy'] = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self' http://127.0.0.1:47831; img-src data:; frame-ancestors 'none'; base-uri 'none'"
+                $response.Headers['Content-Security-Policy'] = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; img-src data:; frame-ancestors 'none'; base-uri 'none'"
                 $response.OutputStream.Write($bytes, 0, $bytes.Length)
                 $response.OutputStream.Close()
                 continue

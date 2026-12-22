@@ -186,6 +186,10 @@ Allowed decisions are `approved`, `rejected`, `deferred`, and `bypassed`. Develo
 
 Review reports are local by default. The monitor writes Markdown and interactive HTML reports to `reports` under the configured `review.monitorDataRoot`; `latest-summary.md` points to the newest run state. Comment hashes are tracked per PR. A changed comment forces only that PR, and `pending-review-changes.json` keeps the change visible as `pending-ai-review` or `requires-human-intervention` until a successful review consumes it. Nothing is emailed or posted to Azure DevOps automatically; publishing a selected finding remains an explicit, approval-gated action.
 
+**Open HTML review** in Agent Desk forwards the selected report to the local PR Review Dashboard. That service loads the current review session. A stored HTML file or a preview with the service offline is read-only. After a server restart, reload the report and confirm the finding again. The client never retries a publication automatically.
+
+Use **Findings** (`J` for next, `K` for previous) to visit comments, including findings without an inline location. **Changes** (`[` and `]`) moves through diff hunks independently. Drag the divider between line numbers and code to adjust the width, or double-click to reset. See the [interactive review guide](../plugins/development-agent-ecosystem/skills/azure-pr-review-monitor/references/interactive-dashboard.md).
+
 For a review that needs ecosystem knowledge, prepare a per-PR context pack before invoking the monitor. It is a read-only handoff from managed versioned knowledge, not a live agent conversation. The pack records each selected source and SHA-256 digest; the monitor recomputes them before review and retains provenance in the report, summary, review state, and rendered local board. Provider PR comments remain a separate untrusted input. Task artifacts are not accepted until an explicit public-artifact exposure contract exists. For example:
 
 The monitor presently supports only `mcp.mode=disabled`. An allowlist is denied until it can provide the full inventory transport and a bound read-only session; this preserves the no-tools review boundary.

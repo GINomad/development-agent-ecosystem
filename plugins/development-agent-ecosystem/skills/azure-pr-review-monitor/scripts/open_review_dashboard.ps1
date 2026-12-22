@@ -71,7 +71,9 @@ function Send-Bytes {
     $response.ContentLength64 = $Bytes.Length
     $response.Headers['Cache-Control'] = 'no-store'
     $response.Headers['X-Content-Type-Options'] = 'nosniff'
-    $response.Headers['Content-Security-Policy'] = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:"
+    $response.Headers['X-Frame-Options'] = 'DENY'
+    $response.Headers['Referrer-Policy'] = 'no-referrer'
+    $response.Headers['Content-Security-Policy'] = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'"
     $response.OutputStream.Write($Bytes, 0, $Bytes.Length)
     $response.Close()
 }
@@ -153,7 +155,13 @@ try {
             $request = $context.Request
             $path = $request.Url.AbsolutePath
             if ($request.HttpMethod -eq 'GET' -and $path -eq '/health') {
-                Send-Json $context 200 @{ status = 'ok'; service = 'codex-pr-review-dashboard' }
+                $health = @{ status = 'ok'; service = 'codex-pr-review-dashboard' }
+                $reportName = [string]$request.QueryString['report']
+                if ($reportName) {
+                    $health.reportAvailable = [IO.Path]::GetFileName($reportName) -eq $reportName -and
+                        $reportName.EndsWith('.html') -and (Test-Path -LiteralPath (Join-Path $ReportsRoot $reportName) -PathType Leaf)
+                }
+                Send-Json $context 200 $health
                 continue
             }
             if ($request.HttpMethod -eq 'GET' -and $path -eq '/') {
@@ -169,7 +177,8 @@ try {
                 $htmlPath = [IO.Path]::GetFullPath((Join-Path $ReportsRoot $htmlName))
                 $root = [IO.Path]::GetFullPath($ReportsRoot).TrimEnd('\') + '\'
                 if (-not $htmlPath.StartsWith($root, [StringComparison]::OrdinalIgnoreCase) -or -not (Test-Path $htmlPath)) { throw 'Report not found.' }
-                $html = [IO.File]::ReadAllText($htmlPath, $Utf8).Replace('__CODEX_REVIEW_CSRF__', $csrfToken)
+                $html = & (Join-Path $PSScriptRoot 'review_report_ui.ps1') -Html ([IO.File]::ReadAllText($htmlPath, $Utf8))
+                $html = $html.Replace("data-csrf='__CODEX_REVIEW_CSRF__'", "data-csrf='$csrfToken'")
                 Send-Text $context 200 'text/html; charset=utf-8' $html
                 continue
             }

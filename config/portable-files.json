@@ -32,6 +32,7 @@
   "azure-pr-review-monitor/scripts/providers/read_adapter.ps1",
   "azure-pr-review-monitor/scripts/render_azure_review.ps1",
   "azure-pr-review-monitor/scripts/review_findings_common.ps1",
+  "azure-pr-review-monitor/scripts/review_report_ui.ps1",
   "azure-pr-review-monitor/scripts/run_pr_review_monitor.ps1",
   "azure-pr-review-monitor/scripts/show_review_notification.ps1",
   "coordinate-delivery/SKILL.md",

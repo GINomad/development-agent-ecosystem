@@ -1,14 +1,26 @@
 # Interactive Review Dashboard
 
-Open the latest report:
+In Agent Desk, select **Open HTML review** for the assigned PR. This opens the interactive server for that report. If the service is offline, you can still read the preview. From the ecosystem checkout, start the server with the same data directory the monitor uses.
 
 ```powershell
-& "$HOME/.codex/skills/azure-pr-review-monitor/scripts/open_review_dashboard.ps1"
+Import-Module ./scripts/AgentEcosystem.psm1
+$config = Get-EcosystemConfig -ConfigPath ./config/agents.local.json
+$data = Resolve-EcosystemPath -Value $config.review.monitorDataRoot -Config $config
+$skill = Resolve-EcosystemPath -Value $config.review.monitorSkillRoot -Config $config
+& (Join-Path $skill 'scripts/open_review_dashboard.ps1') -DataRoot $data
 ```
 
 The dashboard listens only on `127.0.0.1:47831`. Its hidden server process remains available after the launching console closes.
 
-Use the previous/next buttons or `[` and `]` to move between diff hunks. Every finding supports:
+## Read the diff
+
+- **Changes** moves between diff hunks with `[` and `]`.
+- **Findings** moves between finding cards in document order with `K` and `J`. The two counters are independent. Unplaced findings appear at the end.
+- Drag the divider just before the code to change its width for every file. The browser remembers this setting when local storage is available. Double-click to reset. With the divider focused, use Left and Right to adjust, Home or End to reach a limit, and Enter to reset.
+
+## Act on a finding
+
+After a session expires, reload the report and confirm the action again. The client never replays a publication. Available actions include the following.
 
 - `Bypass`: suppress matching rule and file findings for repository or PR scope.
 - `False positive`: record an audited false-positive disposition.

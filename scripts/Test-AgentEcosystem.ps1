@@ -3244,6 +3244,9 @@ Add-Check -Name 'dashboard-insights' -Detail 'Dashboard aggregates task errors, 
 & (Join-Path $root 'tests\Test-SpecificationPractices.ps1') -OutputRoot (Join-Path $OutputRoot 'specification-practices') | Out-Null
 Add-Check -Name 'harness-engineering-evaluation' -Detail 'Acceptance scenarios bind requirements to commit evidence; comparable cohorts expose completion, false completion, intervention, recovery, duration and token metrics; knowledge freshness is source- and owner-bound'
 
+& (Join-Path $root 'tests/Test-InteractiveReviewReport.ps1') -OutputRoot (Join-Path $OutputRoot 'interactive-review') | Out-Null
+Add-Check -Name 'interactive-review' -Detail 'Agent Desk opens archived reports in the review session. A mock checks token and confirmation gates.'
+
 & (Join-Path $root 'tests/Test-DashboardTaskProjects.ps1') -OutputRoot (Join-Path $OutputRoot 'dashboard-task-projects') | Out-Null
 & node (Join-Path $root 'tests/dashboard-task-projects.cjs') | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Dashboard task project behavior tests failed.' }
