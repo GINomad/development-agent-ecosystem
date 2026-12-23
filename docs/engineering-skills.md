@@ -13,6 +13,14 @@ installed. Source popularity aids discovery, while applicability, ownership and
 maintenance decide selection. Reassess upstream API guidance against installed
 versions; repository-compatible implementation takes precedence over migrations.
 
+## Writing for people
+
+Every role applies [humanizer](../plugins/development-agent-ecosystem/skills/humanizer/SKILL.md) to English and [humanizer-ru](../plugins/development-agent-ecosystem/skills/humanizer-ru/SKILL.md) to Russian. A Russian question and an English PR in the same task use different skills. These MIT adaptations include the original sets of examples as optional references. The entry points contain all required instructions for managed and background runs.
+
+Ask for the decision first. Explain what depends on it and what each practical option means. Keep the recommended option identical to its structured value. In PRs, Azure DevOps comments, commit messages, reviews, reports, documentation and Wiki pages, edit only prose. Preserve facts, unknowns, technical identifiers, citations, templates and approval gates. A writing skill grants no publication rights.
+
+For existing local profiles, include both shared `skillPaths` from `config/agents.json` in each role, preserving other paths. Refresh generated agent definitions and the enabled Review Monitor configuration and update the local plugin. Wiki Curator reads the skills from its next snapshot.
+
 ## Decisions across roles
 
 Analyst compares the direct/simple implementation with realistic alternatives,

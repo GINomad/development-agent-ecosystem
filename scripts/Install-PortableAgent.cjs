@@ -31,7 +31,7 @@ function pack({client,destination,config,pwsh,write=false}) {
     files.set('skills/'+file,fs.readFileSync(origin));
   }
   const names=manifest.filter(n=>/^[^/]+\/SKILL\.md$/.test(n)).map(n=>n.split('/')[0]);
-  if(roleFiles.length!==8||names.length<25||!names.includes('find-project-knowledge'))throw Error('Incomplete role pack.');
+  if(roleFiles.length!==8||names.length<27||!['find-project-knowledge','humanizer','humanizer-ru'].every(n=>names.includes(n)))throw Error('Incomplete role pack.');
   const intro=[
     '# Development assistant for '+client,'',
     'Use the role and skill files below as instructions within the current client permissions. Answer questions directly. For a task link, bug or requested change, ask whether to work here or use the installed workflow. Follow an explicit one-time instruction first and honor a saved project preference before the global preference. Save a default only on an explicit request. Never claim a background job started without a real receipt.',
