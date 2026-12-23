@@ -1046,7 +1046,9 @@
       ],
       "skillPaths": [
         "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/coordinate-delivery/SKILL.md",
-        "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/apply-engineering-principles/SKILL.md"
+        "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/apply-engineering-principles/SKILL.md",
+        "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/humanizer/SKILL.md",
+        "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/humanizer-ru/SKILL.md"
       ],
       "handoffs": [
         "knowledge_keeper",
@@ -1100,7 +1102,9 @@
         "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/data-access-and-database-design/SKILL.md",
         "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/messaging-and-reliability/SKILL.md",
         "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/testing-and-observability/SKILL.md",
-        "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/numerical-calculation-safety/SKILL.md"
+        "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/numerical-calculation-safety/SKILL.md",
+        "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/humanizer/SKILL.md",
+        "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/humanizer-ru/SKILL.md"
       ],
       "handoffs": [
         "orchestrator",
@@ -1142,7 +1146,9 @@
       "skillPaths": [
         "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/analyze-requirements/SKILL.md",
         "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/keep-task-knowledge/SKILL.md",
-        "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/architecture-and-pattern-selection/SKILL.md"
+        "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/architecture-and-pattern-selection/SKILL.md",
+        "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/humanizer/SKILL.md",
+        "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/humanizer-ru/SKILL.md"
       ],
       "handoffs": [
         "knowledge_keeper",
@@ -1187,7 +1193,9 @@
         "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/data-access-and-database-design/SKILL.md",
         "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/messaging-and-reliability/SKILL.md",
         "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/testing-and-observability/SKILL.md",
-        "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/numerical-calculation-safety/SKILL.md"
+        "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/numerical-calculation-safety/SKILL.md",
+        "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/humanizer/SKILL.md",
+        "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/humanizer-ru/SKILL.md"
       ],
       "handoffs": [
         "orchestrator",
@@ -1233,7 +1241,9 @@
         "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/data-access-and-database-design/SKILL.md",
         "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/messaging-and-reliability/SKILL.md",
         "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/testing-and-observability/SKILL.md",
-        "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/numerical-calculation-safety/SKILL.md"
+        "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/numerical-calculation-safety/SKILL.md",
+        "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/humanizer/SKILL.md",
+        "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/humanizer-ru/SKILL.md"
       ],
       "handoffs": [
         "orchestrator",
@@ -1290,7 +1300,9 @@
         "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/data-access-and-database-design/SKILL.md",
         "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/messaging-and-reliability/SKILL.md",
         "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/testing-and-observability/SKILL.md",
-        "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/numerical-calculation-safety/SKILL.md"
+        "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/numerical-calculation-safety/SKILL.md",
+        "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/humanizer/SKILL.md",
+        "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/humanizer-ru/SKILL.md"
       ],
       "handoffs": [
         "orchestrator",
@@ -1341,7 +1353,9 @@
         "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/data-access-and-database-design/SKILL.md",
         "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/messaging-and-reliability/SKILL.md",
         "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/testing-and-observability/SKILL.md",
-        "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/numerical-calculation-safety/SKILL.md"
+        "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/numerical-calculation-safety/SKILL.md",
+        "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/humanizer/SKILL.md",
+        "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/humanizer-ru/SKILL.md"
       ],
       "handoffs": [
         "orchestrator",
@@ -1374,7 +1388,9 @@
       ],
       "skillPaths": [
         "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/monitor-delivery-pipelines/SKILL.md",
-        "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/azure-pipeline-monitor/SKILL.md"
+        "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/azure-pipeline-monitor/SKILL.md",
+        "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/humanizer/SKILL.md",
+        "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/humanizer-ru/SKILL.md"
       ],
       "handoffs": [
         "orchestrator",
@@ -1410,7 +1426,9 @@
         "${REPO_ROOT}/prompts/roles/health-check.md"
       ],
       "skillPaths": [
-        "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/diagnose-agent-health/SKILL.md"
+        "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/diagnose-agent-health/SKILL.md",
+        "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/humanizer/SKILL.md",
+        "${REPO_ROOT}/plugins/development-agent-ecosystem/skills/humanizer-ru/SKILL.md"
       ],
       "handoffs": [
         "orchestrator",

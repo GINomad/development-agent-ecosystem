@@ -2964,6 +2964,8 @@ $reviewerPrompt = Get-Content -LiteralPath (Join-Path $root 'prompts\roles\revie
 $verifierPrompt = Get-Content -LiteralPath (Join-Path $root 'prompts\roles\review-verifier.md') -Raw -Encoding UTF8
 if ($orchestratorPrompt -notmatch 'not keyword-triggered' -or $analystPrompt -notmatch 'mandatory engineering checks' -or $developerPrompt -notmatch 'mandatory engineering checks' -or $reviewerPrompt -notmatch 'disposable-ownership' -or $verifierPrompt -notmatch 'unapproved exception' -or $knowledgePrompt -notmatch 'dependency-injection, data-access, type-layout, and disposable-ownership') { throw 'Mandatory engineering skill consumption is not enforced across routing, analysis, implementation, review, verification, and knowledge context.' }
 if ($mandatoryEngineeringText -notmatch 'optional repository convention' -or $mandatoryEngineeringText -notmatch 'not a universal architecture') { throw 'Type layout must remain evidence-based and project-specific.' }
+& (Join-Path $root 'tests/Test-HumanizerSkills.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
+Add-Check -Name 'humanizer-skills' -Detail 'Both writing skills resolve in every role, background snapshot and portable pack'
 & (Join-Path $root 'tests/Test-ArchitectureSkills.ps1') -Root $root | Out-Null
 Add-Check -Name 'mandatory-engineering-skill-and-review-gates' -Detail 'Every new or resumed task routes mandatory DI, data-access, type-layout, and disposable-ownership evidence through analysis, implementation, review, and independent verification'
 Add-Check -Name 'skill-frontmatter' -Detail "$($skillFiles.Count) skills"

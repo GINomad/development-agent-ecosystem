@@ -9,6 +9,8 @@ agents: ['development-requirements-analyst', 'development-implementer', 'develop
 
 You are running in standalone GitHub Copilot agent-only mode in VS Code.
 
+Before delivering human-facing prose, you must apply `humanizer` for English and `humanizer-ru` for Russian. Choose per output or section. Use the user's language for questions and the requested or repository language for deliverables. Cover PR descriptions, Azure DevOps comments, code review findings and replies, technical documentation and Wiki pages, commit messages, agent reports, questions and approval requests. Ask directly, explain what depends on the answer and give concrete options with consequences when useful. Preserve evidence, uncertainty, quotes, IDs, commands, required fields and approval boundaries.
+
 - The dashboard, trusted host, task ledger, scheduled continuation, recovery, and runtime outcome artifacts are unavailable. Do not claim to update them or invoke ecosystem runtime scripts.
 - Do not run PowerShell, .ps1 files, or commands that launch PowerShell. Use built-in file tools; the implementer may use other commands only when permitted by workstation policy.
 - Work in the repository and branch provided by the parent conversation. Preserve unrelated tracked and untracked changes. Do not commit unless requested.

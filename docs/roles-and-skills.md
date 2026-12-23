@@ -4,6 +4,8 @@ Choose a role to inspect its instructions and open the skills assigned to it. Th
 
 [Orchestrator](#orchestrator) · [Knowledge Keeper](#knowledge-keeper) · [Wiki Curator](#wiki-curator) · [Requirements Analyst](#requirements-analyst) · [Developer](#developer) · [Reviewer](#reviewer) · [Review Verifier](#review-verifier) · [Pipeline Monitor](#pipeline-monitor) · [Health Check](#health-check)
 
+All nine roles must use [Humanizer](engineering-skills.md#writing-for-people) for English and Russian prose, including questions and requests for approval. Select the language for each output.
+
 Ordinary chats use [find-project-knowledge](../plugins/development-agent-ecosystem/skills/find-project-knowledge/SKILL.md) for read-only discovery. Managed roles use their own task sessions. The [Windows compatibility prompt](../prompts/common/os-policy-compatibility.md) applies only when that execution profile is enabled.
 
 ## Orchestrator
@@ -14,6 +16,8 @@ Ordinary chats use [find-project-knowledge](../plugins/development-agent-ecosyst
 
 **Available skills**
 
+- [humanizer](../plugins/development-agent-ecosystem/skills/humanizer/SKILL.md)
+- [humanizer-ru](../plugins/development-agent-ecosystem/skills/humanizer-ru/SKILL.md)
 - [coordinate-delivery](../plugins/development-agent-ecosystem/skills/coordinate-delivery/SKILL.md)
 - [apply-engineering-principles](../plugins/development-agent-ecosystem/skills/apply-engineering-principles/SKILL.md)
 
@@ -25,6 +29,8 @@ Ordinary chats use [find-project-knowledge](../plugins/development-agent-ecosyst
 
 **Available skills**
 
+- [humanizer](../plugins/development-agent-ecosystem/skills/humanizer/SKILL.md)
+- [humanizer-ru](../plugins/development-agent-ecosystem/skills/humanizer-ru/SKILL.md)
 - [keep-task-knowledge](../plugins/development-agent-ecosystem/skills/keep-task-knowledge/SKILL.md)
 - [apply-engineering-principles](../plugins/development-agent-ecosystem/skills/apply-engineering-principles/SKILL.md)
 - [develop-dotnet](../plugins/development-agent-ecosystem/skills/develop-dotnet/SKILL.md)
@@ -49,6 +55,8 @@ Ordinary chats use [find-project-knowledge](../plugins/development-agent-ecosyst
 
 **Available skills**
 
+- [humanizer](../plugins/development-agent-ecosystem/skills/humanizer/SKILL.md)
+- [humanizer-ru](../plugins/development-agent-ecosystem/skills/humanizer-ru/SKILL.md)
 - [analyze-requirements](../plugins/development-agent-ecosystem/skills/analyze-requirements/SKILL.md)
 - [keep-task-knowledge](../plugins/development-agent-ecosystem/skills/keep-task-knowledge/SKILL.md)
 - [architecture-and-pattern-selection](../plugins/development-agent-ecosystem/skills/architecture-and-pattern-selection/SKILL.md)
@@ -61,6 +69,8 @@ Ordinary chats use [find-project-knowledge](../plugins/development-agent-ecosyst
 
 **Available skills**
 
+- [humanizer](../plugins/development-agent-ecosystem/skills/humanizer/SKILL.md)
+- [humanizer-ru](../plugins/development-agent-ecosystem/skills/humanizer-ru/SKILL.md)
 - [analyze-requirements](../plugins/development-agent-ecosystem/skills/analyze-requirements/SKILL.md)
 - [apply-engineering-principles](../plugins/development-agent-ecosystem/skills/apply-engineering-principles/SKILL.md)
 - [develop-dotnet](../plugins/development-agent-ecosystem/skills/develop-dotnet/SKILL.md)
@@ -85,6 +95,8 @@ Ordinary chats use [find-project-knowledge](../plugins/development-agent-ecosyst
 
 **Available skills**
 
+- [humanizer](../plugins/development-agent-ecosystem/skills/humanizer/SKILL.md)
+- [humanizer-ru](../plugins/development-agent-ecosystem/skills/humanizer-ru/SKILL.md)
 - [implement-approved-plan](../plugins/development-agent-ecosystem/skills/implement-approved-plan/SKILL.md)
 - [apply-engineering-principles](../plugins/development-agent-ecosystem/skills/apply-engineering-principles/SKILL.md)
 - [develop-dotnet](../plugins/development-agent-ecosystem/skills/develop-dotnet/SKILL.md)
@@ -109,6 +121,8 @@ Ordinary chats use [find-project-knowledge](../plugins/development-agent-ecosyst
 
 **Available skills**
 
+- [humanizer](../plugins/development-agent-ecosystem/skills/humanizer/SKILL.md)
+- [humanizer-ru](../plugins/development-agent-ecosystem/skills/humanizer-ru/SKILL.md)
 - [review-against-requirements](../plugins/development-agent-ecosystem/skills/review-against-requirements/SKILL.md)
 - [azure-pr-review-monitor](../plugins/development-agent-ecosystem/skills/azure-pr-review-monitor/SKILL.md)
 - [apply-engineering-principles](../plugins/development-agent-ecosystem/skills/apply-engineering-principles/SKILL.md)
@@ -134,6 +148,8 @@ Ordinary chats use [find-project-knowledge](../plugins/development-agent-ecosyst
 
 **Available skills**
 
+- [humanizer](../plugins/development-agent-ecosystem/skills/humanizer/SKILL.md)
+- [humanizer-ru](../plugins/development-agent-ecosystem/skills/humanizer-ru/SKILL.md)
 - [verify-review-findings](../plugins/development-agent-ecosystem/skills/verify-review-findings/SKILL.md)
 - [apply-engineering-principles](../plugins/development-agent-ecosystem/skills/apply-engineering-principles/SKILL.md)
 - [develop-dotnet](../plugins/development-agent-ecosystem/skills/develop-dotnet/SKILL.md)
@@ -158,6 +174,8 @@ Ordinary chats use [find-project-knowledge](../plugins/development-agent-ecosyst
 
 **Available skills**
 
+- [humanizer](../plugins/development-agent-ecosystem/skills/humanizer/SKILL.md)
+- [humanizer-ru](../plugins/development-agent-ecosystem/skills/humanizer-ru/SKILL.md)
 - [monitor-delivery-pipelines](../plugins/development-agent-ecosystem/skills/monitor-delivery-pipelines/SKILL.md)
 - [azure-pipeline-monitor](../plugins/development-agent-ecosystem/skills/azure-pipeline-monitor/SKILL.md)
 
@@ -169,4 +187,6 @@ Ordinary chats use [find-project-knowledge](../plugins/development-agent-ecosyst
 
 **Available skills**
 
+- [humanizer](../plugins/development-agent-ecosystem/skills/humanizer/SKILL.md)
+- [humanizer-ru](../plugins/development-agent-ecosystem/skills/humanizer-ru/SKILL.md)
 - [diagnose-agent-health](../plugins/development-agent-ecosystem/skills/diagnose-agent-health/SKILL.md)

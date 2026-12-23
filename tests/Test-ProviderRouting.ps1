@@ -95,10 +95,15 @@ foreach($provider in @('codex','copilot','claude')){
     if($provider -ne 'codex'){$installParameters.Preview=$true}
     $preview=& (Join-Path $root 'scripts\Install-ChatOnlyAgents.ps1') @installParameters
     $managedAssetCount=@($preview.Written).Count+@($preview.Unchanged).Count
-    # Eight agents, fifteen shared skills and five Analyst skill/reference assets.
+    # Eight agents, 17 skills, four Humanizer license/reference files and five Analyst assets.
     $calculationSkill=Join-Path $preview.DestinationRoot 'skills/numerical-calculation-safety/SKILL.md'
     $assets=@($preview.Written)+@($preview.Unchanged)
-    if($managedAssetCount -ne 28 -or $calculationSkill -notin $assets -or [bool]$preview.DashboardInstalled){throw "Chat-only preview for '$provider' is incomplete."}
+    if($managedAssetCount -ne 34 -or $calculationSkill -notin $assets -or [bool]$preview.DashboardInstalled){throw "Chat-only preview for '$provider' is incomplete."}
+    foreach($name in 'humanizer','humanizer-ru'){
+        foreach($file in 'SKILL.md','LICENSE','references/patterns.md'){
+            if((Join-Path $preview.DestinationRoot "skills/$name/$file") -notin $assets){throw "Missing $name/$file in $provider."}
+        }
+    }
     if($provider -eq 'codex'){
         $codexAgent=Get-Content -LiteralPath (Join-Path $preview.DestinationRoot 'agents\development_implementer.toml') -Raw -Encoding UTF8
         if($codexAgent -notmatch 'standalone Codex agent-only mode' -or $codexAgent -match 'standalone GitHub Copilot'){throw 'Codex chat-only agent still depends on another provider profile.'}

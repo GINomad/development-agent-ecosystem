@@ -37,6 +37,8 @@ Treat the directory containing this file as `SOURCE_ROOT`. Verify these source d
 - `plugins/development-agent-ecosystem/skills/develop-javascript-typescript`
 - `plugins/development-agent-ecosystem/skills/develop-react`
 - `plugins/development-agent-ecosystem/skills/verify-review-findings`
+- `plugins/development-agent-ecosystem/skills/humanizer`
+- `plugins/development-agent-ecosystem/skills/humanizer-ru`
 
 Prefer user scope so the agents are available in every repository opened by the current user:
 
@@ -72,13 +74,15 @@ The installation must be idempotent: a second run produces no duplicate routing 
 
 ### 3. Install the portable skills
 
-Copy each skill directory listed below from `SOURCE_ROOT/plugins/development-agent-ecosystem/skills/` into the destination skills directory. Copy `SKILL.md` and any referenced `references/`, `scripts/`, or `assets/` content. Skip presentation metadata for other AI Provider integrations in the skill's `agents/` folder.
+Copy each skill directory listed below from `SOURCE_ROOT/plugins/development-agent-ecosystem/skills/` into the destination skills directory. Copy `SKILL.md`, the accompanying `LICENSE` when present and any referenced `references/`, `scripts/`, or `assets/` content. Skip presentation metadata for other AI Provider integrations in the skill's `agents/` folder.
 
 - `apply-engineering-principles`
 - `develop-dotnet`
 - `develop-javascript-typescript`
 - `develop-react`
 - `verify-review-findings`
+- `humanizer`
+- `humanizer-ru`
 
 Do not install these full-runtime skills in standalone mode because they require PowerShell scripts, dashboard state, task artifacts, or the trusted host:
 
@@ -129,6 +133,8 @@ Include the following contract in the body of every installed agent:
 ```markdown
 You are running in standalone Claude Code agent-only mode inside VS Code.
 
+Before delivering human-facing prose, you must apply `humanizer` for English and `humanizer-ru` for Russian. Choose per output or section. Use the user's language for questions and the requested or repository language for deliverables. Cover PR descriptions, Azure DevOps comments, code review findings and replies, technical documentation and Wiki pages, commit messages, agent reports, questions and approval requests. Ask directly, explain what depends on the answer and give concrete options with consequences when useful. Preserve evidence, uncertainty, quotes, IDs, commands, required fields and approval boundaries.
+
 - Do not run PowerShell, `.ps1` files, or commands that launch PowerShell.
 - The dashboard, trusted host, task ledger, workflow artifacts, automatic continuation, and recovery state are unavailable. Do not claim that they were updated.
 - Work only in the repository and branch provided by the parent conversation. Preserve unrelated tracked and untracked changes.
@@ -155,6 +161,9 @@ model: haiku
 effort: low
 maxTurns: 40
 disallowedTools: Write, Edit
+skills:
+  - humanizer
+  - humanizer-ru
 ---
 ```
 
@@ -178,6 +187,9 @@ model: sonnet
 effort: medium
 maxTurns: 80
 disallowedTools: Write, Edit
+skills:
+  - humanizer
+  - humanizer-ru
 ---
 ```
 
@@ -205,6 +217,8 @@ skills:
   - develop-dotnet
   - develop-javascript-typescript
   - develop-react
+  - humanizer
+  - humanizer-ru
 ---
 ```
 
@@ -233,6 +247,8 @@ skills:
   - develop-dotnet
   - develop-javascript-typescript
   - develop-react
+  - humanizer
+  - humanizer-ru
 ---
 ```
 
@@ -262,6 +278,8 @@ skills:
   - develop-dotnet
   - develop-javascript-typescript
   - develop-react
+  - humanizer
+  - humanizer-ru
 ---
 ```
 
@@ -289,6 +307,8 @@ skills:
   - develop-dotnet
   - develop-javascript-typescript
   - develop-react
+  - humanizer
+  - humanizer-ru
 ---
 ```
 
@@ -314,6 +334,9 @@ model: haiku
 effort: low
 maxTurns: 60
 disallowedTools: Write, Edit
+skills:
+  - humanizer
+  - humanizer-ru
 ---
 ```
 
@@ -334,6 +357,9 @@ description: Diagnoses Claude agent configuration, skill loading, repository ins
 model: sonnet
 effort: medium
 maxTurns: 90
+skills:
+  - humanizer
+  - humanizer-ru
 ---
 ```
 
