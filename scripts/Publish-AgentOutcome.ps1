@@ -81,10 +81,14 @@ if ($AgentId -eq 'knowledge_keeper' -and -not $isPartialKnowledgePublication) {
                 [string]$_.sourceType -eq 'user-comment'
             }) | Select-Object -Last 1
             $hasExplicitPipelineProhibition = $terminalRoute -and [string]$terminalRoute.rationale -match '(?i)explicitly.*prohibit.*pipeline'
+            $legacyManualClosure = $manualClosure -and -not $terminalRoute -and
+                [string]$task.closure.requestedBy -eq 'user' -and
+                (Test-Path -LiteralPath (Join-Path $taskRoot 'task-closure.json') -PathType Leaf)
             # A persisted manual closure is itself the user's explicit authority
-            # to retain truthful residual delivery evidence.  Do not require its
-            # route to invent a separate claim that pipeline execution was banned.
-            $authorizedNoRunEndpoint = $terminalRoute -and ($manualClosure -or $hasExplicitPipelineProhibition)
+            # to retain truthful residual delivery evidence. New closures have a
+            # durable knowledge-only route; this narrowly preserves existing
+            # explicit pending closures created before that route existed.
+            $authorizedNoRunEndpoint = ($terminalRoute -and ($manualClosure -or $hasExplicitPipelineProhibition)) -or $legacyManualClosure
         }
         if ([string]$pipelineResult.overallResult -ne 'succeeded' -and -not $authorizedNoRunEndpoint) { throw "Knowledge Keeper cannot complete the task while the latest exact-SHA pipeline result is '$([string]$pipelineResult.overallResult)'." }
     }

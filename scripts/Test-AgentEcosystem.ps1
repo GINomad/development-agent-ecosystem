@@ -848,10 +848,10 @@ $manualClosureProductTargetRejected = $false
 try {
     & (Join-Path $root 'scripts\Test-WorkflowDispatchContract.ps1') -TaskId $manualClosureTaskId -TargetAgentId developer -ConfigPath $routingConfigPath | Out-Null
 }
-catch { $manualClosureProductTargetRejected = $_.Exception.Message -eq "Target agent 'developer' is outside execution mode 'ecosystem-repair'." }
+catch { $manualClosureProductTargetRejected = $_.Exception.Message -match "^Target agent 'developer' is outside execution mode '" }
 $manualClosureContinuation = & (Join-Path $root 'scripts\Continue-AgentChain.ps1') -TaskId $manualClosureTaskId -CompletedAgentId health_check -PrepareOnly -ConfigPath $routingConfigPath
 $manualClosureTaskAfter = Get-Content -LiteralPath $manualClosureTask.TaskPath -Raw -Encoding UTF8 | ConvertFrom-Json
-if ([string]$manualClosureRepairRoute.Routing.executionMode -ne 'ecosystem-repair' -or [string]$manualClosureRequest.TargetAgentId -ne 'knowledge_keeper' -or -not [bool]$manualClosureDispatch.ManualClosureOverride -or [string]$manualClosureContinuation.NextAgentId -ne 'knowledge_keeper' -or -not $manualClosureProductTargetRejected) { throw 'Manual closure did not override the prior single-role repair route only for final Knowledge Keeper publication.' }
+if ([string]$manualClosureRepairRoute.Routing.executionMode -ne 'ecosystem-repair' -or [string]$manualClosureRequest.TargetAgentId -ne 'knowledge_keeper' -or [string]$manualClosureRequest.Routing.executionMode -ne 'knowledge-only' -or @($manualClosureRequest.Routing.agentSequence).Count -ne 1 -or [string]$manualClosureRequest.Routing.agentSequence[0] -ne 'knowledge_keeper' -or -not [bool]$manualClosureDispatch.ManualClosureOverride -or [string]$manualClosureContinuation.NextAgentId -ne 'knowledge_keeper' -or -not $manualClosureProductTargetRejected) { throw 'Manual closure did not persist and dispatch the Knowledge Keeper-only final-publication route.' }
 if (@('requirements_analyst','developer','reviewer','review_verifier','pipeline_monitor') | Where-Object { [string]$manualClosureTaskAfter.agentStatuses.$_.status -ne 'skipped' }) { throw 'Manual ecosystem-repair closure made an excluded product-delivery role eligible.' }
 Add-Check -Name 'manual-closure-knowledge-dispatch' -Detail 'A persisted manual closure dispatches only Knowledge Keeper after an ecosystem-repair route while product delivery agents remain excluded'
 
@@ -901,17 +901,27 @@ $openPartialKnowledgeBaselineKnowledge = Get-Content -LiteralPath (Join-Path $lo
 $openPartialKnowledgeBaselineRouting = Get-Content -LiteralPath (Join-Path $localPocTask.TaskRoot 'workflow-routing.jsonl') -Raw -Encoding UTF8
 # Regression: an explicit manual closure may retain a truthful no-CI residual
 # without having to claim that the user prohibited pipeline execution.
-& (Join-Path $root 'scripts\Request-TaskClosure.ps1') -TaskId $localPocTaskId -Kind manual -Reason 'User explicitly requested manual closure; the local POC has no configured cloud CI.' -ConfigPath $routingConfigPath | Out-Null
-$noRunEndpointRoute = [ordered]@{ routingId=[guid]::NewGuid().ToString('N'); taskId=$localPocTaskId; sourceEventId=[guid]::NewGuid().ToString('N'); sourceType='user-comment'; inputKind='workflow-comment'; targets=@('knowledge_keeper'); rationale='User explicitly requested manual closure with the pushed branch endpoint; no configured cloud CI exists and the residual remains documented.'; confidence='high'; requiresUserInput=$false; executionMode='knowledge-only'; agentSequence=@('knowledge_keeper'); codeChangesAllowed=$false; continueAutomatically=$false; routedEventIds=@(); preservedDirectTarget=$false; createdAtUtc=[DateTime]::UtcNow.ToString('o') }
+$noRunClosure = & (Join-Path $root 'scripts\Request-TaskClosure.ps1') -TaskId $localPocTaskId -Kind manual -Reason 'User explicitly requested manual closure; the local POC has no configured cloud CI.' -ConfigPath $routingConfigPath
 $noRunPipeline = [ordered]@{ taskId=$localPocTaskId; branch='synthetic'; commit='synthetic'; queuedDefinitionIds=@(); runs=@(); overallResult='no-run' }
-[IO.File]::AppendAllText((Join-Path $localPocTask.TaskRoot 'workflow-routing.jsonl'), (($noRunEndpointRoute | ConvertTo-Json -Depth 12 -Compress) + [Environment]::NewLine), (New-Object Text.UTF8Encoding($false)))
+foreach ($nonTerminalPipelineResult in @('failed','in-progress')) {
+    $nonTerminalPipeline = [ordered]@{ taskId=$localPocTaskId; branch='synthetic'; commit='synthetic'; queuedDefinitionIds=@(); runs=@([ordered]@{ id=1; result=$nonTerminalPipelineResult }); overallResult=$nonTerminalPipelineResult }
+    Write-Utf8NoBom -Path (Join-Path $localPocTask.TaskRoot 'pipeline-result.json') -Content (($nonTerminalPipeline | ConvertTo-Json -Depth 12) + [Environment]::NewLine)
+    $nonTerminalPublicationRejected = $false
+    try {
+        & (Join-Path $root 'scripts\Publish-AgentOutcome.ps1') -TaskId $localPocTaskId -AgentId knowledge_keeper -Summary "Synthetic $nonTerminalPipelineResult pipeline publication must be rejected." -ConfigPath $routingConfigPath | Out-Null
+    }
+    catch {
+        if ($_.Exception.Message -match "latest exact-SHA pipeline result is '$nonTerminalPipelineResult'") { $nonTerminalPublicationRejected = $true } else { throw }
+    }
+    if (-not $nonTerminalPublicationRejected) { throw "Manual closure accepted an unrelated $nonTerminalPipelineResult pipeline result." }
+}
 $laterRecoveryRoute = [ordered]@{ routingId=[guid]::NewGuid().ToString('N'); taskId=$localPocTaskId; sourceEventId=[guid]::NewGuid().ToString('N'); sourceType='health-recovery'; inputKind='recovery'; targets=@('knowledge_keeper'); rationale='A later recovery route resumes the failed publisher without changing the user delivery decision.'; confidence='high'; requiresUserInput=$false; executionMode='targeted-recovery'; agentSequence=@('knowledge_keeper'); codeChangesAllowed=$false; continueAutomatically=$true; routedEventIds=@(); preservedDirectTarget=$true; createdAtUtc=[DateTime]::UtcNow.AddSeconds(1).ToString('o') }
 [IO.File]::AppendAllText((Join-Path $localPocTask.TaskRoot 'workflow-routing.jsonl'), (($laterRecoveryRoute | ConvertTo-Json -Depth 12 -Compress) + [Environment]::NewLine), (New-Object Text.UTF8Encoding($false)))
 Write-Utf8NoBom -Path (Join-Path $localPocTask.TaskRoot 'pipeline-result.json') -Content (($noRunPipeline | ConvertTo-Json -Depth 12) + [Environment]::NewLine)
 $localPocPublication = & (Join-Path $root 'scripts\Publish-AgentOutcome.ps1') -TaskId $localPocTaskId -AgentId knowledge_keeper -Summary 'Synthetic local POC final publication completed.' -ConfigPath $routingConfigPath
 $publishedLocalPocTask = Get-Content -LiteralPath $localPocTask.TaskPath -Raw -Encoding UTF8 | ConvertFrom-Json
-if ([string]$localPocRoute.Routing.executionMode -ne 'local-poc-delivery' -or [string]$publishedLocalPocTask.agentStatuses.pipeline_monitor.status -ne 'skipped' -or [string]$localPocPublication.AgentId -ne 'knowledge_keeper' -or [string]$publishedLocalPocTask.agentStatuses.knowledge_keeper.status -ne 'completed' -or [string]$laterRecoveryRoute.executionMode -ne 'targeted-recovery') { throw 'Local POC final publication did not retain the explicit manual no-run endpoint after a later recovery route.' }
-Add-Check -Name 'execution-mode-aware-final-publication' -Detail 'Knowledge Keeper final publication accepts a persisted manual closure with truthful no-run evidence even when a later recovery route follows it'
+if ([string]$localPocRoute.Routing.executionMode -ne 'local-poc-delivery' -or [string]$noRunClosure.Routing.executionMode -ne 'knowledge-only' -or @($noRunClosure.Routing.agentSequence).Count -ne 1 -or [string]$noRunClosure.Routing.agentSequence[0] -ne 'knowledge_keeper' -or [string]$publishedLocalPocTask.agentStatuses.pipeline_monitor.status -ne 'skipped' -or [string]$localPocPublication.AgentId -ne 'knowledge_keeper' -or [string]$publishedLocalPocTask.agentStatuses.knowledge_keeper.status -ne 'completed' -or [string]$laterRecoveryRoute.executionMode -ne 'targeted-recovery') { throw 'The unmodified manual-closure flow did not retain its Knowledge Keeper-only no-run endpoint after a later recovery route.' }
+Add-Check -Name 'execution-mode-aware-final-publication' -Detail 'The unmodified manual-closure flow persists a Knowledge Keeper-only endpoint, accepts truthful no-run evidence after a later recovery route, and rejects failed or in-progress pipeline results'
 $finalPublicationScript = Join-Path $root 'scripts\Test-FinalKnowledgePublication.ps1'
 $localPocTaskStatePath = $localPocTask.TaskPath
 $localPocSummaryPath = Join-Path $localPocTask.TaskRoot 'task-summary.json'

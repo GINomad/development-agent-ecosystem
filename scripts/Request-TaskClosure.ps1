@@ -64,6 +64,13 @@ $instruction = if ($Kind -eq 'manual') {
 else {
     "The task pull request completed. Reason: $($closure.reason). Validate the persisted terminal pipeline and PR evidence, then route only the final evidence-backed knowledge publication and task-summary.json work to Knowledge Keeper."
 }
-& (Join-Path $PSScriptRoot 'Add-TaskComment.ps1') -TaskId $TaskId -Text $instruction -Author $(if ($Kind -eq 'manual') { 'user' } else { 'pipeline_monitor' }) -TargetAgentId $targetAgentId -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
+$closureComment = & (Join-Path $PSScriptRoot 'Add-TaskComment.ps1') -TaskId $TaskId -Text $instruction -Author $(if ($Kind -eq 'manual') { 'user' } else { 'pipeline_monitor' }) -TargetAgentId $targetAgentId -ConfigPath $ConfigPath -CodexHome $CodexHome
+if ($Kind -eq 'manual') {
+    # Final publication accepts a truthful no-run result only when its narrow
+    # Knowledge Keeper endpoint is durably authorized.  Persist that endpoint
+    # as part of the real manual-closure flow; callers must not manufacture a
+    # routing-ledger record after requesting closure.
+    $manualClosureRoute = & (Join-Path $PSScriptRoot 'Set-WorkflowInputRoute.ps1') -TaskId $TaskId -SourceEventId ([string]$closureComment.CommentId) -TargetAgentIds knowledge_keeper -ExecutionMode knowledge-only -Rationale 'The user explicitly requested manual closure; only evidence-backed knowledge and residual delivery limits may be published.' -Confidence high -ConfigPath $ConfigPath -CodexHome $CodexHome
+}
 
-[pscustomobject]@{ TaskId=$TaskId; Status=if ($Kind -eq 'manual') { 'knowledge-update-pending' } else { 'orchestration-pending' }; Kind=$Kind; Reason=$closure.reason; TargetAgentId=$targetAgentId; ClosurePath=$closurePath }
+[pscustomobject]@{ TaskId=$TaskId; Status=if ($Kind -eq 'manual') { 'knowledge-update-pending' } else { 'orchestration-pending' }; Kind=$Kind; Reason=$closure.reason; TargetAgentId=$targetAgentId; ClosurePath=$closurePath; Routing=if ($Kind -eq 'manual') { $manualClosureRoute.Routing } else { $null } }
