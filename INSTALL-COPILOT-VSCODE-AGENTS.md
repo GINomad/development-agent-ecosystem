@@ -45,6 +45,8 @@ Treat the directory containing this document as `SOURCE_ROOT`. Read the source f
 - `.github/skills/testing-and-observability/SKILL.md`
 - `.github/skills/numerical-calculation-safety/SKILL.md`
 - `.github/skills/verify-review-findings/SKILL.md`
+- `.github/skills/humanizer/SKILL.md` with its `LICENSE` and `references/patterns.md`
+- `.github/skills/humanizer-ru/SKILL.md` with its `LICENSE` and `references/patterns.md`
 - `.github/copilot-instructions.md` (managed routing block)
 
 Prefer user scope on the host running the selected Copilot session:

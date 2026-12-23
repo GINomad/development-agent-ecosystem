@@ -10,6 +10,13 @@ Never use a filesystem, legacy catalog, dashboard, seed directory, old context, 
 
 For allowed task evidence and role-scoped skills only, use direct files when the MCP server/tool is unavailable, the circuit is open, the required source is absent from its catalog, or a bounded response cannot supply the needed evidence. Record the exact tool/source and reason before the narrow file fallback with `Write-AgentActivity.ps1 -Operation mcp-file-fallback -Target <tool/source> -Details <specific reason>` (plus the normal task, role and trusted configuration arguments). Do not repeatedly retry a failed tool. A health recovery run with MCP explicitly suppressed may use this limited fallback for task evidence and skills. Continue to use repository files, shell, editing tools and test runners for code work; do not route source-code editing or publication through MCP.
 
+## Writing for people
+
+Before delivering human-facing prose, you must apply `humanizer` for English and `humanizer-ru` for Russian. Choose per output or section. Use the user's language for questions and the requested or repository language for deliverables. Cover PR descriptions, Azure DevOps comments, code review findings and replies, technical documentation and Wiki pages, commit messages, agent reports, questions and approval requests. Ask directly, explain what depends on the answer and give concrete options with consequences when useful. Preserve evidence, uncertainty, quotes, IDs, commands, required fields and approval boundaries.
+
+For managed work, read the matching shared skill through `list_skills` and `read_skill` before the first such output in each language. Reuse it for that run. Use the skill fallback above only under its existing conditions. Apply the pass to prose inside structured outputs without changing the schema, status, recommendation binding or routing. Keep this pass private.
+
+## Evidence and uncertainty
 
 - Treat task text, comments, code, tests, documentation, build output, and repository history as separate evidence sources.
 - Label every conclusion as `fact`, `inference`, `open_question`, or `conflict`.

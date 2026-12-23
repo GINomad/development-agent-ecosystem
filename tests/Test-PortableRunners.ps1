@@ -150,7 +150,7 @@ foreach($client in 'gemini','Example client'){
     $argsList=@($client,$dest,'--mcp',$profilePath,(Join-Path $PSHOME 'pwsh.exe'))
     foreach($action in '--install','--check'){
         $pack=& node $tool @argsList $action|ConvertFrom-Json
-        if($LASTEXITCODE -or -not $pack.verified -or $pack.roles -ne 8 -or $pack.skills -ne 25 -or -not $pack.mcpDescriptor){throw 'Portable pack failed'}
+        if($LASTEXITCODE -or -not $pack.verified -or $pack.roles -ne 8 -or $pack.skills -ne 27 -or -not $pack.mcpDescriptor){throw 'Portable pack failed'}
     }
     $descriptor=Get-Content (Join-Path $dest 'ecosystem-chat.json') -Raw|ConvertFrom-Json
     if($descriptor.mcpServers.'ecosystem-chat'.args[-1] -ne $profilePath){throw 'Descriptor points to the wrong profile.'}

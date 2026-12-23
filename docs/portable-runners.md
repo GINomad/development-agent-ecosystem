@@ -31,7 +31,7 @@ node scripts/Install-PortableAgent.cjs "My assistant" ./my-assistant --install
 node scripts/Install-PortableAgent.cjs "My assistant" ./my-assistant --check
 ```
 
-Import the guide named in `manifest.json` and the desired skills through the client's supported settings. Claude receives `CLAUDE.md`, Gemini receives `GEMINI.md` and other clients receive `AGENTS.md`. Where the host uses another convention, ask where it reads instructions and merge the guide there with consent. The eight conversational roles and 25 shared skills come from the release inventory. Script-backed skills still need their host dependencies. Wiki Curator is a separate scheduled role. Existing differing files stop the copy. For updates use a fresh destination and compare the old pack first.
+Import the guide named in `manifest.json` and the desired skills through the client's supported settings. Claude receives `CLAUDE.md`, Gemini receives `GEMINI.md` and other clients receive `AGENTS.md`. Where the host uses another convention, ask where it reads instructions and merge the guide there with consent. The eight conversational roles and 27 shared skills come from the release inventory. Script-backed skills still need their host dependencies. Wiki Curator is a separate scheduled role. Existing differing files stop the copy. For updates use a fresh destination and compare the old pack first.
 
 Without a terminal, use the Markdown files in the release through the client's import feature. Verify actual discovery in a new chat. A client with no local file, command or MCP access needs a separate host for automation.
 

@@ -1,6 +1,6 @@
 # Development Agent Ecosystem
 
-Browse [role prompts and shared skills](docs/roles-and-skills.md) or jump to the [Developer’s 15 skills and 4 prompts](docs/roles-and-skills.md#developer).
+Browse [role prompts and shared skills](docs/roles-and-skills.md) or jump to the [Developer’s 17 skills and 4 prompts](docs/roles-and-skills.md#developer).
 
 Use the [guided installer](SETUP_WITH_LLM.md) to choose Obsidian or local Markdown folders, configure [CI/CD and assigned reviews](docs/monitor-adapters.md), and check the first project. In a connected chat, paste a task URL or describe a problem. Choose to work in the conversation or start a managed workflow. Say “always use this chat” or “always use the ecosystem” to save your preference.
 

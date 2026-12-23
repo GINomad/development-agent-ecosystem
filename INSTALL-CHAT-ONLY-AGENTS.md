@@ -6,7 +6,7 @@ Start with [the first-project tour](docs/getting-started.md) if you need help ch
 
 ## Any client with Markdown support
 
-Use the [portable pack](docs/portable-runners.md) for a dedicated client folder with eight role guides and 25 shared skills. Import the guide using the client’s supported settings and verify discovery in a new conversation. The native installers below use their own destination layouts and a smaller engineering skill set.
+Use the [portable pack](docs/portable-runners.md) for a dedicated client folder with eight role guides and 27 shared skills. Import the guide using the client’s supported settings and verify discovery in a new conversation. The native installers below use their own destination layouts and a smaller engineering skill set.
 
 ## Gemini CLI
 
