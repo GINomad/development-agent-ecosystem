@@ -1,0 +1,4 @@
+interface:
+  display_name: "Humanizer (English)"
+  short_description: "Write clear English for software teams"
+  default_prompt: "Use $humanizer to clarify this PR description and its open question."

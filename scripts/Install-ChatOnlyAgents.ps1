@@ -46,7 +46,7 @@ function Copy-ManagedTree([string]$Source,[string]$Destination){
     }
 }
 
-$portableSkills=@('apply-engineering-principles','develop-dotnet','develop-javascript-typescript','develop-react','verify-review-findings','architecture-and-pattern-selection','design-patterns','develop-angular','api-and-interface-design','domain-modeling','architecture-decision-records','data-access-and-database-design','messaging-and-reliability','testing-and-observability','numerical-calculation-safety')
+$portableSkills=@('apply-engineering-principles','develop-dotnet','develop-javascript-typescript','develop-react','verify-review-findings','architecture-and-pattern-selection','design-patterns','develop-angular','api-and-interface-design','domain-modeling','architecture-decision-records','data-access-and-database-design','messaging-and-reliability','testing-and-observability','numerical-calculation-safety','humanizer','humanizer-ru')
 switch($Provider){
     'codex'{
         $agentRoot=Join-Path $DestinationRoot 'agents'

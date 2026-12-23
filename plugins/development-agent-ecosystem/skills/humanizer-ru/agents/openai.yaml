@@ -1,0 +1,4 @@
+interface:
+  display_name: "Humanizer (Русский)"
+  short_description: "Понятные тексты и вопросы на русском языке"
+  default_prompt: "Примени $humanizer-ru к отчёту и вопросу для заказчика."
