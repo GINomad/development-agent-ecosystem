@@ -135,8 +135,8 @@ h4 { margin: 22px 0 10px; font-size: .82rem; text-transform: uppercase; color: #
 .agent-state small { color: var(--muted); font-size: .65rem; }
 .status-running { border-color: rgba(18, 102, 83, .58); color: var(--accent); }
 .status-queued { border-color: rgba(40, 93, 137, .55); color: #285d89; }
-.status-completed { border-color: rgba(40, 93, 137, .55); color: #285d89; }
-.status-waiting, .status-waiting-for-input, .status-held, .status-review-pending { border-color: rgba(135, 90, 18, .58); color: var(--warning); }
+.status-completed, .status-closed, .status-waiting-for-merge { border-color: rgba(40, 93, 137, .55); color: #285d89; }
+.status-waiting, .status-waiting-for-input, .status-waiting-for-author, .status-held, .status-review-pending { border-color: rgba(135, 90, 18, .58); color: var(--warning); }
 .status-failed, .status-interrupted { border-color: rgba(176, 51, 70, .6); color: #b03346; }
 .comment-panel { margin-top: 18px; border: 1px solid rgba(18, 102, 83, .22); border-radius: 12px; background: rgba(18, 102, 83, .035); overflow: hidden; }
 .comment-panel > summary { position: relative; list-style: none; padding: 14px 42px 14px 14px; color: #172c31; font-size: .84rem; font-weight: 650; cursor: pointer; }
