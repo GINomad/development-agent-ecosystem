@@ -19,6 +19,30 @@ function ConvertTo-PullRequestList {
     return @($Value)
 }
 
+function Test-UnfinalizedDelivery($Task, $TaskRoot, $RepositoryId) {
+    # A completed run is eligible only when delivery finished and final
+    # publication is still outstanding. Never infer authority from a UI badge.
+    if (-not $Task.PSObject.Properties['currentStage'] -or $Task.currentStage -notin @('completed','awaiting_pull_request') -or
+        ($Task.PSObject.Properties['closure'] -and $Task.closure) -or
+        ($Task.PSObject.Properties['workflowProcessId'] -and $Task.workflowProcessId) -or
+        -not $Task.PSObject.Properties['repositoryIds'] -or $RepositoryId -notin @($Task.repositoryIds) -or
+        -not $Task.PSObject.Properties['agentStatuses'] -or -not $Task.agentStatuses) { return $false }
+    $agents = $Task.agentStatuses
+    if (@($agents.PSObject.Properties | Where-Object { $_.Value.status -eq 'running' }).Count) { return $false }
+    foreach ($id in 'requirements_analyst','developer','reviewer','review_verifier') {
+        if (-not $agents.PSObject.Properties[$id] -or $agents.$id.status -notin @('completed','skipped')) { return $false }
+    }
+    if (-not $agents.PSObject.Properties['pipeline_monitor'] -or $agents.pipeline_monitor.status -ne 'completed' -or
+        -not $agents.PSObject.Properties['knowledge_keeper'] -or $agents.knowledge_keeper.status -notin @('pending','completed')) { return $false }
+    # Partial curation also marks the keeper completed, but produces no final summary.
+    $summary = Join-Path $TaskRoot 'task-summary.json'
+    if (Test-Path -LiteralPath $summary -PathType Leaf) {
+        if (-not $Task.PSObject.Properties['reopenedAtUtc'] -or -not $Task.reopenedAtUtc -or
+            (Get-Item -LiteralPath $summary).LastWriteTimeUtc -ge ([datetime]$Task.reopenedAtUtc).ToUniversalTime()) { return $false }
+    }
+    return $true
+}
+
 $config = Get-EcosystemConfig -ConfigPath $ConfigPath -CodexHome $CodexHome
 if (-not [bool]$config.pipeline.pullRequests.enabled) { return [pscustomobject]@{ Status='disabled'; TaskId=$TaskId } }
 $repository = @($config.repositories | Where-Object { [string]$_.id -eq $RepositoryId -and [bool]$_.enabled }) | Select-Object -First 1
@@ -27,7 +51,9 @@ $taskRoot = Join-Path (Get-EcosystemStateRoot -Config $config -CodexHome $CodexH
 $taskPath = Join-Path $taskRoot 'task.json'
 $task = Read-TaskStateWithRetry -Path $taskPath -MissingMessage "Task '$TaskId' was not found."
 if ($task.PSObject.Properties['closure'] -and [string]$task.closure.status -in @('knowledge-update-pending','completed')) { return [pscustomobject]@{ Status=[string]$task.closure.status; TaskId=$TaskId } }
-if ([string]$task.status -in @('waiting_for_input','held','review_pending','failed','completed')) {
+$finishedRun = $task.status -eq 'completed'
+if ($task.status -in @('waiting_for_input','held','review_pending','failed') -or
+    ($finishedRun -and -not (Test-UnfinalizedDelivery $task $taskRoot $RepositoryId))) {
     return [pscustomobject]@{ Status='task-gated'; TaskId=$TaskId; Gate=[string]$task.status }
 }
 
@@ -35,6 +61,11 @@ $deliveryPath = Join-Path $taskRoot 'delivery-result.json'
 $pipelinePath = Join-Path $taskRoot 'pipeline-result.json'
 $delivery = if (Test-Path -LiteralPath $deliveryPath -PathType Leaf) { Get-Content -LiteralPath $deliveryPath -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
 $pipeline = if (Test-Path -LiteralPath $pipelinePath -PathType Leaf) { Get-Content -LiteralPath $pipelinePath -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
+if ($finishedRun -and (-not $pipeline -or -not $delivery -or $delivery.commit -notmatch '^[a-f0-9]{40}$' -or
+    ($delivery.PSObject.Properties['taskId'] -and $delivery.taskId -ne $TaskId) -or
+    ($pipeline.PSObject.Properties['taskId'] -and $pipeline.taskId -ne $TaskId))) {
+    return [pscustomobject]@{ Status='stale-exact-sha'; TaskId=$TaskId }
+}
 $ledgerPath = Join-Path $taskRoot 'task-ledger.jsonl'
 $ledgerEvents = if (Test-Path -LiteralPath $ledgerPath -PathType Leaf) { @(Get-Content -LiteralPath $ledgerPath -Encoding UTF8 | Where-Object { $_ } | ForEach-Object { try { $_ | ConvertFrom-Json } catch { } }) } else { @() }
 $revisionStartUtc = if ($task.PSObject.Properties['reopenedAtUtc'] -and $task.reopenedAtUtc) { [DateTime]::Parse([string]$task.reopenedAtUtc).ToUniversalTime() } else { [DateTime]::MinValue }
@@ -57,12 +88,11 @@ if ($latestDeveloperOutcome.Count) {
         }
     }
 }
-# Only the active monitor can initiate a wait. The scheduled job can only
-# refresh a wait that is already persisted. Keep explicit initial sync support.
+# Do not let a retained pipeline from an earlier delivery displace active work.
 $waiting = $task.status -eq 'interrupted' -and $task.currentStage -eq 'awaiting_pull_request'
 $monitor = $DoNotStartKnowledgeUpdate -and $task.status -eq 'running' -and $task.agentStatuses.pipeline_monitor.status -eq 'running' -and
     -not @($task.agentStatuses.PSObject.Properties | Where-Object { $_.Name -ne 'pipeline_monitor' -and $_.Value.status -eq 'running' }).Count
-if (-not ($waiting -or $monitor -or ($DoNotStartKnowledgeUpdate -and $task.status -eq 'created'))) {
+if (-not ($waiting -or $finishedRun -or $monitor -or ($DoNotStartKnowledgeUpdate -and $task.status -eq 'created'))) {
     return [pscustomobject]@{ Status='task-gated'; TaskId=$TaskId; Gate=[string]$task.status }
 }
 if ($pipeline -and $delivery -and ($pipeline.overallResult -ne 'succeeded' -or $pipeline.commit -ne $delivery.commit -or
@@ -110,7 +140,7 @@ else {
     $previous = $ErrorActionPreference
     try {
         $ErrorActionPreference = 'Continue'
-        $json = @(& $azPath repos pr list --organization ([string]$repository.organizationUrl) --project ([string]$repository.project) --repository ([string]$repository.repository) --source-branch $sourceRef --status all --top 25 --output json 2>&1 | ForEach-Object { [string]$_ })
+        $json = @(& $azPath repos pr list --organization ([string]$repository.organizationUrl) --project ([string]$repository.project) --repository ([string]$repository.repository) --source-branch $sourceRef --status all --top 25 --only-show-errors --output json 2>&1 | ForEach-Object { [string]$_ })
         $exitCode = [int]$LASTEXITCODE
     }
     finally { $ErrorActionPreference = $previous }
@@ -120,13 +150,34 @@ else {
 }
 $matching = @($pullRequests | Where-Object {
     $sourceProperty = $_.PSObject.Properties['sourceRefName']
-    $sourceProperty -and [string]$sourceProperty.Value -eq $sourceRef
+    $sourceProperty -and [string]$sourceProperty.Value -ceq $sourceRef
 } | Sort-Object {
     $creationProperty = $_.PSObject.Properties['creationDate']
     if ($creationProperty -and $creationProperty.Value) { [datetime]::Parse([string]$creationProperty.Value) } else { [datetime]::MinValue }
 } -Descending)
 $pr = $matching | Select-Object -First 1
 $status = if ($pr) { ([string]$pr.status).ToLowerInvariant() } else { 'not-created' }
+if ($pr -and $repository.provider -eq 'azure-devops' -and $pipeline -and $delivery) {
+    # Branch names can be reused. Do not select an older merged PR when the
+    # newest PR for this branch points at a different source commit.
+    $sourceCommit = if ($pr.PSObject.Properties['lastMergeSourceCommit'] -and $pr.lastMergeSourceCommit) { [string]$pr.lastMergeSourceCommit.commitId }
+    if (($sourceCommit -and $sourceCommit -ne $delivery.commit) -or
+        ($status -in $config.pipeline.pullRequests.completedStatuses -and -not $sourceCommit)) {
+        return [pscustomobject]@{ Status='stale-exact-sha'; TaskId=$TaskId }
+    }
+}
+if ($finishedRun) {
+    # Restore the normal wait once, even if the first poll already found a
+    # merge. The normal closure and abandoned-PR paths retain all their guards.
+    $transition = & (Join-Path $PSScriptRoot 'Set-AgentTaskStatus.ps1') -ExpectedTaskState $task -TaskId $TaskId -Status interrupted -Stage awaiting_pull_request -Message 'Delivery succeeded. Restored PR monitoring before final knowledge publication.' -ClearProcessId -ConfigPath $ConfigPath -CodexHome $CodexHome
+    if ($transition.Status -eq 'task-changed') { return $transition }
+    $task = Read-TaskStateWithRetry -Path $taskPath
+    if ($task.status -ne 'interrupted' -or $task.currentStage -ne 'awaiting_pull_request' -or
+        [datetimeoffset]$task.updatedAtUtc -ne [datetimeoffset]$transition.UpdatedAtUtc) {
+        return [pscustomobject]@{ Status='task-changed'; TaskId=$TaskId }
+    }
+    $waiting = $true
+}
 $result = [ordered]@{
     taskId=$TaskId; repositoryId=$RepositoryId; branch=$branch; sourceRefName=$sourceRef; status=$status
     pullRequestId=if ($pr) { [int]$pr.pullRequestId } else { $null }

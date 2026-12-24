@@ -14,11 +14,14 @@ $lockPath = Join-Path $stateRoot 'pr-lifecycle-sync.lock'
 try { $lock = [IO.File]::Open($lockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
 catch { return [pscustomobject]@{ Status='busy'; Message='Another PR lifecycle sync is already running.' } }
 try {
-    $tasks = & (Join-Path $PSScriptRoot 'Get-AgentTasks.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome
+    # A run can finish with the PR gate still open. Enumerate snapshots only.
+    # The per-task sync rechecks the persisted state before any transition.
+    $tasks = & (Join-Path $PSScriptRoot 'Get-AgentTasks.ps1') -Summary -IncludeCompleted -ConfigPath $ConfigPath -CodexHome $CodexHome
     $entries = [Collections.Generic.List[object]]::new()
     foreach ($task in @($tasks.Tasks)) {
-        # A prior successful pipeline is retained during rework and is not a PR gate.
-        if ($task.status -ne 'interrupted' -or $task.currentStage -ne 'awaiting_pull_request') { continue }
+        $waiting = $task.status -eq 'interrupted' -and $task.currentStage -eq 'awaiting_pull_request'
+        $finishedRun = $task.status -eq 'completed' -and $task.currentStage -in @('completed','awaiting_pull_request')
+        if (-not ($waiting -or $finishedRun) -or $task.scheduler.lease) { continue }
         $taskRoot = Join-Path $stateRoot "tasks\$([string]$task.taskId)"
         $pipelinePath = Join-Path $taskRoot 'pipeline-result.json'
         $deliveryPath = Join-Path $taskRoot 'delivery-result.json'
