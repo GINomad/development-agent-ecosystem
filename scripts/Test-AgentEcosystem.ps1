@@ -1962,6 +1962,8 @@ $staleRevisionSync = & (Join-Path $root 'scripts\Sync-TaskPullRequestStatus.ps1'
 $reopenedLifecycleTask = Get-Content -LiteralPath $lifecycleTask.TaskPath -Raw -Encoding UTF8 | ConvertFrom-Json
 if ([string]$staleRevisionSync.Status -ne 'awaiting-current-revision-delivery' -or $reopenedLifecycleTask.PSObject.Properties['closure']) { throw 'PR sync reused a prior-revision delivery or completed PR before the reopened revision published a Developer outcome.' }
 Add-Check -Name 'reopened-pr-revision-boundary' -Detail 'A reopened task ignores prior-revision delivery and PR completion until the current revision publishes a Developer outcome'
+& (Join-Path $root 'tests/Test-CompletedRunPullRequests.ps1') -OutputRoot (Join-Path $OutputRoot 'pr-sync') | Out-Null
+Add-Check -Name 'completed-run-pr-sync' -Detail 'Scheduled polling recovers unfinalized deliveries and routes a matching merge through Orchestrator to Knowledge Keeper once.'
 
 $deliveryFixtureId = [guid]::NewGuid().ToString('N')
 $deliveryTestRoot = Join-Path $OutputRoot "reviewed-branch-delivery-$deliveryFixtureId"
