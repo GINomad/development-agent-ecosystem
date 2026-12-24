@@ -102,6 +102,90 @@ function Read-JsonBody {
     return $Utf8.GetString($bytes) | ConvertFrom-Json
 }
 
+# The listener owns the job table. Only the worker changes queued to running.
+# One worker also serializes the manager's read/modify/write of published-comments.json.
+function Get-PublicationKey($Metadata, [string]$FindingId) {
+    $repository = if ($Metadata.repositoryConfigId) { $Metadata.repositoryConfigId } else { $Metadata.repository }
+    return (ConvertTo-Json -Compress -InputObject @([string]$Metadata.provider, [string]$repository,
+        [string]$Metadata.pullRequestId, [string]$Metadata.sourceCommit, $FindingId))
+}
+
+function Complete-Publications {
+    foreach ($key in @($publications.Keys)) {
+        $job = $publications[$key]
+        if ($job.worker -and $job.handle.IsCompleted) {
+            try {
+                $null = $job.worker.EndInvoke($job.handle)
+                if ($job.worker.HadErrors) { throw 'Publication failed.' }
+                $job.status.state = 'published'
+            }
+            catch {
+                # Provider errors can contain CLI arguments and private response data.
+                $job.status.state = 'failed'
+            }
+            finally {
+                $job.worker.Dispose()
+                $job.worker = $null
+                $job.handle = $null
+                $job.finished = [datetime]::UtcNow
+            }
+        }
+        if ($job.finished -and $job.finished -lt [datetime]::UtcNow.AddMinutes(-30)) {
+            $publications.Remove($key)
+        }
+    }
+}
+
+function Get-PublicationStates($Metadata) {
+    $states = @{}
+    foreach ($finding in $Metadata.findings) {
+        $key = Get-PublicationKey $Metadata $finding.FindingId
+        if ($publications.ContainsKey($key)) {
+            $states[$finding.FindingId] = $publications[$key].status.Clone()
+        }
+    }
+    # Published comments remain locked after a reload or dashboard restart.
+    $ledger = Join-Path $DataRoot 'published-comments.json'
+    if (Test-Path -LiteralPath $ledger) {
+        $history = [IO.File]::ReadAllText($ledger, $Utf8) | ConvertFrom-Json
+        foreach ($item in $history.items) {
+            if ($item.pullRequestId -eq $Metadata.pullRequestId -and $item.sourceCommit -eq $Metadata.sourceCommit -and
+                $item.provider -eq $Metadata.provider -and $item.repositoryConfigId -eq $Metadata.repositoryConfigId) {
+                $states[$item.findingId] = @{ state='published'; externalId=[string]$item.externalId }
+            }
+        }
+    }
+    return $states
+}
+
+function Start-Publication($Metadata, $Arguments) {
+    $id = $Arguments.FindingId
+    if ($id -notin @($Metadata.findings.FindingId)) { throw 'Unknown finding.' }
+    $existing = (Get-PublicationStates $Metadata)[$id]
+    if ($existing -and $existing.state -ne 'failed') { return $existing }
+    if (@($publications.Values | Where-Object { $_.worker }).Count -ge 32) { throw 'Publication queue is full. Try again later.' }
+
+    $key = Get-PublicationKey $Metadata $id
+    $status = [hashtable]::Synchronized(@{ state='queued'; submittedAt=[datetime]::UtcNow.ToString('o') })
+    $worker = [powershell]::Create()
+    $worker.RunspacePool = $publicationPool
+    try {
+        $null = $worker.AddScript({
+            param($Manager, $Parameters, $Status, $SourceCommit)
+            $ErrorActionPreference = 'Stop'
+            $Status.state = 'running'
+            $path = [IO.Path]::ChangeExtension($Parameters.ReviewPath, '.findings.json')
+            $current = Get-Content -Raw -LiteralPath $path -Encoding UTF8 | ConvertFrom-Json
+            if ($current.sourceCommit -ne $SourceCommit) { throw 'Review changed while queued.' }
+            & $Manager @Parameters -Confirm:$false
+        }.ToString()).AddArgument($ManagerPath).AddArgument($Arguments).AddArgument($status).AddArgument($Metadata.sourceCommit)
+        $handle = $worker.BeginInvoke()
+        $publications[$key] = @{ worker=$worker; handle=$handle; status=$status }
+        return $status.Clone()
+    }
+    catch { $worker.Dispose(); throw }
+}
+
 $initialReview = Resolve-ReviewPath $(if ($ReviewPath) { $ReviewPath } else { Get-LatestReviewPath })
 $initialUrl = Get-ReviewUrl $initialReview
 try {
@@ -148,14 +232,19 @@ $listener.Start()
 Write-Output "Interactive review dashboard: $initialUrl"
 if (-not $NoBrowser) { Start-Process $initialUrl }
 
+$publications = @{}
+$publicationPool = [runspacefactory]::CreateRunspacePool(1, 1)
 try {
+    $publicationPool.Open()
     while ($listener.IsListening) {
         $context = $listener.GetContext()
         try {
+            Complete-Publications
             $request = $context.Request
             $path = $request.Url.AbsolutePath
             if ($request.HttpMethod -eq 'GET' -and $path -eq '/health') {
-                $health = @{ status = 'ok'; service = 'codex-pr-review-dashboard' }
+                $health = @{ status = 'ok'; service = 'codex-pr-review-dashboard'; backgroundPublication = $true
+                    pendingPublications = @($publications.Values | Where-Object { $_.worker }).Count }
                 $reportName = [string]$request.QueryString['report']
                 if ($reportName) {
                     $health.reportAvailable = [IO.Path]::GetFileName($reportName) -eq $reportName -and
@@ -189,9 +278,16 @@ try {
                 Send-Text $context 200 'application/json; charset=utf-8' ([IO.File]::ReadAllText($sidecar, $Utf8))
                 continue
             }
-            if ($request.HttpMethod -eq 'POST' -and $path -eq '/api/action') {
+            if (($request.HttpMethod -eq 'POST' -and $path -eq '/api/action') -or
+                ($request.HttpMethod -eq 'GET' -and $path -eq '/api/publications')) {
                 if (-not [string]::Equals($request.Headers['X-Codex-Review-Token'], $csrfToken, [StringComparison]::Ordinal)) {
                     Send-Json $context 403 @{ ok = $false; error = 'Invalid dashboard session token.' }
+                    continue
+                }
+                if ($path -eq '/api/publications') {
+                    $review = Resolve-ReviewPath ([string]$request.QueryString['review'])
+                    $metadata = Get-Content -Raw -LiteralPath ([IO.Path]::ChangeExtension($review, '.findings.json')) -Encoding UTF8 | ConvertFrom-Json
+                    Send-Json $context 200 @{ ok = $true; publications = Get-PublicationStates $metadata }
                     continue
                 }
                 $payload = Read-JsonBody $request
@@ -212,8 +308,15 @@ try {
                 if ($action -eq 'Publish' -and -not [string]::Equals([string]$payload.confirmation, $findingId, [StringComparison]::OrdinalIgnoreCase)) {
                     throw 'Type the finding ID exactly to confirm publication.'
                 }
-                $message = (& $ManagerPath @arguments -Confirm:$false 2>&1 | Out-String).Trim()
                 $sidecarPath = [IO.Path]::ChangeExtension($review, '.findings.json')
+                if ($action -eq 'Publish') {
+                    $metadata = Get-Content -Raw -LiteralPath $sidecarPath -Encoding UTF8 | ConvertFrom-Json
+                    $publication = Start-Publication $metadata $arguments
+                    $code = if ($publication.state -eq 'published') { 200 } else { 202 }
+                    Send-Json $context $code @{ ok=$true; publication=$publication }
+                    continue
+                }
+                $message = (& $ManagerPath @arguments -Confirm:$false 2>&1 | Out-String).Trim()
                 $metadata = Get-Content -Raw -LiteralPath $sidecarPath | ConvertFrom-Json
                 $finding = @($metadata.findings | Where-Object { $_.FindingId -eq $findingId } | Select-Object -First 1)
                 Send-Json $context 200 @{ ok = $true; message = $message; finding = $finding[0] }
@@ -229,6 +332,8 @@ try {
 finally {
     $listener.Stop()
     $listener.Close()
+    $publicationPool.Dispose()
+    foreach ($job in $publications.Values) { if ($job.worker) { $job.worker.Dispose() } }
     $pidPath = Join-Path $DataRoot 'dashboard.pid'
     if ((Test-Path $pidPath) -and ([IO.File]::ReadAllText($pidPath).Trim() -eq [string]$PID)) { Remove-Item -LiteralPath $pidPath -Force -ErrorAction SilentlyContinue }
 }
