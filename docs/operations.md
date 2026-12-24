@@ -40,7 +40,16 @@ From the dashboard:
 - attach a Reviewer note to a repository, PR, or task;
 - select **Run review** to read active PR code, user comments, and local notes.
 
-The task action guide is also displayed directly below the buttons:
+The task badge in the list and the detail view describes the whole task. Hover over it to see the stored workflow status. Agent badges and workflow actions continue to use their own stored states.
+
+| Task badge | Meaning |
+|---|---|
+| Waiting for Merge | Delivery is ready and the PR merge is still pending. The task stays in **Active** and does not require an answer. |
+| Waiting for Author | An agent needs your input or a review finding needs your decision. Check **Needs attention**. |
+| Interrupted | An error stopped progress and no automatic repair is underway. Active recovery shows as running, and a routed repair shows as a handoff. |
+| Closed | Manual closure finished or the workflow completed final knowledge publication. A successful build alone leaves the task open. |
+
+The task action guide also appears directly below the buttons.
 
 - **Send comment** appends an operator instruction to the task ledger. A general comment is queued for Orchestrator classification; a selected agent or question target remains direct. At the next checkpoint Orchestrator writes an idempotent route, and the selected agent reads the routed batch after its current coherent block. A stopped workflow remains stopped until Resume.
 - **Resume workflow** computes `resume-plan.json` and continues only unfinished agents with the configured execution profile; the current standing policy resolves it to the host-compatible profile, and completed agents and their artifacts are not rerun.

@@ -518,12 +518,18 @@ async function selectReviewTab(tab) {
   if (external) await loadExternalReviews();
 }
 
+function renderTaskBadge(badge, task, baseClass) {
+  badge.className = `${baseClass} ${statusClass(task.activity?.displayStatus || task.status)}`;
+  badge.textContent = task.activity?.label || task.status;
+  badge.title = 'Persisted state · ' + task.status;
+}
+
 function taskNeedsAttention(task) {
-  const status = String(task.status || '').replaceAll('-', '_');
-  if (['completed', 'skipped', 'closed'].includes(status) || task.activity?.label === 'cancelled') return false;
+  const status = String(task.activity?.displayStatus || task.status || '').replaceAll('-', '_');
+  if (['completed', 'skipped', 'closed', 'waiting_for_merge'].includes(status) || task.activity?.label === 'cancelled') return false;
   if (['fixes approved', 'handoff'].includes(task.activity?.label)) return false;
   if (['heartbeat overdue', 'lease missing'].includes(task.activity?.label)) return true;
-  return ['waiting_for_input', 'held', 'review_pending', 'failed', 'interrupted'].includes(status)
+  return ['waiting_for_input', 'waiting_for_author', 'held', 'review_pending', 'failed', 'interrupted'].includes(status)
     || (Array.isArray(task.openQuestions) && task.openQuestions.length > 0);
 }
 
@@ -557,8 +563,7 @@ function renderTaskList(tasks) {
     const id = document.createElement('strong');
     id.textContent = item.taskId;
     const badge = document.createElement('span');
-    badge.className = `mini-status ${statusClass(item.status)}`;
-    badge.textContent = item.activity?.label || item.status;
+    renderTaskBadge(badge, item, 'mini-status');
     heading.append(id, badge);
     const selector = document.createElement('span');
     selector.className = 'tracked-task-selector';
@@ -610,10 +615,7 @@ function renderTaskDetail(task) {
   document.querySelector('#taskDetailContent').classList.remove('hidden');
   document.querySelector('#selectedTaskId').textContent = task.taskId;
   document.querySelector('#selectedTaskTitle').textContent = task.selector;
-  const status = document.querySelector('#selectedTaskStatus');
-  status.className = `task-status ${statusClass(task.status)}`;
-  status.textContent = task.activity?.label || task.status;
-  status.title = 'Persisted state · ' + task.status;
+  renderTaskBadge(document.querySelector('#selectedTaskStatus'), task, 'task-status');
   const taskRepositoryIds = Array.isArray(task.repositoryIds) && task.repositoryIds.length ? task.repositoryIds : [task.repositoryId].filter(Boolean);
   const scheduling = task.scheduler || {};
   const queueText = task.status === 'queued' && scheduling.queuePosition ? ` · queue #${scheduling.queuePosition}` : '';

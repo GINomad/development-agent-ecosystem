@@ -16,7 +16,7 @@ $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'AgentEcosystem.psm1') -Force
 $config = Get-EcosystemConfig -ConfigPath $ConfigPath -CodexHome $CodexHome
 $tasksRoot = Join-Path (Get-EcosystemStateRoot -Config $config -CodexHome $CodexHome) 'tasks'
-$activeStatuses = @('created','queued','running','waiting_for_input','held','review_pending','failed','interrupted')
+$activeDisplayStatuses = @('created','queued','running','waiting_for_author','waiting_for_merge','handoff','held','review_pending','interrupted')
 $agentIds = @(Get-EcosystemWorkflowAgents -Config $config | ForEach-Object { [string]$_.id })
 $items = [Collections.Generic.List[object]]::new()
 $capacity = [int]$config.workflow.workspaceScheduling.maxActiveTasks
@@ -28,25 +28,82 @@ function Format-TaskTime($Value) {
     if ($Value -is [datetime]) { return $Value.ToUniversalTime().ToString('o') }
     return [string]$Value
 }
+
+# A generic "completed" can mean that the run ended before the PR was merged.
+# Only infer a merge wait for a finished delivery with matching build evidence.
+function Get-CompletedRunDisplayStatus($Task, $Root) {
+    if (-not $Task.PSObject.Properties['agentStatuses'] -or -not $Task.agentStatuses) { return 'completed' }
+    $agents = $Task.agentStatuses
+    foreach ($id in @('requirements_analyst','developer','reviewer','review_verifier','pipeline_monitor')) {
+        if (-not $agents.PSObject.Properties[$id] -or $agents.$id.status -notin @('completed','skipped')) { return 'completed' }
+    }
+    $keeper = if ($agents.PSObject.Properties['knowledge_keeper']) { [string]$agents.knowledge_keeper.status }
+    if ($keeper -eq 'completed') {
+        # A partial Knowledge Keeper run also records a completed agent.
+        try {
+            $summary = Get-Content -LiteralPath (Join-Path $Root 'task-summary.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($summary.taskId -eq $Task.taskId -and $summary.status -eq 'completed') { return 'closed' }
+        } catch { }
+    }
+    if ($agents.pipeline_monitor.status -ne 'completed' -or $keeper -in @('failed','running','waiting') -or -not $config.pipeline.pullRequests.enabled) { return 'completed' }
+    try {
+        $pipeline = Get-Content -LiteralPath (Join-Path $Root 'pipeline-result.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+        $delivery = Get-Content -LiteralPath (Join-Path $Root 'delivery-result.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($pipeline.overallResult -ne 'succeeded' -or -not $pipeline.commit -or $pipeline.commit -ne $delivery.commit -or
+            $pipeline.repositoryId -ne $delivery.repositoryId -or ($pipeline.branch -replace '^refs/heads/','') -cne ($delivery.branch -replace '^refs/heads/','')) { return 'completed' }
+        $prPath = Join-Path $Root 'pull-request-status.json'
+        if (Test-Path -LiteralPath $prPath) {
+            $pr = Get-Content -LiteralPath $prPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($pr.status -in $config.pipeline.pullRequests.completedStatuses) { return 'handoff' }
+            if ($pr.status -in $config.pipeline.pullRequests.abandonedStatuses) { return 'waiting_for_author' }
+        }
+        return 'waiting_for_merge'
+    } catch { return 'completed' }
+}
+
+function Get-StoppedRunDisplayStatus($Task, $Stage, $Root) {
+    if ($Stage -in @('health_check','health_recovery') -and $Task.PSObject.Properties['agentStatuses'] -and
+        $Task.agentStatuses -and $Task.agentStatuses.PSObject.Properties['health_check'] -and $Task.agentStatuses.health_check.status -eq 'running') {
+        return 'running'
+    }
+    if ($Stage -in @('health_repair_routed','health_recovered','pipeline_remediation_pending','pipeline_remediation_routed',
+            'pipeline_authority_handoff','orchestration_routed','stale_failure_reconciled','os_policy_compatibility_ready')) {
+        return 'handoff'
+    }
+    if ($Stage -eq 'pipeline_non_success') {
+        # A targeted monitor can replace the routing stage before Developer starts.
+        try {
+            $pipeline = Get-Content -LiteralPath (Join-Path $Root 'pipeline-result.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($pipeline.overallResult -eq 'non-success' -and $pipeline.remediation.status -eq 'pending' -and
+                $pipeline.remediation.targetAgentId -eq 'developer') { return 'handoff' }
+        } catch { return 'interrupted' }
+    }
+    if ($Stage -like 'reopened_from_*' -or $Stage -in @('stopped_by_user','input_received','partial_knowledge_published','targeted_agent_completed','checkpoint_incomplete')) {
+        return 'held'
+    }
+    return 'interrupted'
+}
+
 # A dashboard projection must not grant permission to start work. Use the
 # persisted status for actions, and the activity label for display only.
 function Get-TaskActivity($Task, $Scheduler, $Root) {
     $status=[string]$Task.status
-    $activity=[ordered]@{ label=$status; hint=''; pendingDecisions=$null; approvedFixes=0; leaseStale=$false }
+    $stage=if ($Task.PSObject.Properties['currentStage']) { [string]$Task.currentStage }
+    $activity=[ordered]@{ displayStatus=$status; label=$status; hint=''; pendingDecisions=$null; approvedFixes=0; leaseStale=$false }
     $grace=[int]$config.workflow.workspaceScheduling.staleLeaseGraceSeconds
     if ($Scheduler.lease) {
         $heartbeat=$Scheduler.lease.heartbeatAtUtc
         if ($heartbeat) { try { $activity.leaseStale=([datetime]::UtcNow-([datetime]$heartbeat).ToUniversalTime()).TotalSeconds -gt $grace } catch { $activity.leaseStale=$true } }
     }
-    if ($status -eq 'running' -and $Task.PSObject.Properties['currentStage'] -and $Task.currentStage -match '-completed$' -and
+    if ($status -eq 'running' -and $stage -match '-completed$' -and
         $Task.PSObject.Properties['lastAgentMessage'] -and $Task.lastAgentMessage) {
         $activity.hint=[string]$Task.lastAgentMessage
     }
     if ($status -eq 'interrupted' -and $Scheduler.lease -and $heartbeat -and -not $activity.leaseStale -and
-        $Task.PSObject.Properties['currentStage'] -and $Task.currentStage -in @('targeted_agent_completed','checkpoint_incomplete') -and
+        $stage -in @('targeted_agent_completed','checkpoint_incomplete') -and
         $Task.PSObject.Properties['executionRunId'] -and $Task.executionRunId -and $Task.executionRunId -eq $Scheduler.lease.runId -and
         $Task.PSObject.Properties['workspaceLeaseId'] -and $Task.workspaceLeaseId -and $Task.workspaceLeaseId -eq $Scheduler.lease.leaseId) {
-        $activity.label='handoff'
+        $activity.displayStatus='handoff'
         $activity.hint='Role finished. The workflow controller is still active.'
     } elseif ($status -eq 'running' -and $activity.leaseStale) {
         $activity.label='heartbeat overdue'
@@ -83,8 +140,43 @@ function Get-TaskActivity($Task, $Scheduler, $Root) {
             } else { $activity.hint='Check review disposition and remaining delivery gates.' }
         } catch { $activity.hint='Review evidence unavailable or out of date.' }
     } elseif ($status -eq 'created') { $activity.label='not started' }
-    if ($Task.PSObject.Properties['closure'] -and $Task.closure -and $Task.closure.status -eq 'completed' -and $status -in @('completed','interrupted')) {
-        if ($Task.closure.PSObject.Properties['reason'] -and $Task.closure.reason -match '^Cancelled by the user') { $activity.label='cancelled' }
+    $closure = if ($Task.PSObject.Properties['closure']) { $Task.closure }
+    if ($status -in @('completed','interrupted') -and $closure -and $closure.status -eq 'completed') {
+        $activity.displayStatus = 'closed'
+        if ($closure.PSObject.Properties['reason'] -and $closure.reason -match '^Cancelled by the user') { $activity.label='cancelled' }
+    } elseif ($status -eq 'completed' -and -not $closure -and $stage -in @('manually_closed','pr_completed','knowledge_published')) {
+        $activity.displayStatus = 'closed'
+    } elseif ($status -eq 'waiting_for_input' -or ($status -eq 'review_pending' -and
+        ($activity.pendingDecisions -gt 0 -or ($null -eq $activity.pendingDecisions -and $stage -eq 'review_decision_required')))) {
+        $activity.displayStatus = 'waiting_for_author'
+    } elseif ($status -in @('completed','interrupted') -and -not $closure -and $stage -eq 'awaiting_pull_request') {
+        $activity.displayStatus = 'waiting_for_merge'
+    } elseif ($status -eq 'completed' -and $closure -and $closure.status -eq 'knowledge-update-pending') {
+        $activity.displayStatus = 'handoff'
+    } elseif ($status -eq 'completed' -and -not $closure -and $stage -eq 'completed') {
+        $activity.displayStatus = Get-CompletedRunDisplayStatus $Task $Root
+    } elseif ($status -in @('failed','interrupted') -and $activity.displayStatus -ne 'handoff') {
+        $activity.displayStatus = Get-StoppedRunDisplayStatus $Task $stage $Root
+    }
+    switch ($activity.displayStatus) {
+        'closed' { if ($activity.label -ne 'cancelled') { $activity.label = 'Closed' } }
+        'interrupted' { $activity.label = 'Interrupted' }
+        'running' {
+            if ($status -ne 'running') {
+                $activity.label = 'running'
+                $activity.hint = 'Automatic recovery is running.'
+            }
+        }
+        'handoff' {
+            $activity.label = 'handoff'
+            if ($status -eq 'completed') { $activity.hint = 'Waiting for final knowledge publication.' }
+        }
+        'held' { if ($status -ne 'held') { $activity.label = 'On hold' } }
+        'waiting_for_author' { $activity.label = 'Waiting for Author' }
+        'waiting_for_merge' {
+            $activity.label = 'Waiting for Merge'
+            $activity.hint = 'Delivery finished. Final knowledge publication awaits the PR merge.'
+        }
     }
     return [pscustomobject]$activity
 }
@@ -100,13 +192,14 @@ if (Test-Path -LiteralPath $tasksRoot -PathType Container) {
         if ($task.PSObject.Properties['repositoryIds']) { $repositoryIds = @($task.repositoryIds | ForEach-Object { [string]$_ } | Where-Object { $_ }) }
         elseif ($task.PSObject.Properties['repositoryId'] -and $task.repositoryId) { $repositoryIds = @([string]$task.repositoryId) }
         $status = if ($task.PSObject.Properties['status']) { [string]$task.status } else { 'created' }
-        if (-not $TaskId -and -not $IncludeCompleted -and $status -notin $activeStatuses) { continue }
         $projectId = if ($task.PSObject.Properties['projectId']) { [string]$task.projectId } else { '' }
         $project = @($config.projects | Where-Object { [string]$_.id -eq $projectId } | Select-Object -First 1)
         $projectName = if ($project.Count) { [string]$project[0].name } else { '' }
         $activeLease = @($coordinatorLeases | Where-Object { [string]$_.taskId -eq [string]$task.taskId } | Select-Object -First 1)
         $scheduler = [pscustomobject][ordered]@{ capacity=$capacity; activeTaskCount=$coordinatorLeases.Count; queuePosition=$null; lease=if ($activeLease.Count) { [pscustomobject][ordered]@{ runId=[string]$activeLease[0].runId; leaseId=[string]$activeLease[0].leaseId; lifecycle=[string]$activeLease[0].lifecycle; acquiredAtUtc=[string]$activeLease[0].acquiredAtUtc; heartbeatAtUtc=(Format-TaskTime $activeLease[0].heartbeatAtUtc); controllerProcessId=if ($activeLease[0].PSObject.Properties['controllerProcessId']) { [int]$activeLease[0].controllerProcessId } else { $null }; controllerStartedAtUtc=if ($activeLease[0].PSObject.Properties['controllerStartedAtUtc']) { [string]$activeLease[0].controllerStartedAtUtc } else { $null } } } else { $null } }
         $activity=Get-TaskActivity $task $scheduler $directory.FullName
+        $isActive = $activity.displayStatus -in $activeDisplayStatuses
+        if (-not $TaskId -and -not $IncludeCompleted -and -not $isActive) { continue }
         $statusTime=if ($task.PSObject.Properties['updatedAtUtc']) { Format-TaskTime $task.updatedAtUtc } else { Format-TaskTime $task.createdAtUtc }
         if ($Summary) {
             $items.Add([pscustomobject][ordered]@{
@@ -118,7 +211,7 @@ if (Test-Path -LiteralPath $tasksRoot -PathType Container) {
                 repositoryId = if ($repositoryIds.Count) { $repositoryIds[0] } else { '' }
                 repositoryIds = @($repositoryIds)
                 status = $status
-                isActive = ($status -in $activeStatuses)
+                isActive = $isActive
                 currentStage = if ($task.PSObject.Properties['currentStage']) { [string]$task.currentStage } else { '' }
                 lastMessage = if ($task.PSObject.Properties['lastMessage']) { [string]$task.lastMessage } else { '' }
                 createdAtUtc = [string]$task.createdAtUtc
@@ -228,7 +321,7 @@ if (Test-Path -LiteralPath $tasksRoot -PathType Container) {
             repositoryId = if ($repositoryIds.Count) { $repositoryIds[0] } else { '' }
             repositoryIds = @($repositoryIds)
             status = $status
-            isActive = ($status -in $activeStatuses)
+            isActive = $isActive
             currentStage = if ($task.PSObject.Properties['currentStage']) { [string]$task.currentStage } else { '' }
             lastMessage = if ($task.PSObject.Properties['lastMessage']) { [string]$task.lastMessage } elseif ($lastEvent.Count) { [string]$lastEvent[0].summary } else { '' }
             createdAtUtc = [string]$task.createdAtUtc

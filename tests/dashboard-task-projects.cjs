@@ -20,7 +20,7 @@ function fixture() {
     closeAgentLog(){}, renderEmptyTaskDetail(){},
     document:{querySelector:()=>list,createElement:element}
   });
-  vm.runInContext(extract('taskNeedsAttention') + '\n' + extract('renderTaskList'),context);
+  vm.runInContext(['statusClass','renderTaskBadge','taskNeedsAttention','renderTaskList'].map(name=>extract(name)).join('\n'),context);
   return {list,context};
 }
 const tasks=[
@@ -82,6 +82,37 @@ test('an active task with questions needs attention, while completed task questi
   assert.equal(f.context.taskNeedsAttention({status:'completed',openQuestions:[{}]}),false);
   assert.equal(f.context.taskNeedsAttention({status:'waiting-for-input'}),true);
   assert.equal(f.context.taskNeedsAttention({status:'running'}),false);
+});
+
+test('task cards, detail badges and attention use the task display status without changing agent labels',()=>{
+  const {context,list}=fixture();
+  vm.runInContext(extract('agentStatusLabel'),context);
+  for (const [status,displayStatus,label,attention] of [
+    ['completed','waiting_for_merge','Waiting for Merge',false],
+    ['interrupted','waiting_for_merge','Waiting for Merge',false],
+    ['completed','closed','Closed',false],
+    ['waiting_for_input','waiting_for_author','Waiting for Author',true],
+    ['review_pending','waiting_for_author','Waiting for Author',true],
+    ['failed','interrupted','Interrupted',true],
+    ['failed','running','running',false],
+    ['interrupted','handoff','handoff',false]
+  ]) {
+    const task={...tasks[0],status,activity:{displayStatus,label}};
+    context.renderTaskList([task]);
+    const button=list.children[0];
+    const card=button.children[0].children[1];
+    const detail=element();
+    context.renderTaskBadge(detail,task,'task-status');
+    assert.equal(button.className.includes('needs-attention'),attention,label);
+    for (const badge of [card,detail]) {
+      assert.equal(badge.textContent,label);
+      assert.ok(badge.className.endsWith('status-'+displayStatus.replaceAll('_','-')));
+      assert.equal(badge.title,'Persisted state · '+status);
+    }
+  }
+  assert.equal(context.agentStatusLabel('completed'),'Completed');
+  assert.equal(context.agentStatusLabel('failed'),'Failed');
+  assert.equal(context.agentStatusLabel('waiting_for_input'),'Waiting for input');
 });
 
 test('empty attention filter clears the previous task detail',()=>{
