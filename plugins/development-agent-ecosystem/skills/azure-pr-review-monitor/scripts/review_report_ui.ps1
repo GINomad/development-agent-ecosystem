@@ -4,7 +4,7 @@ param([string] $Html)
 # Keep archived reports intact on disk. Only upgrade the known review controls
 # in memory, before the interactive server inserts its own session token.
 $controls = @'
-<style id="review-navigation">
+<style id="review-navigation" data-publication-ui="1">
 .top{flex-wrap:wrap;gap:8px 18px}
 .top h1{min-width:160px;overflow-wrap:anywhere}
 .top .change-nav{flex-shrink:0;gap:4px}
@@ -26,6 +26,12 @@ $controls = @'
 .code-divider[role]::after{content:"";position:absolute;width:3px;height:12px;left:4px;top:3px;border-radius:4px;background:#6884a2}
 .resizing-code,.resizing-code *{cursor:col-resize!important;user-select:none}
 .finding-actions{flex-wrap:wrap}
+.finding-actions .publish:disabled{opacity:.75;cursor:default}
+.publication-status{display:flex;align-items:center;gap:8px;margin-top:8px;font:600 13px/1.5 "Segoe UI",sans-serif;color:#07588e}
+.publication-status:empty{display:none}
+.publication-status[data-state=published]{color:#15633d}
+.publication-status[data-state=failed]{color:#a12718}
+.publication-status progress{width:78px;max-width:28%;accent-color:#0067b8}
 .comment-box{overflow-wrap:anywhere}
 @media(max-width:720px){
   .top{padding:7px 10px;gap:6px;justify-content:space-between}
@@ -214,25 +220,112 @@ $controls = @'
     box.querySelector('.state-label').textContent = disposition;
     box.querySelector('.state-reason').textContent = finding.DispositionReason || '';
   }
-  async function sendAction(payload) {
-    const response = await fetch('/api/action', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Codex-Review-Token': token }, body: JSON.stringify({ review, ...payload }) });
+  const sessionHeaders = { 'X-Codex-Review-Token': token };
+  let expired = false;
+  async function request(url, options) {
+    const response = await fetch(url, { signal: AbortSignal.timeout(15000), ...options });
     const result = await response.json();
-    if (response.status === 403 && result.error === 'Invalid dashboard session token.') {
+    if (response.status === 403) {
+      expired = true;
       banner.classList.remove('interactive');
-      banner.textContent = 'Review session expired. Reload this page and confirm the action again.';
-      showToast(banner.textContent, true);
-      return;
+      banner.textContent = 'Review session expired. Reload this page to check publication status.';
+      for (const box of findings) box.querySelector('.publish').disabled = true;
+      throw new Error(banner.textContent);
     }
     if (!response.ok || !result.ok) throw new Error(result.error || 'Action failed.');
+    return result;
+  }
+  function postAction(payload) {
+    return request('/api/action', { method: 'POST', headers: { ...sessionHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ review, ...payload }) });
+  }
+  async function sendAction(payload) {
+    const result = await postAction(payload);
     applyState(result.finding);
     showToast(result.message || 'Action completed.');
+  }
+  const submitting = new Set();
+  let pollTimer, revision = 0;
+  function displayPublication(box, publication = {}) {
+    const button = box.querySelector('.publish');
+    let status = box.querySelector('.publication-status');
+    if (!status) {
+      status = document.createElement('div');
+      status.className = 'publication-status';
+      status.setAttribute('role', 'status');
+      box.append(status);
+    }
+    const { state = 'idle', submittedAt, externalId } = publication;
+    const busy = ['checking', 'submitting', 'queued', 'running'].includes(state);
+    button.disabled = expired || busy || state === 'published';
+    button.textContent = state === 'published' ? 'Published' : busy ? 'Please wait' : 'Publish to PR';
+    if (status.dataset.state !== state || status.dataset.externalId !== (externalId || '')) {
+      status.dataset.state = state;
+      status.dataset.externalId = externalId || '';
+      const labels = {
+        checking: 'Checking publication status...', submitting: 'Submitting comment...',
+        queued: 'Queued for publication', running: 'Publishing comment to PR',
+        published: 'Published to PR' + (externalId ? ' #' + externalId : ''),
+        failed: 'Publication could not be confirmed. Check the PR before trying again.'
+      };
+      status.textContent = labels[state] || '';
+      if (busy) {
+        const progress = document.createElement('progress');
+        progress.setAttribute('aria-label', labels[state]);
+        status.prepend(progress);
+        const time = document.createElement('span');
+        time.setAttribute('aria-hidden', 'true');
+        status.append(time);
+      }
+    }
+    if (busy && submittedAt) {
+      const seconds = Math.max(0, Math.floor((Date.now() - Date.parse(submittedAt)) / 1000));
+      status.querySelector('span').textContent = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+    }
+    return busy;
+  }
+  async function refreshPublications() {
+    clearTimeout(pollTimer);
+    if (expired || submitting.size) return;
+    const check = ++revision;
+    try {
+      const result = await request('/api/publications?review=' + encodeURIComponent(review), { headers: sessionHeaders });
+      if (check !== revision) return;
+      let pending = false;
+      for (const box of findings) {
+        if (displayPublication(box, result.publications[box.dataset.findingId])) pending = true;
+      }
+      if (pending) pollTimer = setTimeout(refreshPublications, 1500);
+    } catch (error) {
+      if (check !== revision) return;
+      if (expired) { showToast(error.message, true); return; }
+      showToast('Cannot check publication status. Reconnecting...', true);
+      pollTimer = setTimeout(refreshPublications, 5000);
+    }
+  }
+  async function publish(box, payload) {
+    if (expired || box.querySelector('.publish').disabled) return;
+    ++revision; // Ignore status reads that started before confirmation.
+    submitting.add(box);
+    displayPublication(box, { state: 'submitting' });
+    try {
+      const result = await postAction(payload);
+      displayPublication(box, result.publication);
+    } catch (error) {
+      showToast(error.message, true);
+    } finally {
+      submitting.delete(box);
+      // A lost response is ambiguous. Only a read may be retried.
+      refreshPublications();
+    }
   }
   function closeDialog() {
     modal.hidden = true;
     modal.setAttribute('hidden', '');
     applyButton.disabled = false;
     current = null;
-  }  function openDialog(box, action) {
+  }
+  function openDialog(box, action) {
     current = { box, action, findingId: box.dataset.findingId };
     const publish = action === 'publish';
     reasonField.hidden = publish;
@@ -250,7 +343,7 @@ $controls = @'
   }
   document.addEventListener('click', async event => {
     const button = event.target.closest('[data-action]');
-    if (!button) return;
+    if (!button || button.disabled || expired) return;
     const box = button.closest('.comment-box');
     if (!interactive) { location.href = `${dashboardUrl}#${box.id}`; return; }
     const action = button.dataset.action;
@@ -267,19 +360,27 @@ $controls = @'
     if (current.action !== 'publish' && !payload.reason) { showToast('Reason is required.', true); return; }
     if (current.action === 'publish' && payload.confirmation.toUpperCase() !== current.findingId.toUpperCase()) { showToast('Finding ID does not match.', true); return; }
     applyButton.disabled = true;
-    const progressMessage = current.action === 'publish' ? 'Publishing comment to PR...' : 'Saving finding decision...';
+    const box = current.box;
     closeDialog();
-    showToast(progressMessage);
+    if (payload.action === 'publish') { await publish(box, payload); return; }
+    showToast('Saving finding decision...');
     try { await sendAction(payload); } catch (error) { showToast(error.message, true); }
   });
-  if (interactive) fetch(`/api/findings?review=${encodeURIComponent(review)}`).then(response => response.json()).then(data => (data.findings || []).forEach(applyState)).catch(error => showToast(error.message, true));
+  if (interactive && findings.length) {
+    for (const box of findings) displayPublication(box, { state: 'checking' });
+    refreshPublications();
+    window.addEventListener('focus', refreshPublications);
+    fetch(`/api/findings?review=${encodeURIComponent(review)}`).then(response => response.json()).then(data => (data.findings || []).forEach(applyState)).catch(error => showToast(error.message, true));
+  }
 })();
 </script>
 '@
 if(-not $Html){return $controls}
-if($Html.Contains('id="review-navigation"') -or -not $Html.Contains("data-csrf='__CODEX_REVIEW_CSRF__'")){return $Html}
+if($Html.Contains('data-publication-ui="1"') -or -not $Html.Contains("data-csrf='__CODEX_REVIEW_CSRF__'")){return $Html}
 $start=$Html.LastIndexOf('<script>',[StringComparison]::Ordinal)
 if($start -lt 0){return $Html}
 $end=$Html.IndexOf('</script>',$start,[StringComparison]::Ordinal)
 if($end -lt 0 -or -not $Html.Substring($start,$end-$start).Contains('const token = body.dataset.csrf;')){return $Html}
+$style=$Html.LastIndexOf('<style id="review-navigation">',$start,[StringComparison]::Ordinal)
+if($style -ge 0){$start=$style}
 return $Html.Substring(0,$start) + $controls + $Html.Substring($end+'</script>'.Length)

@@ -28,3 +28,7 @@ After a session expires, reload the report and confirm the action again. The cli
 - `Publish to PR`: create one real inline comment in Azure DevOps or GitHub after exact finding-ID confirmation.
 
 State-changing local requests use a per-process session token. Publication is never automatic, and duplicate publication for the same provider, repository, finding, and source commit is blocked.
+
+After you confirm, you can continue reading or close the tab. The local dashboard queues comments and sends one at a time. Each finding shows its queue or publication status and elapsed time. Reloading the report checks the status without resending the comment. The Publish button stays disabled while work is pending and after a successful publication.
+
+Keep the dashboard server running until the queue is empty. The queue lives in memory. Confirmed publications are saved in `published-comments.json`. If publication fails or the server stops unexpectedly, check the PR before confirming another attempt.
