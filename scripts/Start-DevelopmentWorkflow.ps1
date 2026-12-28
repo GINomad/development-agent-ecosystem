@@ -435,7 +435,7 @@ foreach ($pathValue in @($activeAgent.promptPaths)) {
 }
 $availableSkillPaths = @($activeAgent.skillPaths | ForEach-Object { Resolve-EcosystemPath -Value ([string]$_) -Config $config -CodexHome $CodexHome })
 $availableSkillPaths += @(& (Join-Path $PSScriptRoot 'Get-ProjectSkillPaths.ps1') -Config $config -AgentId $executedAgentId -RepositoryIds $RepositoryIds -CodexHome $CodexHome)
-$activeRolePrompt.Add("Fallback skill files (use list_skills/read_skill through MCP first; read only relevant skills within their repository scope):`n" + ($availableSkillPaths -join "`n"))
+$activeRolePrompt.Add("Fallback skill files (use list_skills first and copy the exact returned items[].id into read_skill name. Never pass these paths or derived names to MCP. Respect the repository scope and fallback policy):`n" + ($availableSkillPaths -join "`n"))
 $roleDirectory = @($config.agents | Where-Object { [string]$_.id -ne [string]$config.workflow.orchestration.agentId } | ForEach-Object {
     $responsibilities = @($_.responsibilities | ForEach-Object { [string]$_ }) -join ' | '
     "$([string]$_.id): $([string]$_.description) Responsibilities: $responsibilities"

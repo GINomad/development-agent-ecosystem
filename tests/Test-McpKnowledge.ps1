@@ -192,6 +192,9 @@ foreach($role in $roles){
         Assert-That ($skills.data.items.Count -gt 0) "No skills supplied to $role."
         $readSkill=Rpc 'read_skill' @{name=$skill.id;maxLines=20}
         Assert-That ($readSkill.data.text -match '---|#' -and $readSkill.revision) "Skill content missing for $role."
+        $displayName=([string]$skill.id -split '/')[1]
+        $generatedSkillName=Rpc 'read_skill' @{name=$displayName;maxLines=20}
+        Assert-That ($generatedSkillName.error.message -match 'not allowed') 'A generated skill display name was accepted instead of the exact opaque catalog ID.'
         if($requiredSkill){
             Assert-That ($skill.id -in @($skills.data.items.id)) "Missing $requiredSkill in the scoped listing."
             foreach($term in @('Obsidian','list_knowledge','read_knowledge','knowledge.obsidianUri','Wiki Curator')){
@@ -217,7 +220,7 @@ foreach($role in $roles){
     }
     $metrics=@(Get-Content -LiteralPath (Join-Path $taskRoot 'mcp-metrics.jsonl')|ForEach-Object{$_|ConvertFrom-Json})
     $expectedSucceeded=12;if($role -eq 'reviewer'){$expectedSucceeded+=3};if($role -eq 'developer'){$expectedSucceeded+=1}
-    $expectedFailed=6;if($role -eq 'reviewer'){$expectedFailed+=1};if($role -eq 'developer'){$expectedFailed+=2}
+    $expectedFailed=7;if($role -eq 'reviewer'){$expectedFailed+=1};if($role -eq 'developer'){$expectedFailed+=2}
     Assert-That (@($metrics|Where-Object status -eq 'succeeded').Count -eq $expectedSucceeded -and @($metrics|Where-Object status -eq 'failed').Count -eq $expectedFailed) "Real MCP call accounting failed for $role."
     $knowledgeMetrics=@(Get-Content -LiteralPath (Join-Path $taskRoot 'knowledge-usage.jsonl')|ForEach-Object{$_|ConvertFrom-Json})
     Assert-That ($knowledgeMetrics.Count -eq 5 -and @($knowledgeMetrics|Where-Object{[string]$_.accessMode -ne 'read' -or -not $_.sourceRevision}).Count -eq 0) 'Actual MCP knowledge and skill reads were not recorded with source revisions.'

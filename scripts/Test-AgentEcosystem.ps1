@@ -2320,6 +2320,7 @@ Add-Check -Name 'health-targeted-resume-legacy-task' -Detail 'Prepare-only targe
 $knowledgePrompt = Get-Content -LiteralPath (Join-Path $root 'prompts\roles\knowledge-keeper.md') -Raw -Encoding UTF8
 $taskProtocol = Get-Content -LiteralPath (Join-Path $root 'prompts\common\task-protocol.md') -Raw -Encoding UTF8
 $orchestratorPrompt = Get-Content -LiteralPath (Join-Path $root 'prompts\roles\orchestrator.md') -Raw -Encoding UTF8
+$evidenceFirstPrompt = Get-Content -LiteralPath (Join-Path $root 'prompts\common\evidence-first.md') -Raw -Encoding UTF8
 $healthPrompt = Get-Content -LiteralPath (Join-Path $root 'prompts\roles\health-check.md') -Raw -Encoding UTF8
 $resumeScript = Get-Content -LiteralPath (Join-Path $root 'scripts\Get-AgentResumePlan.ps1') -Raw -Encoding UTF8
 $healthRecoveryScript = Get-Content -LiteralPath (Join-Path $root 'scripts\Start-AgentHealthRecovery.ps1') -Raw -Encoding UTF8
@@ -2975,6 +2976,7 @@ $analystPrompt = Get-Content -LiteralPath (Join-Path $root 'prompts\roles\requir
 $reviewerPrompt = Get-Content -LiteralPath (Join-Path $root 'prompts\roles\reviewer.md') -Raw -Encoding UTF8
 $verifierPrompt = Get-Content -LiteralPath (Join-Path $root 'prompts\roles\review-verifier.md') -Raw -Encoding UTF8
 if ($orchestratorPrompt -notmatch 'not keyword-triggered' -or $analystPrompt -notmatch 'mandatory engineering checks' -or $developerPrompt -notmatch 'mandatory engineering checks' -or $reviewerPrompt -notmatch 'disposable-ownership' -or $verifierPrompt -notmatch 'unapproved exception' -or $knowledgePrompt -notmatch 'dependency-injection, data-access, type-layout, and disposable-ownership') { throw 'Mandatory engineering skill consumption is not enforced across routing, analysis, implementation, review, verification, and knowledge context.' }
+if ($evidenceFirstPrompt -notmatch 'exact, case-sensitive opaque `items\[\]\.id`' -or $evidenceFirstPrompt -notmatch 'Never substitute a display name, a generated key, an alias, or a filesystem path' -or $evidenceFirstPrompt -notmatch 'stop retrying that source') { throw 'MCP skill reads do not require exact catalog IDs and bounded handling of an access denial.' }
 if ($mandatoryEngineeringText -notmatch 'optional repository convention' -or $mandatoryEngineeringText -notmatch 'not a universal architecture') { throw 'Type layout must remain evidence-based and project-specific.' }
 & (Join-Path $root 'tests/Test-HumanizerSkills.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
 Add-Check -Name 'humanizer-skills' -Detail 'Both writing skills resolve in every role, background snapshot and portable pack'

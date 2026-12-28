@@ -13,7 +13,7 @@ foreach($case in @(@{id='planning';project='alpha'},@{id='beta';project='beta'},
  $taskRoot=Join-Path $state ('tasks/'+$case.id)
  [void](New-Item -ItemType Directory -Path $taskRoot -Force)
  $task=[ordered]@{taskId=$case.id;selector='Synthetic task';mode='manual';repositoryIds=@('azure-alpha-sample-client-agent');status='created';createdAtUtc='2026-10-29T00:00:00Z';updatedAtUtc='2026-10-29T00:00:00Z';agentStatuses=@{}}
- if($case.project){$task.projectId=$case.project}
+ if($case.ContainsKey('project') -and $case.project){$task.projectId=$case.project}
  $task|ConvertTo-Json -Depth 10|Set-Content (Join-Path $taskRoot 'task.json') -Encoding utf8
 }
 $lease=@{taskId='planning';runId='run1';leaseId='lease1';lifecycle='active';acquiredAtUtc=[datetime]::UtcNow.ToString('o');heartbeatAtUtc=[datetime]::UtcNow.ToString('o')}
@@ -61,8 +61,8 @@ foreach ($case in $cases) {
     $taskRoot = Join-Path $state ('tasks/' + $case.id)
     [void](New-Item -ItemType Directory -Path $taskRoot -Force)
     $agents = @{}
-    if ($case.health) { $agents.health_check = @{status=$case.health;updatedAtUtc=$null} }
-    if ($case.review) {
+    if ($case.ContainsKey('health') -and $case.health) { $agents.health_check = @{status=$case.health;updatedAtUtc=$null} }
+    if ($case.ContainsKey('review') -and $case.review) {
         $review = Join-Path $taskRoot 'review-result.json'
         '{}' | Set-Content $review
         $hash = (Get-FileHash $review).Hash
@@ -76,23 +76,23 @@ foreach ($case in $cases) {
     if ($case.id -eq 'automatic-fix') {
         @{overallResult='non-success';remediation=@{status='pending';targetAgentId='developer'}} | ConvertTo-Json | Set-Content (Join-Path $taskRoot 'pipeline-result.json')
     }
-    if ($case.delivery) {
+    if ($case.ContainsKey('delivery') -and $case.delivery) {
         foreach ($role in 'requirements_analyst','developer','reviewer','review_verifier','pipeline_monitor','knowledge_keeper') {
             $agents[$role] = @{status='completed';updatedAtUtc=$null}
         }
-        if (-not $case.keeper) { $agents.knowledge_keeper.status='pending' }
+        if (-not ($case.ContainsKey('keeper') -and $case.keeper)) { $agents.knowledge_keeper.status='pending' }
         $result = @{repositoryId='fixture';branch='feature';commit=('a' * 40)}
         $result | ConvertTo-Json | Set-Content (Join-Path $taskRoot 'delivery-result.json')
         $result.overallResult = 'succeeded'
         if ($case.id -eq 'stale-build') { $result.commit = 'b' * 40 }
         $result | ConvertTo-Json | Set-Content (Join-Path $taskRoot 'pipeline-result.json')
-        if ($case.pr) { @{status=$case.pr} | ConvertTo-Json | Set-Content (Join-Path $taskRoot 'pull-request-status.json') }
+        if ($case.ContainsKey('pr') -and $case.pr) { @{status=$case.pr} | ConvertTo-Json | Set-Content (Join-Path $taskRoot 'pull-request-status.json') }
         if ($case.id -eq 'all-done') {
             @{taskId=$case.id;status='completed'} | ConvertTo-Json | Set-Content (Join-Path $taskRoot 'task-summary.json')
         }
     }
     $snapshot = @{taskId=$case.id;mode='manual';selector='Synthetic task';status=$case.status;currentStage=$case.stage;createdAtUtc='2026-10-29T00:00:00Z';agentStatuses=$agents}
-    if ($case.closure) { $snapshot.closure = $case.closure }
+    if ($case.ContainsKey('closure') -and $case.closure) { $snapshot.closure = $case.closure }
     $snapshot | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $taskRoot 'task.json')
 }
 $labels = @{waiting_for_merge='Waiting for Merge';waiting_for_author='Waiting for Author';closed='Closed';interrupted='Interrupted'}
@@ -108,7 +108,7 @@ foreach($summary in @($true,$false)){
     if ($labels[$case.display] -and $item.activity.label -cne $labels[$case.display]) { throw "Incorrect label for $($case.id)" }
     if ($case.id -eq 'approved' -and $item.activity.label -ne 'fixes approved') { throw 'Approved findings no longer need input' }
     if ($item.isActive -ne ($case.display -notin @('completed','closed'))) { throw "Incorrect active flag for $($case.id)" }
-    if (-not $summary -and $case.health -and $item.agentStatuses.health_check.status -ne $case.health) { throw 'Recovery changed the agent status' }
+    if (-not $summary -and $case.ContainsKey('health') -and $case.health -and $item.agentStatuses.health_check.status -ne $case.health) { throw 'Recovery changed the agent status' }
  }
  $p=@($result.Tasks|Where-Object taskId -eq planning)[0]
  if($p.activity.label -ne 'handoff' -or $p.status -ne 'interrupted'){throw 'A live role handoff must preserve the underlying status'}
