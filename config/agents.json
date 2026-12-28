@@ -421,7 +421,7 @@
       "pushRemoteUrl": "https://github.com/GINomad/development-agent-ecosystem.git",
       "targetBranch": "main",
       "repairBranchPrefix": "health-recovery",
-      "maxAttemptsPerFailureSignature": 1,
+      "maxAttemptsPerFailureSignature": 2,
       "workspace": "${REPO_ROOT}",
       "sandboxMode": "workspace-write",
       "elevatedFallback": {
@@ -429,12 +429,13 @@
         "useByDefault": true,
         "requiresDashboardApproval": false,
         "sandboxMode": "danger-full-access",
-        "maxAttemptsPerFailureSignature": 1
+        "maxAttemptsPerFailureSignature": 2
       },
       "targetedResume": {
         "enabled": true,
         "requireSuccessfulRepair": true,
-        "maxAttemptsPerFailureSignature": 1,
+        "retryMissingTerminalStatus": true,
+        "maxAttemptsPerFailureSignature": 2,
         "allowedAgentIds": [
           "orchestrator",
           "knowledge_keeper",

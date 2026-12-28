@@ -33,7 +33,7 @@ function Test-UnfinalizedDelivery($Task, $TaskRoot, $RepositoryId) {
         if (-not $agents.PSObject.Properties[$id] -or $agents.$id.status -notin @('completed','skipped')) { return $false }
     }
     if (-not $agents.PSObject.Properties['pipeline_monitor'] -or $agents.pipeline_monitor.status -ne 'completed' -or
-        -not $agents.PSObject.Properties['knowledge_keeper'] -or $agents.knowledge_keeper.status -notin @('pending','completed')) { return $false }
+        -not $agents.PSObject.Properties['knowledge_keeper'] -or $agents.knowledge_keeper.status -notin @('pending','skipped','completed')) { return $false }
     # Partial curation also marks the keeper completed, but produces no final summary.
     $summary = Join-Path $TaskRoot 'task-summary.json'
     if (Test-Path -LiteralPath $summary -PathType Leaf) {

@@ -5,6 +5,7 @@ param(
     [ValidatePattern('^[A-Za-z0-9._-]{12,128}$')][string] $ExecutionRunId,
     [ValidatePattern('^[A-Za-z0-9._-]{12,128}$')][string] $WorkspaceLeaseId,
     [Parameter(Mandatory)][string] $RecoveryEvidencePath,
+    [switch] $RetryMissingTerminalStatus,
     [switch] $ElevatedApproved,
     [switch] $PrepareOnly,
     [string] $ConfigPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'config\agents.json'),
@@ -49,7 +50,21 @@ if ($targetAgentId -notin $allowedAgentIds) {
     return [pscustomobject]@{ Status='not-eligible'; TaskId=$TaskId; TargetAgentId=$targetAgentId; FailureSignature=[string]$failure.failureSignature }
 }
 
-$recoveryEvidence = Get-Content -LiteralPath $resolvedRecoveryEvidencePath -Raw -Encoding UTF8 | ConvertFrom-Json
+$resumeReason = 'validated repair'
+if ($RetryMissingTerminalStatus) {
+    $retryTest = Join-Path $PSScriptRoot 'Test-MissingTerminalRetry.ps1'
+    $currentTask = Get-Content -LiteralPath $taskPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($resolvedRecoveryEvidencePath -ne $resolvedFailurePath -or
+        -not $config.health.enabled -or -not $config.health.automaticRecovery.enabled -or
+        -not (& $retryTest -Failure $failure -Task $currentTask -Policy $targetedConfig -TaskRoot $taskRoot -ExecutionRunId $ExecutionRunId -WorkspaceLeaseId $WorkspaceLeaseId)) {
+        return [pscustomobject]@{ Status='not-eligible'; TaskId=$TaskId; TargetAgentId=$targetAgentId }
+    }
+    $resumeReason = 'a provider exit without a final role status'
+    $recoveryEvidence = [pscustomobject]@{ status='not-required' }
+}
+else {
+    $recoveryEvidence = Get-Content -LiteralPath $resolvedRecoveryEvidencePath -Raw -Encoding UTF8 | ConvertFrom-Json
+}
 $failureSignature = [string]$failure.failureSignature
 $confirmedModelRepair = $recoveryEvidence.PSObject.Properties['failureSignature'] -and
     [string]$recoveryEvidence.failureSignature -eq $failureSignature -and
@@ -62,7 +77,7 @@ if ($requiresHostCompatibleProfile -and $recoveryEvidence.PSObject.Properties['c
         [string]$_.id -eq 'os-policy-compatibility' -and [string]$_.status -eq 'repaired'
     }).Count -gt 0
 }
-if ([bool]$targetedConfig.requireSuccessfulRepair -and -not ($confirmedModelRepair -or $confirmedCompatibilityRepair)) {
+if (-not $RetryMissingTerminalStatus -and -not ($confirmedModelRepair -or $confirmedCompatibilityRepair)) {
     throw 'Targeted resume requires matching evidence of a successfully validated repair.'
 }
 
@@ -105,20 +120,22 @@ if ($ElevatedApproved) {
     }
 }
 
-$attempts = [Collections.Generic.List[object]]::new()
-if (Test-Path -LiteralPath $attemptsPath -PathType Leaf) {
-    foreach ($line in @(Get-Content -LiteralPath $attemptsPath -Encoding UTF8)) {
-        if ([string]::IsNullOrWhiteSpace($line)) { continue }
-        try { $attempts.Add(($line | ConvertFrom-Json)) } catch { }
+function Get-ResumeStarts {
+    if (Test-Path -LiteralPath $attemptsPath -PathType Leaf) {
+        foreach ($line in [IO.File]::ReadLines($attemptsPath)) {
+            if (-not $line.Trim()) { continue }
+            $entry = $line | ConvertFrom-Json
+            if ($entry.type -eq 'targeted-resume-started' -and
+                $entry.failureSignature -eq $failureSignature -and $entry.targetAgentId -eq $targetAgentId) {
+                $entry
+            }
+        }
     }
 }
-$attemptCount = @($attempts | Where-Object {
-    [string]$_.type -eq 'targeted-resume-started' -and
-    [string]$_.failureSignature -eq $failureSignature -and
-    [string]$_.targetAgentId -eq $targetAgentId
-}).Count
+$attemptCount = @(Get-ResumeStarts).Count
 $maximumAttempts = [int]$targetedConfig.maxAttemptsPerFailureSignature
 if ($attemptCount -ge $maximumAttempts) {
+    if ($PrepareOnly) { return [pscustomobject]@{ Status='attempt-limit'; AttemptCount=$attemptCount } }
     $message = "Automatic targeted resume limit reached for '$targetAgentId' and failure signature $failureSignature."
     & (Join-Path $PSScriptRoot 'Set-AgentTaskStatus.ps1') -TaskId $TaskId -AgentId health_check -AgentStatus waiting -Stage health_targeted_resume_limit -Message $message -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
     return Write-TargetedResult -Status 'attempt-limit' -Message $message -AttemptCount $attemptCount
@@ -158,27 +175,45 @@ $launchPlan = [pscustomobject][ordered]@{
     RepositoryIds = @($repositoryIds)
     ElevatedApproved = [bool]$ElevatedApproved
     AttemptNumber = $attemptCount + 1
+    Reason = $resumeReason
 }
 if ($PrepareOnly) { return $launchPlan }
 
 $attempt = [ordered]@{
     type = 'targeted-resume-started'
     attemptId = [guid]::NewGuid().ToString('N')
+    failureId = if ($failure.PSObject.Properties['failureId']) { $failure.failureId } else { $null }
+    reason = $resumeReason
     failureSignature = $failureSignature
     targetAgentId = $targetAgentId
     executionMode = if ($ElevatedApproved) { 'elevated-approved' } else { 'sandboxed' }
     timestampUtc = [DateTime]::UtcNow.ToString('o')
 }
-[IO.File]::AppendAllText($attemptsPath, ($attempt | ConvertTo-Json -Compress) + [Environment]::NewLine, (New-Object Text.UTF8Encoding($false)))
-& (Join-Path $PSScriptRoot 'Write-AgentActivity.ps1') -TaskId $TaskId -AgentId health_check -Level progress -Stage health_targeted_resume -Summary "Validated repair is restarting only '$targetAgentId'." -Details "Failure signature $failureSignature; attempt $($attemptCount + 1) of $maximumAttempts. Other agents remain unchanged." -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
-& (Join-Path $PSScriptRoot 'Add-TaskEvent.ps1') -TaskId $TaskId -Actor health_check -Type workflow-status -Summary "Health Check scheduled a targeted resume for '$targetAgentId' after validated repair." -Artifact $resolvedRecoveryEvidencePath -Evidence @($resolvedFailurePath, $resolvedRecoveryEvidencePath) -TargetAgentId $targetAgentId -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
+# Reserve under a short lock. Concurrent callbacks must not launch the same
+# checkpoint twice or spend the last available attempt twice.
+$reservation = Invoke-EcosystemFileLock -LockPath "$attemptsPath.lock" -Action {
+    $prior = @(Get-ResumeStarts)
+    if ($prior.Count -ge $maximumAttempts) { return 'attempt-limit' }
+    if ($RetryMissingTerminalStatus) {
+        if (@($prior | Where-Object { $_.PSObject.Properties['failureId'] -and $_.failureId -eq $failure.failureId }).Count) {
+            return 'already-started'
+        }
+        $latest = Get-Content -LiteralPath $taskPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        if (-not (& $retryTest -Failure $failure -Task $latest -Policy $targetedConfig -TaskRoot $taskRoot -ExecutionRunId $ExecutionRunId -WorkspaceLeaseId $WorkspaceLeaseId)) { return 'superseded' }
+    }
+    [IO.File]::AppendAllText($attemptsPath, ($attempt | ConvertTo-Json -Compress) + [Environment]::NewLine, (New-Object Text.UTF8Encoding($false)))
+    return 'reserved'
+}
+if ($reservation -ne 'reserved') { return [pscustomobject]@{ Status=$reservation; TaskId=$TaskId; TargetAgentId=$targetAgentId } }
+& (Join-Path $PSScriptRoot 'Write-AgentActivity.ps1') -TaskId $TaskId -AgentId health_check -Level progress -Stage health_targeted_resume -Summary "Restarting only '$targetAgentId' after $resumeReason." -Details "Failure signature $failureSignature. Attempt $($attemptCount + 1) of $maximumAttempts. Other agents remain unchanged." -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
+& (Join-Path $PSScriptRoot 'Add-TaskEvent.ps1') -TaskId $TaskId -Actor health_check -Type workflow-status -Summary "Health Check scheduled a targeted resume for '$targetAgentId' after $resumeReason." -Artifact $resolvedRecoveryEvidencePath -Evidence @($resolvedFailurePath, $resolvedRecoveryEvidencePath) -TargetAgentId $targetAgentId -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
 
 $workflowParameters = @{
     Mode = [string]$task.mode
     TaskSelector = [string]$task.selector
     TaskId = $TaskId
     RepositoryIds = @($repositoryIds)
-    UserInstruction = "Health Check validated repair for failure signature $failureSignature. Resume only '$targetAgentId' from its private checkpoint; preserve every other agent and completed artifact."
+    UserInstruction = "Resume only '$targetAgentId' after $resumeReason ($failureSignature). Check existing commits and artifacts before repeating work. Preserve every other role and publish the required terminal outcome."
     Resume = $true
     TargetAgentId = $targetAgentId
     HealthRecoveryRetry = $true

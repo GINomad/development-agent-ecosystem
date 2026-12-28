@@ -58,7 +58,7 @@ function Invoke-FixturePoll {
 }
 $commit = 'a' * 40
 $protected = @('manual','published','rework','stale','wrong-head','leased','input','reopened','newer-commit')
-foreach ($id in @('active','immediate','abandoned') + $protected) {
+foreach ($id in @('active','immediate','skipped','abandoned') + $protected) {
     $dir = Join-Path $state "tasks/$id"
     New-Item -ItemType Directory -Force $dir | Out-Null
     $agents = @{}
@@ -66,6 +66,7 @@ foreach ($id in @('active','immediate','abandoned') + $protected) {
         $agents[$role] = @{status='completed';updatedAtUtc=$null}
     }
     $agents.knowledge_keeper.status = 'pending'
+    if ($id -eq 'skipped') { $agents.knowledge_keeper.status = 'skipped' }
     $task = @{taskId=$id;selector=$id;status='completed';currentStage='completed';repositoryIds=@($repo);mode='manual';createdAtUtc='2026-01-01T00:00:00Z';agentStatuses=$agents}
     if ($id -eq 'manual') { $task.closure = @{kind='manual';status='completed'} }
     if ($id -eq 'published') {
@@ -101,7 +102,7 @@ if ($waiting.currentStage -ne 'awaiting_pull_request' -or $waiting.status -ne 'i
 Write-FixturePr 'active' 'completed' $commit
 $null = Invoke-FixturePoll
 $null = Invoke-FixturePoll
-foreach ($id in 'active','immediate') {
+foreach ($id in 'active','immediate','skipped') {
     $closure = Get-Content "$state/tasks/$id/task-closure.json" -Raw | ConvertFrom-Json
     if ($closure.kind -ne 'pr-completed' -or $closure.status -ne 'knowledge-update-pending' -or
         ((Get-Content "$scripts/$id.launches") -join ',') -ne 'orchestrator,knowledge_keeper') { throw "Incorrect finalization sequence for $id." }
@@ -110,4 +111,4 @@ foreach ($id in $protected) {
     if ((Test-Path "$scripts/$id.launches") -or (Test-Path "$state/tasks/$id/pull-request-status.json")) { throw "Poll displaced $id." }
 }
 if ((Test-Path "$scripts/abandoned.launches") -or (Get-Content "$state/tasks/abandoned/task.json" -Raw | ConvertFrom-Json).status -ne 'waiting_for_input') { throw 'Abandonment must ask the author.' }
-[pscustomobject]@{Passed=$true;Checks=@('active-then-merged','merged-first-poll','exactly-once','abandoned')+$protected}
+[pscustomobject]@{Passed=$true;Checks=@('active-then-merged','merged-first-poll','skipped-keeper','exactly-once','abandoned')+$protected}

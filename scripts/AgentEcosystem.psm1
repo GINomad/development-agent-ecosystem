@@ -247,8 +247,12 @@ function Assert-EcosystemConfig {
     if ([bool]$Config.health.automaticRecovery.allowExternalWrites) { throw 'Health automatic recovery must not perform external writes.' }
     if ([string]$Config.health.automaticRecovery.sandboxMode -ne 'workspace-write') { throw 'Automatic Health recovery must use workspace-write.' }
     if ([string]$Config.health.automaticRecovery.elevatedFallback.sandboxMode -ne 'danger-full-access' -or -not [bool]$Config.health.automaticRecovery.elevatedFallback.useByDefault -or [bool]$Config.health.automaticRecovery.elevatedFallback.requiresDashboardApproval) { throw 'Host-compatible Health recovery must be enabled by default under the standing user authorization.' }
-    if ([int]$Config.health.automaticRecovery.elevatedFallback.maxAttemptsPerFailureSignature -lt 0 -or [int]$Config.health.automaticRecovery.elevatedFallback.maxAttemptsPerFailureSignature -gt 1) { throw 'Elevated Health recovery allows at most one attempt per failure signature.' }
-    if ([int]$Config.health.automaticRecovery.maxAttemptsPerFailureSignature -lt 0 -or [int]$Config.health.automaticRecovery.maxAttemptsPerFailureSignature -gt 3) { throw 'Health automatic recovery attempts must be between 0 and 3.' }
+    $recovery = $Config.health.automaticRecovery
+    foreach ($policy in @($recovery, $recovery.elevatedFallback, $recovery.targetedResume)) {
+        if ($policy.maxAttemptsPerFailureSignature -notin @(0,1,2,3)) {
+            throw 'Health repair and targeted resume limits must be between 0 and 3.'
+        }
+    }
 
     $profileIds = @{}
     foreach ($profile in @($Config.credentialProfiles)) {

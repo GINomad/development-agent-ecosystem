@@ -287,7 +287,7 @@ $resultPath = Join-Path $taskRoot 'health-recovery-result.json'
 if (Test-Path -LiteralPath $resultPath -PathType Leaf) {
     try {
         $candidateResult = Get-Content -LiteralPath $resultPath -Raw -Encoding UTF8 | ConvertFrom-Json
-        if ([string]$candidateResult.failureSignature -eq $signature -and [string]$candidateResult.status -eq 'repaired') {
+        if ([string]$candidateResult.failureSignature -eq $signature -and [string]$candidateResult.status -in @('repaired','validation-pending')) {
             $existingRepairedResult = $candidateResult
         }
     }
@@ -304,6 +304,18 @@ $unfinalizedRepairedAttempts = @($attempts | Where-Object {
 # Reuse exactly one such result to finish host-side validation; do not consume a
 # second model attempt or treat this interrupted finalization as a retry.
 $reuseExistingRepairedResult = $null -ne $existingRepairedResult -and $unfinalizedRepairedAttempts.Count -eq 1
+$validationCheckpoint = Join-Path $taskRoot 'health-validation-pending.json'
+if ($reuseExistingRepairedResult -and $existingRepairedResult.status -eq 'validation-pending') {
+    # Never validate an old candidate against a different checkout or task.
+    $pending = if (Test-Path -LiteralPath $validationCheckpoint) {
+        Get-Content -LiteralPath $validationCheckpoint -Raw -Encoding UTF8 | ConvertFrom-Json
+    }
+    $reuseExistingRepairedResult = $null -ne $pending -and
+        $pending.attemptId -eq $unfinalizedRepairedAttempts[0].attemptId -and
+        $pending.failureSignature -eq $signature -and
+        $pending.resultHash -eq (Get-EcosystemFileSha256 -Path $resultPath) -and
+        $pending.fingerprint -eq (& (Join-Path $PSScriptRoot 'Get-EcosystemSourceFingerprint.ps1') -Root $workspace).Fingerprint
+}
 $attemptCount = @($attempts | Where-Object {
     $recordExecutionMode = if ($_.PSObject.Properties['executionMode']) { [string]$_.executionMode } else { 'sandboxed' }
     $_.failureSignature -eq $signature -and $_.type -eq 'recovery-started' -and
@@ -401,7 +413,7 @@ Ecosystem workspace: $workspace
 $diagnosisInstruction
 $dirtyInstruction
 
-If the evidence identifies a recognized provider usage or spend limit and configured providerRouting.limitFallback is enabled with a distinct fallback provider, treat that configured fallback as the authorized bounded control-plane recovery before classifying the provider condition as external authority. Return status=repaired with requiresUserInput=false and an exact fallback evidence path; do not request a provider administrator in that case. If the evidence identifies a source-controlled defect in this ecosystem, implement the smallest repair inside the ecosystem workspace. You may update ecosystem configuration, prompts, skills, dashboard, schemas, scripts, tests, and diagrams. You must not access or modify product repositories, weaken sandbox or approval gates, expose credentials, perform network or external writes, commit, push, delete task history, or start another workflow yourself. Preserve unrelated work. Run the exact failed check and scripts/Test-AgentEcosystem.ps1. If another configured role owns the repair, do not perform that role's work: return its agent ID in routeAgentId, set repairOwner consistently, and set requiresUserInput=false. Use Developer for product code, tests, or pipeline YAML; Requirements Analyst for unresolved requirements evidence; Knowledge Keeper for persisted knowledge/context contracts; Reviewer for candidate review work; Review Verifier for independent finding, coverage, or lifecycle verification; Pipeline Monitor for pipeline observation or provider-side diagnosis. Set routeAgentId=null when repaired here or when human input is required. Credentials, external authority, approval decisions, and genuinely ambiguous evidence require repairOwner=human and requiresUserInput=true. Whenever requiresUserInput=true, populate humanIntervention with the exact request, why automation cannot safely proceed, one or more actionable options, one recommended option copied exactly from options, and the rationale for that recommendation. After a validated ecosystem repair, the trusted host coordinator may perform the configured one-shot targeted retry of only the failed agent.
+If the evidence identifies a recognized provider usage or spend limit and configured providerRouting.limitFallback is enabled with a distinct fallback provider, treat that configured fallback as the authorized bounded control-plane recovery before classifying the provider condition as external authority. Return status=repaired with requiresUserInput=false and an exact fallback evidence path; do not request a provider administrator in that case. If the evidence identifies a source-controlled defect in this ecosystem, implement the smallest repair inside the ecosystem workspace. You may update ecosystem configuration, prompts, skills, dashboard, schemas, scripts, tests, and diagrams. You must not access or modify product repositories, weaken sandbox or approval gates, expose credentials, perform network or external writes, commit, push, delete task history, or start another workflow yourself. Preserve unrelated work. Run the focused check for the specific change. After it passes, report status=validation-pending with repairOwner=ecosystem_recovery, requiresUserInput=false and the exact focused test evidence. The trusted host runs scripts/Test-AgentEcosystem.ps1 outside this model invocation. Do not start that suite yourself or report a source change as repaired before host validation. If another configured role owns the repair, do not perform that role's work: return its agent ID in routeAgentId, set repairOwner consistently, and set requiresUserInput=false. Use Developer for product code, tests, or pipeline YAML; Requirements Analyst for unresolved requirements evidence; Knowledge Keeper for persisted knowledge/context contracts; Reviewer for candidate review work; Review Verifier for independent finding, coverage, or lifecycle verification; Pipeline Monitor for pipeline observation or provider-side diagnosis. Set routeAgentId=null when repaired here or when human input is required. Credentials, external authority, approval decisions, and genuinely ambiguous evidence require repairOwner=human and requiresUserInput=true. Whenever requiresUserInput=true, populate humanIntervention with the exact request, why automation cannot safely proceed, one or more actionable options, one recommended option copied exactly from options, and the rationale for that recommendation. After a validated ecosystem repair, the trusted host coordinator may perform the configured bounded targeted retry of only the failed agent.
 
 Before returning a report or humanIntervention, apply the shared writing skill for each language from the ecosystem workspace. Use plugins/development-agent-ecosystem/skills/humanizer/SKILL.md for English and plugins/development-agent-ecosystem/skills/humanizer-ru/SKILL.md for Russian. Ask in the operator's language, put the decision first and explain the consequences. Preserve the exact recommended option and all machine fields. If the skill itself is unavailable, state that in the diagnosis and keep the question plain.
 Return only the JSON object required by the configured output schema. Use the exact failure signature $signature. Set humanIntervention to null whenever requiresUserInput is false.
@@ -434,6 +446,7 @@ $arguments = @(
 
 $recoveryWasValidated = $false
 $repairTerminalRecorded = $false
+$validationInterrupted = $false
 try {
     if ($reuseExistingRepairedResult) {
         $recovery = $existingRepairedResult
@@ -486,12 +499,40 @@ try {
         return [pscustomobject]@{ SchemaVersion='1.0.0'; Status='superseded'; TaskId=$TaskId; FailureSignature=$signature; TaskProgressRestored=$false; ResultPath=$null; RecoveryCommit=$null; TargetedResume=$null }
     }
 
-    if ([string]$recovery.status -eq 'repaired') {
+    if ([string]$recovery.status -in @('repaired','validation-pending')) {
         $validationSourceBefore = & (Join-Path $PSScriptRoot 'Get-EcosystemSourceFingerprint.ps1') -Root $workspace
-        $validation = @(& (Join-Path $PSScriptRoot 'Test-AgentEcosystem.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome)
+        if ($recovery.status -eq 'validation-pending') {
+            if ($recovery.repairOwner -ne 'ecosystem_recovery' -or $recovery.requiresUserInput -or
+                $recovery.routeAgentId -or -not @($recovery.validation).Count) {
+                throw 'Expected an ecosystem repair with focused verification and no pending user input.'
+            }
+            if ($reuseExistingRepairedResult -and $pending.fingerprint -ne $validationSourceBefore.Fingerprint) {
+                throw 'Ecosystem source changed after loading the validation checkpoint.'
+            }
+            $checkpoint = [ordered]@{
+                attemptId=$attempt.attemptId
+                failureSignature=$signature
+                resultHash=Get-EcosystemFileSha256 -Path $resultPath
+                fingerprint=$validationSourceBefore.Fingerprint
+            }
+            Write-Utf8NoBomAtomic -Path $validationCheckpoint -Content ($checkpoint | ConvertTo-Json -Compress)
+        }
+        try {
+            $validation = @(& (Join-Path $PSScriptRoot 'Test-AgentEcosystem.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome)
+        }
+        catch [System.OperationCanceledException], [System.Management.Automation.PipelineStoppedException] {
+            $validationInterrupted = $recovery.status -eq 'validation-pending'
+            throw
+        }
         if ($validation.Count -ne 1 -or -not [bool]$validation[0].Passed) { throw 'Complete ecosystem validation did not return exactly one Passed=true result.' }
         $validationSourceAfter = & (Join-Path $PSScriptRoot 'Get-EcosystemSourceFingerprint.ps1') -Root $workspace
         if ([string]$validationSourceBefore.Fingerprint -ne [string]$validationSourceAfter.Fingerprint) { throw 'Complete ecosystem validation changed source content; the repair must be revalidated before publication.' }
+        if ($recovery.status -eq 'validation-pending') {
+            if ($checkpoint.resultHash -ne (Get-EcosystemFileSha256 -Path $resultPath)) { throw 'Recovery candidate changed during validation.' }
+            if (-not (Test-HealthRecoveryOwnsCurrentRun -TaskPath $taskPath -ExpectedRunId $ExecutionRunId -ExpectedLeaseId $WorkspaceLeaseId -ExpectedRevision $attempt.taskRevision)) {
+                throw 'The validated recovery was superseded by a different task run.'
+            }
+        }
         if ([bool]$config.health.automaticRecovery.commitVerifiedRepairs) {
             $postValidationChanges = @(git -C $workspace status --porcelain)
             if ($LASTEXITCODE -ne 0) { throw 'Unable to inspect the validated ecosystem repair before commit.' }
@@ -543,8 +584,12 @@ try {
             & (Join-Path $PSScriptRoot 'Write-AgentActivity.ps1') -TaskId $TaskId -AgentId health_check -Level success -Stage health_recovery_push -Summary ('Validated ecosystem repair published to {0}/{1} at {2}.' -f $recoveryPush.remote,$deliveryBranch,$recoveryCommit) -Details ('Trusted host verified remote commit {0} contains validated repair commit {1} after a normal non-force, non-tag delivery.' -f $deliveryCommit,$recoveryCommit) -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
             & (Join-Path $PSScriptRoot 'Add-TaskEvent.ps1') -TaskId $TaskId -Actor health_check -Type external-action -Summary ('Health Check published verified ecosystem repair {0}.' -f $recoveryCommit) -Artifact $recoveryDeliveryPath -Evidence @($resultPath) -TargetAgentId health_check -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
         }
-        & (Join-Path $PSScriptRoot 'Set-AgentTaskStatus.ps1') -TaskId $TaskId -Status interrupted -Stage health_recovered -Message 'Health recovery passed validation. Preparing the configured one-shot targeted retry.' -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
-        & (Join-Path $PSScriptRoot 'Invoke-EcosystemHealthCheck.ps1') -TaskId $TaskId -Repair -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
+        & (Join-Path $PSScriptRoot 'Set-AgentTaskStatus.ps1') -TaskId $TaskId -Status interrupted -Stage health_recovered -Message 'Health recovery passed validation. Preparing the configured bounded targeted retry.' -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
+        if ($recovery.status -eq 'validation-pending') {
+            $recovery.status = 'repaired'
+            $recovery.validation = @($recovery.validation) + 'Trusted host completed Test-AgentEcosystem.ps1 and verified source identity.'
+            Write-Utf8NoBomAtomic -Path $resultPath -Content ($recovery | ConvertTo-Json -Depth 20)
+        }
         & (Join-Path $PSScriptRoot 'Set-AgentTaskStatus.ps1') -TaskId $TaskId -AgentId health_check -AgentStatus completed -Stage health_recovered -Message "Health recovery completed and $(@($validation.Checks).Count) ecosystem checks passed." -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
         $recoveryWasValidated = $true
     }
@@ -629,7 +674,8 @@ try {
     [pscustomobject]@{ SchemaVersion='1.0.0'; Status=[string]$recovery.status; EcosystemRepairStatus=[string]$recovery.status; TargetedResumeStatus=if($targetedResume){[string]$targetedResume.Status}else{$null}; TaskProgressRestored=[bool]($targetedResume -and [string]$targetedResume.Status -eq 'completed'); TaskId=$TaskId; FailureSignature=$signature; ResultPath=$resultPath; LogPath=$logPath; PreservationCommit=$preservationCommit; RecoveryCommit=$recoveryCommit; RecoveryPush=$recoveryPush; TargetedResume=$targetedResume }
 }
 catch {
-    $failedAttempt = [ordered]@{ type=if($repairTerminalRecorded){'recovery-followup-failed'}else{'recovery-failed'}; attemptId=$attempt.attemptId; failureSignature=$signature; timestampUtc=[DateTime]::UtcNow.ToString('o'); ecosystemRepairStatus=if($repairTerminalRecorded){[string]$recovery.status}else{$null}; error=$_.Exception.Message }
+    $failureType = if ($repairTerminalRecorded) { 'recovery-followup-failed' } elseif ($validationInterrupted) { 'recovery-validation-interrupted' } else { 'recovery-failed' }
+    $failedAttempt = [ordered]@{ type=$failureType; attemptId=$attempt.attemptId; failureSignature=$signature; timestampUtc=[DateTime]::UtcNow.ToString('o'); ecosystemRepairStatus=if($repairTerminalRecorded){[string]$recovery.status}else{$null}; error=$_.Exception.Message }
     [IO.File]::AppendAllText($attemptsPath, ($failedAttempt | ConvertTo-Json -Compress) + [Environment]::NewLine, (New-Object Text.UTF8Encoding($false)))
     if ($recoveryWasValidated -and $RecoveryDepth -lt 2) {
         $followupSummary = "Post-repair targeted resume failed before '$([string]$failure.agentId)' could complete: $($_.Exception.Message)"

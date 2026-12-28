@@ -1107,6 +1107,28 @@ catch {
     }
     $hostCompatibilityReady = $false
     $automaticTargetedResume = $null
+    # A successful provider exit without a final status is a checkpoint
+    # problem. Retry the affected role before running a source repair suite.
+    # Write-AgentFailure has already terminalized this direct target.
+    if (-not $HealthRecoveryRetry -and -not $continuationInProgress -and
+        $TargetAgentId -eq $failureAgentId -and [bool]$config.health.enabled -and
+        [bool]$config.health.checkOnWorkflowFailure -and [bool]$config.health.automaticRecovery.enabled -and
+        [bool]$config.health.automaticRecovery.targetedResume.enabled -and
+        $failureMessage.StartsWith("Targeted agent '$failureAgentId' host run ended without a terminal agent status")) {
+        $retryParameters = @{
+            TaskId = $TaskId
+            FailurePath = $failureHandoff.FailurePath
+            RecoveryEvidencePath = $failureHandoff.FailurePath
+            RetryMissingTerminalStatus = $true
+            ExecutionRunId = [string]$workspaceLease.RunId
+            WorkspaceLeaseId = [string]$workspaceLease.LeaseId
+            ConfigPath = $ConfigPath
+            CodexHome = $CodexHome
+            ElevatedApproved = [bool]$ElevatedApproved
+        }
+        $checkpointRetry = & (Join-Path $PSScriptRoot 'Start-HealthTargetedResume.ps1') @retryParameters
+        if ($checkpointRetry.Status -ne 'not-eligible') { return $checkpointRetry }
+    }
     if (-not $HealthRecoveryRetry -and [bool]$config.health.enabled -and [bool]$config.health.checkOnWorkflowFailure) {
         try {
             $healthCheckResult = & (Join-Path $PSScriptRoot 'Invoke-EcosystemHealthCheck.ps1') -TaskId $TaskId -Repair -ConfigPath $ConfigPath -CodexHome $CodexHome

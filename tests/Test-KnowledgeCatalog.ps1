@@ -118,7 +118,32 @@ try {
 } finally {
     [IO.File]::WriteAllText($markerPath,$originalMarker)
 }
-$indexReceipt=& (Join-Path $root 'scripts/Update-KnowledgeCatalog.ps1') -ConfigPath $configPath -PublicationTaskId 'published-task' -PublicationSha256 $publishedHash
+# A second publisher must wait for the full transaction, including the
+# interval when the first writer is still waiting for the inner index lock.
+$catalogDir=Join-Path $config.runtime.stateRoot 'knowledge-catalog'
+$indexLock=[IO.File]::Open((Join-Path $catalogDir 'index.lock'),'OpenOrCreate','ReadWrite','None')
+$writer=[PowerShell]::Create()
+try {
+    $null=$writer.AddCommand((Join-Path $root 'scripts/Update-KnowledgeCatalog.ps1')).AddParameter('ConfigPath',$configPath).AddParameter('PublicationTaskId','published-task').AddParameter('PublicationSha256',$publishedHash)
+    $pending=$writer.BeginInvoke()
+    $wait=[Diagnostics.Stopwatch]::StartNew()
+    $held=$false
+    while (-not $pending.IsCompleted -and $wait.Elapsed.TotalSeconds -lt 30) {
+        try {
+            $probe=[IO.File]::Open((Join-Path $catalogDir 'publication.lock'),'OpenOrCreate','ReadWrite','None')
+            $probe.Dispose()
+        }
+        catch [IO.IOException] { $held=$true; break }
+        Start-Sleep -Milliseconds 100
+    }
+    $indexLock.Dispose()
+    $result=@($writer.EndInvoke($pending))
+    Assert-That ($held -and $result.Count -eq 1) 'Catalog publication did not serialize writers or return a single receipt.'
+    $indexReceipt=$result[0]
+} finally {
+    $indexLock.Dispose()
+    $writer.Dispose()
+}
 Assert-That ($indexReceipt.indexedPublicationSha256 -eq $publishedHash) 'Indexing did not bind to the exact published artifact.'
 $vaultMarker=Read-KnowledgeJson $markerPath
 Assert-That ($indexReceipt.obsidianCatalogHash -eq $vaultMarker.catalogHash -and $vaultMarker.catalogHash -eq (Get-EcosystemFileSha256 (Join-Path $config.runtime.stateRoot 'knowledge-catalog/index.json'))) 'Retry did not publish the exact catalog revision to the headless vault.'

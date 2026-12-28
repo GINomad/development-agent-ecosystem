@@ -880,7 +880,7 @@
                 "maxAttemptsPerFailureSignature": {
                   "type": "integer",
                   "minimum": 0,
-                  "maximum": 1
+                  "maximum": 3
                 }
               }
             },
@@ -900,10 +900,14 @@
                 "requireSuccessfulRepair": {
                   "const": true
                 },
+                "retryMissingTerminalStatus": {
+                  "type": "boolean",
+                  "default": true
+                },
                 "maxAttemptsPerFailureSignature": {
                   "type": "integer",
                   "minimum": 0,
-                  "maximum": 1
+                  "maximum": 3
                 },
                 "allowedAgentIds": {
                   "type": "array",
