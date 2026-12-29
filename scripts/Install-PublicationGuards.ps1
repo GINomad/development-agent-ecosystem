@@ -5,9 +5,13 @@ $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $top=git -C $root rev-parse --show-toplevel
 if($LASTEXITCODE -or [IO.Path]::GetFullPath($top) -ne [IO.Path]::GetFullPath($root)){throw 'Use the dedicated ecosystem checkout.'}
-foreach($hook in 'pre-commit','pre-push'){
+foreach($hook in 'pre-commit','commit-msg','pre-push'){
     $path=Join-Path $root ".githooks/$hook"
     if(-not (Test-Path $path -PathType Leaf)){throw "Missing $hook guard."}
+}
+if(-not (Get-Command node -CommandType Application -ErrorAction SilentlyContinue) -or
+   -not (Test-Path -LiteralPath (Join-Path $root 'scripts/Test-PublicationContent.cjs') -PathType Leaf)){
+    throw 'Node.js and the publication content check are required.'
 }
 $existing=git -C $root config --get core.hooksPath
 if($LASTEXITCODE -notin @(0,1)){throw 'Cannot determine configured Git hooks.'}

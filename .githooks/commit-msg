@@ -1,0 +1,2 @@
+#!/bin/sh
+exec node "$(git rev-parse --show-toplevel)/scripts/Test-PublicationContent.cjs" "$(git rev-parse --show-toplevel)" message "$1"

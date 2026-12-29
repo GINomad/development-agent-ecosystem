@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([string] $Root, [string] $Revision, [switch] $History)
+param([string] $Root, [string] $Revision, [switch] $History, [string] $RemoteRef)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 # Windows PowerShell 5.1 can leave PSScriptRoot empty during -File parameter binding.
@@ -29,4 +29,10 @@ $privatePaths+=@($paths|Where-Object {
     $_ -match '(^|/)skills/(sample|beta|alpha|sample-client|sample-interface|verify-insurance|verify-loan)([-_/]|$)'
 })
 if ($privatePaths.Count) { throw "Publication tree contains $($privatePaths.Count) private project/runtime paths. Remove them from the index while preserving local files." }
+$mode = if ($History) { 'history' } elseif ($Revision) { 'revision' } else { 'index' }
+$arguments = @((Join-Path $PSScriptRoot 'Test-PublicationContent.cjs'), $Root, $mode)
+if ($Revision) { $arguments += $Revision }
+if ($RemoteRef) { $arguments += $RemoteRef }
+& node @arguments
+if ($LASTEXITCODE -ne 0) { throw 'Publication content check failed. Remove private data or correct the inspection error.' }
 [pscustomobject]@{Passed=$true; TrackedFiles=$paths.Count; PrivateFiles=0; Scope=if ($Revision) {$Revision} else {'index'}}

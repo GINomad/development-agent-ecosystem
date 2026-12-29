@@ -84,7 +84,8 @@ revision-bound knowledge sources; it does not authorize Git publication.
 
 ## Publication boundary and local migration
 
-config/agents.json is a non-sensitive example. Keep actual organizational URLs,
+The [commit privacy rule](../AGENTS.md) applies to all manual and automated
+changes. Only fictional bindings belong in `config/agents.json`. Keep actual organizational URLs,
 repository locations, reviewer identities and installation settings in ignored
 config/agents.local.json. The default runtime resolves that private file when it
 exists; an explicitly selected custom configuration remains authoritative.
@@ -93,7 +94,14 @@ cleanup. Do not copy it into a plugin or published bundle.
 
 .gitignore excludes knowledge/managed/projects, knowledge/local, artifacts and
 local JSON. Test-PublicationBoundary.ps1 checks the index or a supplied revision
-and rejects private paths even if force-added. Trusted recovery hosts run the
+and rejects private paths even if force-added. The content check reads the
+staged Git objects and the commit message guard checks the subject and body.
+Pre-push checks cover the destination ref and reachable history. The scanner
+uses identifiers from ignored `config/agents.local.json`. Put additional aliases
+and client names in an ignored `config/publication.local.json` JSON array of
+strings. Never put the actual blocked terms in a tracked file. Changing the
+fictional bindings requires an explicit review of the template digest in
+`scripts/Test-PublicationContent.cjs`. Trusted recovery hosts run the
 guard after staging and before committing. Run it before any manual publication:
 
 ```powershell

@@ -84,7 +84,7 @@ function Publish-VerifiedHealthRepairBranch {
     if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($branch)) { throw 'Validated ecosystem repair cannot be pushed from a detached HEAD.' }
     if ($branch -in @('main','master')) {
         $signaturePrefix = $FailureSignature.Substring(0, [Math]::Min(12, $FailureSignature.Length))
-        $branch = '{0}/{1}-{2}' -f ([string]$Policy.repairBranchPrefix).TrimEnd('/'), $TaskId, $signaturePrefix
+        $branch = '{0}/repair-{1}' -f ([string]$Policy.repairBranchPrefix).TrimEnd('/'), $signaturePrefix
         $branchRef = 'refs/heads/{0}' -f $branch
         $existingCommit = ([string](& git -C $Workspace show-ref --verify --hash $branchRef 2>$null)).Trim()
         $showRefExitCode = [int]$LASTEXITCODE
@@ -554,7 +554,7 @@ try {
                     throw "Unable to stage the validated ecosystem repair: $($gitAddOutput -join [Environment]::NewLine)"
                 }
                 & (Join-Path $PSScriptRoot 'Test-PublicationBoundary.ps1') -Root $workspace | Out-Null
-                $commitMessage = "fix(ecosystem): health recovery $($signature.Substring(0, 12))"
+                $commitMessage = 'fix(ecosystem): apply verified recovery'
                 & git -C $workspace commit -m $commitMessage
                 if ($LASTEXITCODE -ne 0) { throw 'Unable to commit the validated ecosystem repair.' }
                 $recoveryCommit = (& git -C $workspace rev-parse HEAD).Trim()

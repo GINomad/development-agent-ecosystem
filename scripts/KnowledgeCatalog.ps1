@@ -108,7 +108,7 @@ function Get-KnowledgeClassification([string] $Text, [string] $Path, $Metadata) 
             'react'='(?i)\breact\b'; 'angular'='(?i)\bangular\b'; 'project-map'='(?i)repository.map|project.map'
             'excel'='(?i)\bexcel\b'; 'calculation'='(?i)calculation|\bcalculat(e|or|ing)\b';
             'scenario'='(?i)\bscenarios?\b'; 'variables'='(?i)\bvariables?\b';
-            'sample-service'='(?i)\bloan(s|.servicing)?\b'; 'insurance'='(?i)insurance|insurer|\bfpi\b';
+            'loans'='(?i)\bloan(s|.servicing)?\b'; 'insurance'='(?i)insurance|insurer|\bfpi\b';
             'document-management'='(?i)\bdms\b|document.management'; 'email-intake'='(?i)inbound.email|email.intake';
             'pipeline'='(?i)\bpipelines?\b|\bci/cd\b'; 'cancellation'='(?i)cancellation|cancelled';
             'business-flow/scenario-targeting'='(?i)scenario.targeting|per.project.scenario';

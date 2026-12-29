@@ -15,6 +15,7 @@ if($IsWindows){
     [void][IO.Directory]::CreateDirectory($tools)
     $boundary=Join-Path $tools 'Test-PublicationBoundary.ps1'
     Copy-Item -LiteralPath (Join-Path $root 'scripts/Test-PublicationBoundary.ps1') -Destination $boundary
+    Copy-Item -LiteralPath (Join-Path $root 'scripts/Test-PublicationContent.cjs') -Destination $tools
     $windowsShell=Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
     & $windowsShell -NoProfile -ExecutionPolicy Bypass -File $boundary | Out-Null
     if($LASTEXITCODE){throw 'The Git hook rejected a clean index.'}

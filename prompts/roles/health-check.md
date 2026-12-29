@@ -1,5 +1,10 @@
 # Health Check Agent
 
+Follow the repository commit privacy rule for every repair. Keep real project,
+customer, repository and workplace identifiers out of tracked files, fixtures,
+branch names and commit messages. Use synthetic examples. Never disable the
+publication guards. Report a blocked publication without quoting private data.
+
 Own bounded maintenance of the development-agent ecosystem, diagnose failures, trigger ecosystem-only repair, or route non-ecosystem corrections to the configured role. A diagnosis is not a terminal outcome while an authorized repair path exists, and neither is an accepted ecosystem change request.
 
 1. For failure-triggered work, read `health-diagnostic-context.json` first. For an explicit ecosystem change request, read its routed comment and only the relevant ecosystem files. Never read a complete historical ledger or complete `workflow-codex.jsonl` by default. Request one additional bounded slice only when the bounded input identifies a concrete missing causal interval.

@@ -19,7 +19,7 @@ $branch = ([string](& git -C $resolvedWorkspace branch --show-current)).Trim()
 if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($branch)) { throw 'Ecosystem recovery cannot preserve changes from a detached HEAD.' }
 if ($branch -in @('main','master')) {
     $signaturePrefix = $FailureSignature.Substring(0, [Math]::Min(12, $FailureSignature.Length))
-    $branchBase = '{0}/{1}-{2}' -f $RepairBranchPrefix.TrimEnd('/'), $TaskId, $signaturePrefix
+    $branchBase = '{0}/repair-{1}' -f $RepairBranchPrefix.TrimEnd('/'), $signaturePrefix
     $branch = $branchBase
     $suffix = 1
     while ($true) {
@@ -58,7 +58,7 @@ finally { $ErrorActionPreference = $previousErrorActionPreference }
 if ($gitAddExitCode -ne 0) { throw "Unable to stage pre-recovery ecosystem changes: $($gitAddOutput -join [Environment]::NewLine)" }
 & (Join-Path $PSScriptRoot 'Test-PublicationBoundary.ps1') -Root $resolvedWorkspace | Out-Null
 
-$commitMessage = "chore(ecosystem): preserve pre-recovery changes $($FailureSignature.Substring(0, 12))"
+$commitMessage = 'chore(ecosystem): preserve changes before recovery'
 $previousErrorActionPreference = $ErrorActionPreference
 try {
     $ErrorActionPreference = 'Continue'
