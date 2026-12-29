@@ -74,11 +74,16 @@ $route=Join-Path $root 'scripts/Set-ChatExecutionMode.ps1'
 if((& $route @inputs).Mode -ne 'ask'){throw 'Missing first-run question.'}
 $null=& $route @inputs -Mode ecosystem
 $null=& $route @inputs -ProjectId library -Mode chat
-if((& $route @inputs -ProjectId library).Mode -ne 'chat' -or (& $route @inputs).Mode -ne 'ecosystem'){throw 'Unexpected routing precedence.'}
-if((& $route @inputs -ProjectId library -Mode inherit).Mode -ne 'ecosystem'){throw 'Failed to reset preference.'}
+if((& $route @inputs -ProjectId library).Mode -ne 'ask' -or (& $route @inputs).Mode -ne 'ask'){throw 'Saved route bypassed explicit choice.'}
+if((& $route @inputs -ProjectId library -Mode inherit).LegacyPreference -ne 'ecosystem'){throw 'Legacy setting lost.'}
 $null=& $route @inputs -Mode ask
 $installer=Join-Path $root 'scripts/Install-ChatRouting.ps1'
+[void][IO.Directory]::CreateDirectory($homePath)
+$guidePath=Join-Path $homePath 'AGENTS.md'
+[IO.File]::WriteAllText($guidePath,"Keep me`n<!-- development-agent-ecosystem:routing:start -->`nOld default`n<!-- development-agent-ecosystem:routing:end -->")
 $null=& $installer @inputs
+$guide=[IO.File]::ReadAllText($guidePath)
+if(!$guide.Contains('Keep me') -or $guide.Contains('Old default') -or !$guide.Contains('Как выполнить задачу') -or !$guide.Contains('Invoke-TaskControl.ps1')){throw 'Unsafe routing upgrade.'}
 if(-not (& $installer @inputs).Current){throw 'Chat routing not idempotent.'}
 # Exercise the exact comparison used by setup without touching operator remotes.
 $plain=Get-SetupRemoteIdentity -Url 'https://example.test/team/app'

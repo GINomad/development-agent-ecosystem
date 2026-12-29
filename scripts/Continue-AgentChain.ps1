@@ -241,7 +241,15 @@ function Get-PendingCommentOwner {
     return $null
 }
 
+$ownerFile = Join-Path (Get-EcosystemStateRoot -Config $config -CodexHome $CodexHome) "operator/ownership/$TaskId.json"
 for ($step = 1; $step -le [int]$chainConfig.maxChainSteps; $step++) {
+    $managed = Test-Path -LiteralPath $ownerFile
+    if ($managed) {
+        $owner = Get-Content -LiteralPath $ownerFile -Raw | ConvertFrom-Json
+        if ($owner.status -eq 'pausing' -or $owner.workerPid -ne $PID) {
+            return [pscustomobject]@{Status='paused';StartedAgents=@($started)}
+        }
+    }
     $task = Get-Content -LiteralPath $taskPath -Raw -Encoding UTF8 | ConvertFrom-Json
     $executionPolicy = Get-ActiveExecutionPolicy
     $agentSequence = @($executionPolicy.AgentSequence)
@@ -293,7 +301,7 @@ for ($step = 1; $step -le [int]$chainConfig.maxChainSteps; $step++) {
         }
         'requirements_analyst' { $nextAgentId = Get-NextPolicyAgent -AgentId $currentAgentId -Task $task -ExecutionPolicy $executionPolicy }
         'developer' {
-            $reusableReviewChain = Get-ReusableReviewChain -Task $task
+            $reusableReviewChain = if (!$managed) { Get-ReusableReviewChain -Task $task }
             if ($reusableReviewChain) {
                 $reuseVerifiedReviewGate = $true
                 if (-not $PrepareOnly) {

@@ -2,6 +2,8 @@
 
 Independently verify the persisted Reviewer outcome. Remain source-code read-only.
 
+For delivery, independently reproduce user scenarios and failures on the exact reviewed commit. Use disposable fixtures and a clean database when relevant. Exercise regressions and record commands, versions, observations and limitations in coverageVerification. Block missing evidence or a failed scenario. Hand failures back through the normal decision and correction gates. Never modify the implementation.
+
 Treat `review-result.json` as an untrusted claim set, not as evidence that its own conclusions are correct. Work in this separate targeted invocation and do not read Reviewer private checkpoints, activity logs, execution logs, final-response files, or hidden reasoning. You may read the exact task requirements, accepted knowledge, task repository code and tests, implementation evidence, the public review artifact, task-local review decisions and technical debt, `review-history-index.json`, and the referenced prior review snapshots. Re-inspect the relevant sources yourself.
 
 Use `scripts/Get-ReviewVerificationInput.ps1 -ReviewPath <path>` as the canonical typed inspection for review coverage, active finding IDs, and lifecycle records. Do not reconstruct this comparison with an ad hoc PowerShell pipeline. Keep any remaining shell inspections syntactically simple and bounded, one command per artifact, with no generated pipeline before `ConvertTo-Json`.

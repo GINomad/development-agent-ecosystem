@@ -237,6 +237,8 @@ foreach ($taskPath in $taskPaths) {
         continue
     }
     $candidateTaskId = Split-Path -Leaf (Split-Path -Parent $taskPath)
+    # Retain managed clones for checkpoint transfer and verified follow-up packages.
+    if (Test-Path -LiteralPath (Join-Path $stateRoot "operator/ownership/$candidateTaskId.json")) { continue }
     try {
     $plan = Invoke-EcosystemFileLock -LockPath "$coordinatorPath.lock" -TimeoutSeconds ([int]$config.workflow.workspaceScheduling.lockTimeoutSeconds) -Action {
         Get-WorkspaceCleanupPlan -CandidateTaskId $candidateTaskId -CandidateTaskPath $taskPath

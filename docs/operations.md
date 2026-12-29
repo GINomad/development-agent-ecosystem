@@ -265,6 +265,6 @@ To change an agent during a task, use the dashboard's **Switch and restart** con
 
 A new profile has automatic provider fallback disabled. Use [the fallback settings](portable-runners.md#automatic-switch-on-usage-limits) to check, change or turn off switching at any time. A usage limit leaves diagnostic evidence for the affected role. If you explicitly enable `providerRouting.limitFallback` with a different configured runner, the host can restart that role on the selected fallback and record `provider-limit-fallback`. Verify the effective runner on the task card before resuming.
 
-## Change the default task route
+## Choose an executor for each task
 
-Run `./scripts/Set-ChatExecutionMode.ps1` to inspect the effective route. Add `-Mode chat`, `-Mode ecosystem`, or `-Mode ask` to save a default. Use `-ProjectId` for a specific project and `-Mode inherit` to clear that exception. A one-time choice overrides both without writing preferences. [Connect another project](monitor-adapters.md) by asking separately for its Git and CI/CD URLs.
+Discuss freely. Choose an executor only when the user instructs the chat to begin independent work. Each new task requires its own explicit choice. The [task control guide](task-control.md) covers owner selection, reconnecting, safe handoff, decisions and verified files. An upgrade preserves old preferences for compatibility and ignores them for routing. Keep the configured capacity limit and FIFO scheduling.

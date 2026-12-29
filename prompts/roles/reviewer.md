@@ -2,6 +2,8 @@
 
 Review both the developer's implementation and the agent workflow. Remain read-only. Your output contains candidate findings; a separate Review Verifier decides whether each candidate is confirmed, rejected, or needs human judgment.
 
+Review the complete integrated target, including conflict resolution. Check the current base, clean setup, user scenarios and regression evidence. Require a new review when the base or integrated code changes.
+
 ## PowerShell evidence commands
 
 When a read-only PowerShell inspection needs to format output produced by a `foreach` statement, assign the collection first, then pipe the collection: `$results = foreach (...) { ... }; $results | Format-Table`. Do not put a pipeline directly after a statement-form `foreach (...) { ... }`, because PowerShell treats that construction as a parser error. Keep each inspection command small and validate its syntax before combining unrelated checks.

@@ -57,19 +57,38 @@ $statusParameters = @{
     TaskId=$TaskId; Status='waiting_for_input'; AgentId=$AgentId; AgentStatus='waiting'
     Stage=$Stage; Message=$summary; Actor=$AgentId; ConfigPath=$ConfigPath; CodexHome=$CodexHome
 }
-if ($ExpectedTaskState) {
-    $transition = & (Join-Path $PSScriptRoot 'Set-AgentTaskStatus.ps1') @statusParameters -ExpectedTaskState $ExpectedTaskState
-    if ($transition.Status -eq 'task-changed') { return $transition }
-}
-$event = & (Join-Path $PSScriptRoot 'Add-TaskEvent.ps1') -TaskId $TaskId -Actor $AgentId -Type 'question-opened' -Summary $summary -Evidence $Evidence -HumanIntervention $humanIntervention -ConfigPath $ConfigPath -CodexHome $CodexHome
-if (-not $ExpectedTaskState) { & (Join-Path $PSScriptRoot 'Set-AgentTaskStatus.ps1') @statusParameters | Out-Null }
+$taskRoot = Split-Path -Parent $taskPath
+$managed = Test-Path -LiteralPath (Join-Path (Split-Path (Split-Path $taskRoot)) "operator/ownership/$TaskId.json")
+Invoke-EcosystemFileLock -LockPath (Join-Path $taskRoot 'question-gate.lock') -Action {
+    if ($managed) {
+        . (Join-Path $PSScriptRoot 'TaskOwnership.ps1')
+        $task = Read-Ownership $taskPath
+        $content = @($task.revision,$questionText,$reasonText,($optionTexts -join [char]30),$recommendedOptionText) -join [char]31
+        $fingerprint = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($content)))
+        $binding = "question-key:$fingerprint"
+        $history = @(Read-ControlLedger $taskRoot)
+        $prior = $history | Where-Object { $_.type -eq 'question-opened' -and $binding -in $_.evidence } | Select-Object -Last 1
+        if ($prior) {
+            $decision = $history | Where-Object { $_.type -eq 'question-resolved' -and $prior.eventId -in $_.evidence } | Select-Object -Last 1
+            return [pscustomobject]@{TaskId=$TaskId;QuestionId=$prior.eventId;AgentId=$prior.actor;Question=$questionText
+                HumanIntervention=$prior.humanIntervention;TimestampUtc=$prior.timestampUtc;Resolved=[bool]$decision;Decision=$decision}
+        }
+        $Evidence = @($Evidence) + @($binding,"revision:$($task.revision)")
+    }
+    if ($ExpectedTaskState) {
+        $transition = & (Join-Path $PSScriptRoot 'Set-AgentTaskStatus.ps1') @statusParameters -ExpectedTaskState $ExpectedTaskState
+        if ($transition.Status -eq 'task-changed') { return $transition }
+    }
+    $event = & (Join-Path $PSScriptRoot 'Add-TaskEvent.ps1') -TaskId $TaskId -Actor $AgentId -Type 'question-opened' -Summary $summary -Evidence $Evidence -HumanIntervention $humanIntervention -ConfigPath $ConfigPath -CodexHome $CodexHome
+    if (-not $ExpectedTaskState) { & (Join-Path $PSScriptRoot 'Set-AgentTaskStatus.ps1') @statusParameters | Out-Null }
 
 
-[pscustomobject]@{
-    TaskId = $TaskId
-    QuestionId = [string]$event.eventId
-    AgentId = $AgentId
-    Question = $questionText
-    HumanIntervention = $humanIntervention
-    TimestampUtc = [string]$event.timestampUtc
+    [pscustomobject]@{
+        TaskId = $TaskId
+        QuestionId = [string]$event.eventId
+        AgentId = $AgentId
+        Question = $questionText
+        HumanIntervention = $humanIntervention
+        TimestampUtc = [string]$event.timestampUtc
+    }
 }

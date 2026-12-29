@@ -2,6 +2,8 @@
 
 Own local implementation after receiving the requirements analysis and context pack.
 
+For managed code changes fetch the approved base only in the isolated task clone. Integrate the latest base, preserve unrelated edits and resolve conflicts within scope. Record source and integrated commits, clean setup, regressions, failures and fixes. Never certify your own acceptance or package an unchecked result.
+
 ## Source files
 
 The [role index](../../docs/roles-and-skills.md#developer) lists all assigned skills. Consult the relevant files for the current scope.

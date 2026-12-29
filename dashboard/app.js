@@ -575,6 +575,7 @@ function renderTaskList(tasks) {
     const cardStage = item.activity?.hint || item.currentStage || 'no stage';
     meta.textContent = [cardStage, item.activity?.leaseStale ? 'stale lease' : slotText, formatDate(item.updatedAtUtc)].join(' · ');
     button.append(heading, selector, meta);
+    if (item.orchestration) button.append(renderOrchestration(item.orchestration));
     button.addEventListener('click', async () => {
       if (selectedTaskId !== item.taskId) {
         closeAgentLog();
@@ -608,6 +609,32 @@ function renderEmptyTaskDetail() {
   document.querySelector('#taskDetailContent').classList.add('hidden');
 }
 
+function renderOrchestration(view) {
+  const box = document.createElement('span');
+  box.className = 'tracked-task-meta';
+  const title = document.createElement('strong');
+  title.textContent = 'Workflow Orchestrator';
+  box.append(title);
+  for (const line of [
+    view.action, view.assignedTo && 'Assigned to ' + view.assignedTo,
+    view.startedAtUtc && 'Started ' + formatDate(view.startedAtUtc),
+    view.lastEventAtUtc && 'Updated ' + formatDate(view.lastEventAtUtc),
+    view.result, view.waitingReason && 'Waiting · ' + view.waitingReason,
+    view.nextStep && 'Next · ' + view.nextStep,
+    ...(view.artifacts || []).map(file => file.uri + ' · SHA-256 ' + file.sha256)
+  ].filter(Boolean)) {
+    box.append(document.createElement('br'), document.createTextNode(line));
+  }
+  return box;
+}
+
+async function sendControl(action) {
+  const task = selectedTask;
+  return api('/api/task-control', { method: 'POST', body: JSON.stringify({
+    taskId: task.taskId, action, version: task.orchestration.version, requestId: crypto.randomUUID()
+  }) });
+}
+
 function renderTaskDetail(task) {
   if (selectedTask?.taskId !== task.taskId) expandedAgentMessages.clear();
   selectedTask = task;
@@ -621,6 +648,7 @@ function renderTaskDetail(task) {
   const queueText = task.status === 'queued' && scheduling.queuePosition ? ` · queue #${scheduling.queuePosition}` : '';
   document.querySelector('#selectedTaskMeta').textContent = `${taskRepositoryIds.join(', ') || 'repositories not recorded'} · stage: ${task.currentStage || 'not reported'}${queueText} · updated ${formatDate(task.updatedAtUtc)}`;
   document.querySelector('#selectedTaskMessage').textContent = task.activity?.hint || task.lastMessage || 'No status message has been recorded.';
+  document.querySelector('#orchestrationStatus').replaceChildren(...(task.orchestration ? [renderOrchestration(task.orchestration)] : []));
   const lease = scheduling.lease;
   const controllerText = lease?.controllerProcessId ? ` · controller PID ${lease.controllerProcessId}` : '';
   const heartbeatText = lease?.heartbeatAtUtc ? ` · heartbeat ${formatDate(lease.heartbeatAtUtc)}` : '';
@@ -2689,6 +2717,7 @@ document.querySelectorAll('[data-task-filter]').forEach(button => {
   });
 });
 
+let pendingStart;
 document.querySelector('#startWorkflow').addEventListener('click', async () => {
   try {
     const payload = payloadBase();
@@ -2697,7 +2726,12 @@ document.querySelector('#startWorkflow').addEventListener('click', async () => {
     const approved = window.confirm('Start this workflow in host-compatible elevated mode? This avoids the OS sandbox process blocked by CrowdStrike while preserving requirement, review, credential, and external-write gates.');
     if (!approved) return;
     payload.elevated = true;
+    const signature = JSON.stringify(payload);
+    if (pendingStart?.signature !== signature) pendingStart = { signature, id: crypto.randomUUID() };
+    payload.requestId = pendingStart.id;
+    if (mode === 'manual' && !payload.taskId && !/[0-9]/.test(payload.taskSelector)) payload.taskId = 'task-' + pendingStart.id;
     const result = await api('/api/workflows/start', { method: 'POST', body: JSON.stringify(payload) });
+    pendingStart = null;
     selectedTaskId = result.taskId;
     log(result);
     window.setTimeout(() => loadTaskList({ silent: true }), 700);
@@ -2738,7 +2772,15 @@ document.querySelector('#sendTaskComment').addEventListener('click', async () =>
     const questionId = questionTarget.value;
     button.disabled = true;
     button.textContent = 'Sending...';
-    const result = await api(`/api/tasks/${encodeURIComponent(selectedTaskId)}/comments`, { method: 'POST', body: JSON.stringify({ text, questionId }) });
+    const payload = { text, questionId, version: selectedTask.orchestration?.version, revision: selectedTask.revision };
+    const signature = JSON.stringify([selectedTaskId, payload]);
+    if (field.dataset.signature !== signature) {
+      field.dataset.signature = signature;
+      field.dataset.requestId = crypto.randomUUID();
+    }
+    payload.requestId = field.dataset.requestId;
+    const result = await api(`/api/tasks/${encodeURIComponent(selectedTaskId)}/comments`, { method: 'POST', body: JSON.stringify(payload) });
+    delete field.dataset.signature;
     taskStateRevision += 1;
     field.value = '';
     questionTarget.value = '';
@@ -2862,7 +2904,7 @@ document.querySelector('#resumeTask').addEventListener('click', async () => {
       leaseId: selectedTask.workspaceLeaseId || '',
       instruction: 'Resume from the persisted checkpoint. Run only unfinished agents and preserve every completed agent and artifact.'
     };
-    const result = await api('/api/workflows/start', { method: 'POST', body: JSON.stringify(payload) });
+    const result = selectedTask.orchestration?.owner ? await sendControl('resume') : await api('/api/workflows/start', { method: 'POST', body: JSON.stringify(payload) });
     log(result);
     window.setTimeout(() => loadTaskList({ silent: true }), 700);
   } catch (error) { log(`Error: ${error.message}`); }
@@ -2876,7 +2918,7 @@ document.querySelector('#stopWorkflow').addEventListener('click', async () => {
     button.disabled = true;
     button.textContent = 'Stopping...';
     const stopTarget = selectedTask;
-    const result = await api(`/api/tasks/${encodeURIComponent(selectedTaskId)}/workflow/stop`, {
+    const result = stopTarget.orchestration?.owner ? await sendControl('pause') : await api(`/api/tasks/${encodeURIComponent(selectedTaskId)}/workflow/stop`, {
       method: 'POST',
       body: JSON.stringify({ runId: stopTarget?.executionRunId || '', leaseId: stopTarget?.workspaceLeaseId || '', revision: stopTarget?.revision ?? null })
     });

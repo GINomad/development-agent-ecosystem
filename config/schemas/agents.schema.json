@@ -283,6 +283,7 @@
             "agentId": {
               "const": "orchestrator"
             },
+            "taskControl": { "const": "single-owner-v1" },
             "outcomeDrivenTransitions": {
               "const": true
             },

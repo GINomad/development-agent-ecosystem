@@ -116,4 +116,14 @@ switch($Provider){
         foreach($skill in @($portableSkills)+@('analyze-requirements')){Copy-ManagedTree -Source (Join-Path $root ('plugins\development-agent-ecosystem\skills\'+$skill)) -Destination (Join-Path $DestinationRoot ('skills\'+$skill))}
     }
 }
+$guideName = switch ($Provider) { 'claude' {'CLAUDE.md'} 'gemini' {'GEMINI.md'} 'copilot' {'copilot-instructions.md'} default {'AGENTS.md'} }
+$guide = [IO.File]::ReadAllText((Join-Path $root 'prompts/chat-routing.md'))
+$guide += "`nThis standalone profile requires a separately connected host for managed execution. Without a host keep the task unstarted until the user chooses chat.`n"
+$guidePath = Join-Path $DestinationRoot $guideName
+if (!(Test-Path -LiteralPath $guidePath) -or [IO.File]::ReadAllText($guidePath) -ceq $guide) {
+    Write-ManagedText -Path $guidePath -Content $guide
+} else {
+    Write-ManagedText -Path (Join-Path $DestinationRoot 'ecosystem-routing.md') -Content $guide
+    Write-Warning 'Existing client instructions preserved. Import ecosystem-routing.md into your ordinary chat instructions.'
+}
 [pscustomobject]@{Provider=$Provider;DestinationRoot=$DestinationRoot;Preview=[bool]$Preview;Written=@($written);Unchanged=@($unchanged);DashboardInstalled=$false}

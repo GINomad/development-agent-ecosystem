@@ -2,7 +2,7 @@
 
 Browse [role prompts and shared skills](docs/roles-and-skills.md) or jump to the [Developer’s 17 skills and 4 prompts](docs/roles-and-skills.md#developer).
 
-Use the [guided installer](SETUP_WITH_LLM.md) to choose Obsidian or local Markdown folders, configure [CI/CD and assigned reviews](docs/monitor-adapters.md), and check the first project. In a connected chat, paste a task URL or describe a problem. Choose to work in the conversation or start a managed workflow. Say “always use this chat” or “always use the ecosystem” to save your preference.
+Use the [guided installer](SETUP_WITH_LLM.md) to choose storage, review and delivery settings. Discuss freely. Choose an executor only when the user instructs the chat to begin independent work. Each new task requires its own explicit choice. The [task control guide](docs/task-control.md) covers owner selection, reconnecting, safe handoff, decisions and verified files. An upgrade preserves old preferences for compatibility and ignores them for routing. Keep the configured capacity limit and FIFO scheduling.
 
 Start with the [illustrated first-project tour](docs/getting-started.md). Open this checkout in your assistant and ask it to follow [the guided installation prompt](SETUP_WITH_LLM.md). It will identify the host, offer to connect zero or more projects now, offer optional services, then verify the installation. Without projects, setup removes the temporary project after diagnostics and waits for your first real request. For an existing installation, see [diagnostics and updates](docs/installation.md#verify-the-installation).
 

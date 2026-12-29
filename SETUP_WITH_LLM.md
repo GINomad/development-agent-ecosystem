@@ -76,7 +76,7 @@ Ask **“Would you like Obsidian (recommended) or normal Markdown folders on thi
 
 ## Choose how tasks start
 
-In a full installation the managed chat instructions offer “work in this chat” or “start the full ecosystem” for task URLs and problem reports. Start with `ask`. Ask whether to set an explicit default now or leave this question for later. Use `scripts/Set-ChatExecutionMode.ps1` with the selected configuration and `-Mode chat`, `-Mode ecosystem` or `-Mode ask`. Show the saved setting. A project exception uses `-ProjectId` and can be removed with `-Mode inherit`. Current instructions override saved preferences for one request. A route grants no additional permissions. Explain that five tasks can run concurrently by default. Each has an isolated clone and one active workflow role. Additional tasks wait in FIFO order. Keep explicit operator limits on upgrades.
+Discuss freely. Choose an executor only when the user instructs the chat to begin independent work. Each new task requires its own explicit choice. The [task control guide](docs/task-control.md) covers owner selection, reconnecting, safe handoff, decisions and verified files. An upgrade preserves old preferences for compatibility and ignores them for routing. Keep the configured capacity limit and FIFO scheduling.
 
 ### Choose optional components
 

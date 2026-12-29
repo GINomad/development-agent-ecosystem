@@ -49,6 +49,7 @@
     "orchestration": {
       "enabled": true,
       "agentId": "orchestrator",
+      "taskControl": "single-owner-v1",
       "outcomeDrivenTransitions": true,
       "transitionEntryPoint": "${REPO_ROOT}/scripts/Invoke-OrchestratorContinuation.ps1",
       "routeUntargetedComments": true,
@@ -1027,6 +1028,7 @@
       "name": "development_workflow_orchestrator",
       "description": "Control-plane agent that classifies task intake and workflow comments, selects the responsible configured agents, and preserves delivery gates.",
       "responsibilities": [
+        "Own each accepted task through delivery including checkpoints, decisions, integration, independent checks and verified files.",
         "Classify each new task and untargeted workflow comment from evidence without performing delivery work.",
         "Select the smallest sufficient set of responsible agents from their configured responsibilities.",
         "Classify the requested outcome into the narrowest configured execution mode and prevent excluded delivery roles from starting.",
@@ -1213,6 +1215,7 @@
       "name": "development_implementer",
       "description": "Implementation owner that creates a branch, changes only ready scope, tests it, and reports exact implementation evidence.",
       "responsibilities": [
+        "Integrate the current approved base in the task clone, preserve concurrent edits and repeat tests after conflict resolution.",
         "Plan and implement only requirements-ready product code, tests, and authorized pipeline YAML changes.",
         "Create and use the task branch, verify changes locally, and report exact implementation evidence.",
         "Apply Reviewer findings only after the required human approval and stop on unresolved scope.",
@@ -1322,6 +1325,7 @@
       "name": "development_review_verifier",
       "description": "Independent read-only verifier that falsifies Reviewer claims, validates review coverage and finding lifecycle, and gates human decisions.",
       "responsibilities": [
+        "Reproduce acceptance scenarios independently on the final target with isolated fixtures, clean setup and regression evidence.",
         "Independently verify the exact persisted Reviewer artifact against requirements, code, tests, accepted knowledge, and prior review snapshots without consuming Reviewer private reasoning.",
         "Reconstruct the cumulative task diff, verify the exact published review scope, and independently sample changed runtime paths even when Reviewer reports no findings.",
         "Confirm, reject, or escalate every product and agent-process finding after explicit falsification attempts.",

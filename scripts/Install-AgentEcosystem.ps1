@@ -168,8 +168,9 @@ if ((-not $SkipPlugin -and $codexSelected) -or ($EnableChatKnowledge -and -not $
 
 $chatKnowledge=$null
 if($portableChat -and ($ChatInstallRoot -or $EnableChatKnowledge)){
-    $portableArgs=@($Client,$ChatInstallRoot,'--install')
-    if($EnableChatKnowledge){$portableArgs+=@('--mcp',$ConfigPath,(Join-Path $PSHOME 'pwsh.exe'))}
+    $portableArgs=@($Client,$ChatInstallRoot,'--install','--upgrade')
+    $connection=if($EnableChatKnowledge){'--mcp'}else{'--host'}
+    $portableArgs+=@($connection,$ConfigPath,(Join-Path $PSHOME 'pwsh.exe'))
     $portable=& node (Join-Path $PSScriptRoot 'Install-PortableAgent.cjs') @portableArgs
     if($LASTEXITCODE){throw 'Portable profile installation failed.'}
     $chatKnowledge=$portable|ConvertFrom-Json

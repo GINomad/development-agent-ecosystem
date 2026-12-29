@@ -1,0 +1,76 @@
+# One executor per task
+
+Discussion is free. A link, number, incident report or mention of an agent is context. Wait until the user instructs you to work. Reuse the conversation and ask only for genuinely missing decisions. An explicit choice applies to this task alone. When the executor is undecided, ask once and wait.
+
+**Как выполнить задачу — в обычном чате или через Оркестратора?**
+
+Offer “В обычном чате” and “Через Оркестратора”. Translate for other languages. In chat mode no workflow runs. With a connected host, bind the choice to the same stable task ID for future transfers. Never infer permission from material, silence, defaults or another task.
+
+## Connect an operator client
+
+The host accepts one UTF-8 JSON object via PowerShell 7 on stdin, a PowerShell object passed as `-Request`, or a JSON POST to `/api/task-control` on the local dashboard with its existing `X-Ecosystem-Token`. Use the authorized host account and profile. Keep the session token local. Never expose the listener outside loopback or pass credentials to a model. Knowledge MCP stays read-only. Managed role sessions cannot submit operator commands. The local account and its host tools remain the trust boundary. A client with unrestricted shell access can act outside this interface. The ledger audits interface activity and cannot attest to unrelated operating system activity.
+
+```powershell
+$control = './scripts/Invoke-TaskControl.ps1'
+$profilePath = './config/agents.local.json'
+$request | ConvertTo-Json -Depth 24 -Compress | pwsh -NoProfile -File $control -ConfigPath $profilePath
+```
+
+Find the existing task by project and selector with `Get-AgentTasks.ps1` or the dashboard before allocating a new ID. Reuse its exact ID, repository scope and selector. An already running legacy controller must finish or pause first. For ambiguous input ask which task. Keep the request ID across transport retries. A repeated accepted command returns its receipt. The same ID with changed content fails. Wait for `accepted`, `taskId` and `version`. A receipt acknowledges handoff. It does not assert completion.
+
+```json
+{
+  "action": "start",
+  "mode": "ecosystem",
+  "taskId": "example-review",
+  "requestId": "example-intake",
+  "selector": "Explain the example behavior",
+  "projectId": "fictional",
+  "repositoryIds": ["sample"],
+  "handoff": {
+    "goal": "Explain the behavior without changing code",
+    "decisions": ["Analysis only"],
+    "materials": [{"source": "user attachment", "content": "Example observations"}],
+    "constraints": ["Read only"],
+    "acceptance": ["Reproduce the observed behavior or document the missing evidence"],
+    "permissions": [], "deliverables": ["analysis"],
+    "questions": [], "results": [], "versions": [], "failures": []
+  }
+}
+```
+
+Replace fictional IDs with local scope only at runtime. Keep materials, old results and failures separate from the user's decisions. For a new unowned task omit `mode` to request the two choices and reuse `promptId` to avoid repeating the question. `discuss` starts nothing. For `chat` supply only action, mode, task ID and request ID. Use a separate request ID for each new command.
+
+| Action | Context and result |
+| --- | --- |
+| `status` | Supply taskId. Read the latest confirmed state without starting a check or a workflow. |
+| `sync` | Supply taskId and the last consumed cursor. Store the new cursor after displaying unseen event IDs. An empty cursor replays all operator events. Current questions are included even after a disconnect. |
+| `followup` | Supply text, taskId, version and requestId. Corrections and clarifications return to the same owner. A completed task reopens a revision. Discuss a question about causes without sending a correction. |
+| `answer` | Include questionId, revision, version, taskId, requestId and text. The question identifies the recipient. A text client can send any explicit answer. A formal review decision still requires the existing approval interface. |
+| `package` | Supply formats such as `["zip","patch","replit"]`, taskId, version and requestId. Only approved delivery scope can produce a code package. |
+| `result` | Read accepted artifact URIs and SHA-256 digests for a completed task. The files are local to the authorized host. No public uploads are implicit. |
+| `pause` | Supply taskId, version and requestId. Stop chat work first and include `stopped=true` and a structured checkpoint in handoff format. Workflow workers stop cooperatively at role boundaries and leave edits in place. Wait for paused and sync the checkpoint. |
+| `switch` | Supply the new mode, taskId, current version and requestId. Transfer to the ecosystem also needs the scope and updated handoff. Only the stopped owner can transfer. |
+| `resume` | Supply taskId, current version and requestId. Recover a stopped worker or continue a paused task. Normal failure recovery, leases, approvals and retry limits still apply. |
+| `finish` | End chat-owned work. The managed workflow alone completes its tasks. |
+
+After acceptance, the conversation only discusses, relays, syncs and presents confirmed results. Forward omissions and requests for archives, screenshots, reports or further checks. Do not clone, inspect, test, edit, review, prepare files, publish or close the task in parallel. If a capability is missing, surface the recorded blocker and owner action.
+
+## Responsibility and evidence
+
+| Stage | Owner and completion evidence |
+| --- | --- |
+| Intake and coordination | Workflow Orchestrator records scope and assignments, consolidates decisions and selects the narrowest permitted sequence. |
+| Integration | Developer fetches the configured base, resolves conflicts in the isolated clone, preserves unrelated changes and repeats clean setup and regressions. |
+| Acceptance | Reviewer checks the integrated diff. A separate Review Verifier reproduces user scenarios with disposable data, verifies coverage and records independent evidence on the reviewed target. |
+| Delivery checks | The trusted host checks the configured origin and current base, clean tree, role attempts, scope, hashes and coverage. A changed base or invalidated proof triggers bounded rework. Unresolved gates prevent release. Pipeline Monitor retains existing external delivery permissions. |
+| Files | The host produces a change archive containing the binary-safe patch and optional Replit instructions. It verifies the entry set and hashes, applies the patch to a fresh base index, compares the integrated tree and reverses the patch to the base tree. A later package request repeats these checks. |
+| Publication | Knowledge Keeper publishes where the route calls for it. The host binds selected outputs, verified revisions and digests in the report before returning links. |
+
+Analysis, knowledge and other limited routes omit unrelated work. No new specialist is needed. The workflow host runs independently of an open conversation. Clients without push receive events on their next sync. A sleeping or offline host cannot deliver or run jobs. After a host failure sync first and recover interrupted work with resume. Preserve the task state, operator ownership records and task clones together when backing up or migrating. Managed clones are retained for later packaging and handoff.
+
+## Installation and verification
+
+Update the host scripts, regenerate role definitions and rerun `Install-ChatRouting.ps1` for each ordinary operator home. It replaces only its managed block. Restart an idle dashboard to load the updated API and reload client instructions. Existing profiles acquire the single-owner policy in memory. Saved legacy choices cannot start work. Portable installs use `--host` for control alone or `--mcp` for control and read-only knowledge. `--upgrade` updates only files matching the previous manifest. Preserve local edits and import a fresh profile if validation fails.
+
+Run `tests/Test-TaskOwnership.ps1` with an isolated output root. It uses actual PowerShell stdin, authenticated loopback HTTP, durable worker processes, a temporary Git origin, real conflict resolution and ZIP verification. The model role host and review documents are fixtures. The test covers execution through the defined adapters. It makes no claim about live provider conversations, remote builds or third-party notifications.

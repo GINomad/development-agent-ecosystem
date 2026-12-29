@@ -45,6 +45,7 @@ if (Test-Path -LiteralPath $coordinatorPath -PathType Leaf) {
 $candidates = @($queued | Where-Object { -not $leasedTaskIds.Contains([string]$_.taskId) } | Sort-Object @{ Expression={ try { [DateTime]::Parse([string]$_.createdAtUtc).ToUniversalTime() } catch { [DateTime]::MaxValue } } }, @{ Expression={ [string]$_.taskId } })
 if (-not $candidates.Count) { return [pscustomobject]@{ Status='empty'; TaskId=$null } }
 foreach ($next in $candidates) {
+    if (Test-Path -LiteralPath (Join-Path $stateRoot "operator/ownership/$($next.taskId).json")) { continue }
     $repositoryIds = if ($next.PSObject.Properties['repositoryIds']) { @($next.repositoryIds) } elseif ($next.PSObject.Properties['repositoryId'] -and $next.repositoryId) { @([string]$next.repositoryId) } else { @() }
     $parameters = @{
         Mode = [string]$next.mode

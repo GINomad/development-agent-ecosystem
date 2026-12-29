@@ -5,6 +5,8 @@ description: Route and coordinate requirements, knowledge, implementation, candi
 
 # Coordinate Delivery
 
+In an ordinary operator chat follow the installed chat-routing rules and use Invoke-TaskControl.ps1. Discuss without starting work. Require a fresh executor choice on each independent instruction to start. Once accepted, use the same task for corrections, questions, delivery requests, status and checkpoints. Only relay confirmed results and never execute specialist work. The steps below belong to the managed workflow.
+
 1. Use Workflow Orchestrator as the task/comment control plane. Use Knowledge Keeper only as an on-demand verified knowledge service and final curator.
 2. Classify the requested outcome and select the narrowest configured execution mode before choosing agents. Route later comments to the smallest sufficient responsible agent set inside that mode.
 3. Treat research-only and no-code instructions as hard boundaries: run Requirements Analyst only, publish its outcome, and do not continue into Developer, Reviewer, Review Verifier, or Pipeline Monitor.

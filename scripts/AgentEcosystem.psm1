@@ -83,6 +83,10 @@ function Get-EcosystemConfig {
     }
     try { $config = Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json }
     catch { throw "Configuration is not valid JSON: $($_.Exception.Message)" }
+    if (!$config.workflow.orchestration.PSObject.Properties['taskControl']) {
+        $config.workflow.orchestration | Add-Member -NotePropertyName taskControl -NotePropertyValue 'single-owner-v1'
+    }
+    if ($config.workflow.orchestration.taskControl -cne 'single-owner-v1') { throw 'Unsupported operator protocol.' }
     if(-not $config.knowledge.PSObject.Properties['storageMode']){
         $config.knowledge | Add-Member -NotePropertyName storageMode -NotePropertyValue 'obsidian'
     }elseif($config.knowledge.storageMode -isnot [string] -or $config.knowledge.storageMode -cnotin @('obsidian','folders')){

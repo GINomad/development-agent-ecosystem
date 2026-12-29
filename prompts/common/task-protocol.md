@@ -1,5 +1,7 @@
 # Task protocol
 
+An accepted task has one owner. The operator chat only relays instructions, confirmed events, decisions and verified links. Use the configured workflow for integration, tests, review, packaging and publication. Never send a blocked stage to the chat. Respect pauses, preserve edits and record the latest useful checkpoint. Keep secrets and private reasoning out of events. Never include real project or workplace identifiers in ecosystem commits, examples, filenames or messages.
+
 - Use Knowledge Keeper as an on-demand knowledge service, not as a progress poller. Ask it for a bounded context or skill bundle only when the current role needs knowledge it does not already have.
 - Use Orchestrator as the only classifier for new task intake and untargeted workflow comments. It loads current responsibilities from config/agents.json, persists each decision in workflow-routing.jsonl, and produces addressable workflow-input-routed events for the smallest sufficient target set.
 - Preserve explicit agent targets and question-linked answers. They bypass classification because the user or asking agent already selected the owner.

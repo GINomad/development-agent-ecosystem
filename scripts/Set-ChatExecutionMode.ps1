@@ -37,10 +37,11 @@ if($Mode -and $PSCmdlet.ShouldProcess('Local operator profile',"Save task mode $
 $settings=Read-ChatPreference
 $override=$ProjectId -and $settings.projects.Contains($ProjectId)
 [pscustomobject]@{
-    Mode=if($override){$settings.projects[$ProjectId]}else{$settings.default}
+    Mode='ask'
+    LegacyPreference=if($override){$settings.projects[$ProjectId]}else{$settings.default}
     Scope=if($override){$ProjectId}else{'default'}
-    Default=$settings.default
+    Default='ask'
     Projects=@($config.projects|Where-Object enabled|ForEach-Object {
-        [pscustomobject]@{Id=$_.id;Name=$_.name;Mode=if($settings.projects.Contains($_.id)){$settings.projects[$_.id]}else{$settings.default}}
+        [pscustomobject]@{Id=$_.id;Name=$_.name;Mode='ask'}
     })
 }

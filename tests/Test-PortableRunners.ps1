@@ -155,5 +155,20 @@ foreach($client in 'gemini','Example client'){
     }
     $descriptor=Get-Content (Join-Path $dest 'ecosystem-chat.json') -Raw|ConvertFrom-Json
     if($descriptor.mcpServers.'ecosystem-chat'.args[-1] -ne $profilePath){throw 'Descriptor points to the wrong profile.'}
+    $guide=Join-Path $dest $pack.guide
+    if ((Get-Content $guide -Raw) -notmatch 'Invoke-TaskControl') { throw 'Missing portable control interface.' }
+    # A previous managed version may be upgraded. A local edit must survive.
+    $manifestPath=Join-Path $dest 'manifest.json'
+    $manifest=Get-Content $manifestPath -Raw|ConvertFrom-Json
+    [IO.File]::WriteAllText($guide,'Earlier managed instructions')
+    $manifest.files.($pack.guide)=(Get-FileHash $guide).Hash.ToLowerInvariant()
+    [IO.File]::WriteAllText($manifestPath,($manifest|ConvertTo-Json -Depth 6))
+    $null=& node $tool @argsList --install --upgrade
+    if ($LASTEXITCODE -or (Get-Content $guide -Raw) -notmatch 'Invoke-TaskControl') { throw 'Profile upgrade failed.' }
+    [IO.File]::WriteAllText($guide,'Private operator edits')
+    $null=& node $tool @argsList --install --upgrade 2>&1
+    if (!$LASTEXITCODE -or (Get-Content $guide -Raw) -ne 'Private operator edits') { throw 'Local changes lost.' }
 }
+$null=& node $tool text (Join-Path $run 'text') --install --host $profilePath (Join-Path $PSHOME 'pwsh.exe')
+if ($LASTEXITCODE -or (Test-Path (Join-Path $run 'text/ecosystem-chat.json'))) { throw 'Host-only installation changed MCP access.' }
 [pscustomobject]@{Passed=$true;Profiles=4;Kinds=4;ClientPackages=2}

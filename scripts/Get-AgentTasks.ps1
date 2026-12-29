@@ -14,6 +14,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'AgentEcosystem.psm1') -Force
+. (Join-Path $PSScriptRoot 'TaskOwnership.ps1')
 $config = Get-EcosystemConfig -ConfigPath $ConfigPath -CodexHome $CodexHome
 $tasksRoot = Join-Path (Get-EcosystemStateRoot -Config $config -CodexHome $CodexHome) 'tasks'
 $activeDisplayStatuses = @('created','queued','running','waiting_for_author','waiting_for_merge','handoff','held','review_pending','interrupted')
@@ -198,6 +199,25 @@ if (Test-Path -LiteralPath $tasksRoot -PathType Container) {
         $activeLease = @($coordinatorLeases | Where-Object { [string]$_.taskId -eq [string]$task.taskId } | Select-Object -First 1)
         $scheduler = [pscustomobject][ordered]@{ capacity=$capacity; activeTaskCount=$coordinatorLeases.Count; queuePosition=$null; lease=if ($activeLease.Count) { [pscustomobject][ordered]@{ runId=[string]$activeLease[0].runId; leaseId=[string]$activeLease[0].leaseId; lifecycle=[string]$activeLease[0].lifecycle; acquiredAtUtc=[string]$activeLease[0].acquiredAtUtc; heartbeatAtUtc=(Format-TaskTime $activeLease[0].heartbeatAtUtc); controllerProcessId=if ($activeLease[0].PSObject.Properties['controllerProcessId']) { [int]$activeLease[0].controllerProcessId } else { $null }; controllerStartedAtUtc=if ($activeLease[0].PSObject.Properties['controllerStartedAtUtc']) { [string]$activeLease[0].controllerStartedAtUtc } else { $null } } } else { $null } }
         $activity=Get-TaskActivity $task $scheduler $directory.FullName
+        $owner = Read-Ownership (Join-Path (Split-Path $tasksRoot) "operator/ownership/$($directory.Name).json")
+        # Avoid replaying the entire history of every hidden, archived task on each refresh.
+        if (!$TaskId -and !$IncludeCompleted -and $activity.displayStatus -notin $activeDisplayStatuses -and
+            (!$owner -or $owner.status -eq 'completed')) { continue }
+        $orchestration = Get-OrchestrationView $directory.FullName $owner ''
+        if ($owner -and $owner.owner) {
+            $status = switch ($orchestration.status) {
+                'interrupted' { 'interrupted' }
+                'waiting' { 'waiting_for_input' }
+                'paused' { 'held' }
+                'blocked' { 'interrupted' }
+                'completed' { 'completed' }
+                'queued' { 'queued' }
+                default { 'running' }
+            }
+            $activity.displayStatus = if ($status -eq 'waiting_for_input') { 'held' } else { $status }
+            $activity.label = $orchestration.status
+            $activity.hint = $orchestration.action
+        }
         $isActive = $activity.displayStatus -in $activeDisplayStatuses
         if (-not $TaskId -and -not $IncludeCompleted -and -not $isActive) { continue }
         $statusTime=if ($task.PSObject.Properties['updatedAtUtc']) { Format-TaskTime $task.updatedAtUtc } else { Format-TaskTime $task.createdAtUtc }
@@ -217,6 +237,7 @@ if (Test-Path -LiteralPath $tasksRoot -PathType Container) {
                 createdAtUtc = [string]$task.createdAtUtc
                 updatedAtUtc = $statusTime
                 activity = $activity
+                orchestration = $orchestration
                 workflowProcessId = if ($task.PSObject.Properties['workflowProcessId']) { [int]$task.workflowProcessId } else { $null }
                 executionRunId = if ($task.PSObject.Properties['executionRunId']) { [string]$task.executionRunId } else { $null }
                 workspaceLeaseId = if ($task.PSObject.Properties['workspaceLeaseId']) { [string]$task.workspaceLeaseId } else { $null }
@@ -328,6 +349,7 @@ if (Test-Path -LiteralPath $tasksRoot -PathType Container) {
             updatedAtUtc = $statusTime
             lastEventAtUtc = $lastUpdated
             activity = $activity
+            orchestration = $orchestration
             workflowProcessId = if ($task.PSObject.Properties['workflowProcessId']) { [int]$task.workflowProcessId } else { $null }
             executionRunId = if ($task.PSObject.Properties['executionRunId']) { [string]$task.executionRunId } else { $null }
             workspaceLeaseId = if ($task.PSObject.Properties['workspaceLeaseId']) { [string]$task.workspaceLeaseId } else { $null }

@@ -288,6 +288,7 @@ function Start-TargetedAgentResume {
         [bool] $ElevatedApproved = $false
     )
 
+    if (Test-Path -LiteralPath (Join-Path $stateRoot "operator/ownership/$TaskId.json")) { throw 'Continue a managed task through its owner.' }
     $launchConfig = & (Join-Path $PSScriptRoot 'Resolve-TaskLaunchConfig.ps1') -TaskId $TaskId -HostConfigPath $ConfigPath -CodexHome $CodexHome
     $revisionTransition = Open-CompletedTaskRevisionForTargetedResume -TaskId $TaskId -AgentId $AgentId -Task $Task -TaskConfigPath ([string]$launchConfig.ConfigPath)
     $Task = $revisionTransition.Task
@@ -633,6 +634,15 @@ try {
                     continue
                 }
                 $body = Read-JsonBody -Request $request
+                if ($path -eq '/api/task-control') {
+                    $reply = & (Join-Path $PSScriptRoot 'Invoke-TaskControl.ps1') -Request $body -ConfigPath $ConfigPath -CodexHome $CodexHome
+                    Send-Json -Response $response -Value $reply
+                    continue
+                }
+                if ($path -match '^/api/tasks/([A-Za-z0-9._-]+)/(close|reopen|workflow/stop|workflow/elevated|agents/[^/]+/resume)$' -and
+                    (Test-Path -LiteralPath (Join-Path $stateRoot "operator/ownership/$($Matches[1]).json"))) {
+                    throw 'Use the managed task controls to preserve the active owner.'
+                }
                 if ($path -eq '/api/workflows/start') {
                     $mode = [string]$body.mode
                     if ($mode -notin @('manual','automate')) { throw 'Mode must be manual or automate.' }
@@ -640,7 +650,21 @@ try {
                     $repositoryIds = @(Get-RequestedRepositoryIds -Source $body -Required)
                     $resolvedTaskId = Resolve-RequestedTaskId -Mode $mode -TaskSelector ([string]$body.taskSelector) -TaskId ([string]$body.taskId)
                     $existingTaskPath = Join-Path $stateRoot "tasks\$resolvedTaskId\task.json"
+                    $bound = Test-Path -LiteralPath (Join-Path $stateRoot "operator/ownership/$resolvedTaskId.json")
                     $resume = Test-Path -LiteralPath $existingTaskPath -PathType Leaf
+                    if ((!$resume -or $bound) -and $mode -eq 'manual' -and (Get-ObjectPropertyValue -Source $body -Name 'requestId')) {
+                        $operatorGoal = [string](Get-ObjectPropertyValue -Source $body -Name 'instruction')
+                        if (!$operatorGoal) { $operatorGoal='Assess the selected task and clarify the requested outcome before making changes.' }
+                        $transfer = @{action='start';mode='ecosystem';taskId=$resolvedTaskId;requestId=$body.requestId
+                            projectId=$body.projectId;repositoryIds=$repositoryIds;selector=$body.taskSelector;taskName=$body.taskName;taskType=$body.taskType
+                            handoff=@{goal=$operatorGoal;decisions=@();constraints=@();acceptance=@('Verify the requested outcome against confirmed requirements')
+                                materials=@(@{source='dashboard selection';content=$body.taskSelector});permissions=@();deliverables=@()
+                                questions=@();versions=@();results=@();failures=@()}}
+                        $reply = & (Join-Path $PSScriptRoot 'Invoke-TaskControl.ps1') -Request $transfer -ConfigPath $ConfigPath -CodexHome $CodexHome
+                        Send-Json -Response $response -Value $reply
+                        continue
+                    }
+                    if ($bound) { throw 'Use task control for a managed workflow.' }
                     if ($resume) {
                         $existingTask = Get-Content -LiteralPath $existingTaskPath -Raw -Encoding UTF8 | ConvertFrom-Json
                         Assert-TaskViewIsCurrent -Task $existingTask -Body $body
@@ -740,6 +764,13 @@ try {
                     elseif ([bool]$launchConfig.Config.runtime.elevatedFallback.requiresDashboardApproval) {
                         $dispatch = [pscustomobject][ordered]@{ status='approval-required'; agentId='developer'; reason='The approval was recorded, but this execution policy requires separate dashboard approval before Developer can start.' }
                     }
+                    elseif (Test-Path -LiteralPath (Join-Path $stateRoot "operator/ownership/$requestedTaskId.json")) {
+                        $owner = Get-Content -LiteralPath (Join-Path $stateRoot "operator/ownership/$requestedTaskId.json") -Raw | ConvertFrom-Json
+                        $approval = @{taskId=$requestedTaskId;action='followup';version=$owner.version
+                            requestId="review-$findingId-$actualReviewArtifactSha256"
+                            text="Process the formally approved finding $findingId for review $actualReviewArtifactSha256. Revalidate the saved approval before dispatch."}
+                        $dispatch = & (Join-Path $PSScriptRoot 'Invoke-TaskControl.ps1') -Request $approval -ConfigPath $ConfigPath -CodexHome $CodexHome
+                    }
                     else {
                         try {
                             $dispatch = Start-TargetedAgentResume -TaskId $requestedTaskId -AgentId developer -Task $persistedTask -Instruction "Process the explicit approved review finding '$findingId' bound to review revision '$expectedReviewedRevision' and artifact SHA-256 '$actualReviewArtifactSha256'."
@@ -761,6 +792,13 @@ try {
                     $commentKind = [string](Get-ObjectPropertyValue -Source $body -Name 'commentKind')
                     $parentReviewQuestionId = [string](Get-ObjectPropertyValue -Source $body -Name 'parentReviewQuestionId')
                     $requestId = [string](Get-ObjectPropertyValue -Source $body -Name 'requestId')
+                    if (!$reviewFindingId -and !$commentKind -and (Test-Path -LiteralPath (Join-Path $stateRoot "operator/ownership/$requestedTaskId.json"))) {
+                        $inputCommand = @{action=if ($questionId) {'answer'} else {'followup'};taskId=$requestedTaskId;text=$commentText
+                            requestId=$requestId;version=$body.version;revision=$body.revision;questionId=$questionId}
+                        $reply = & (Join-Path $PSScriptRoot 'Invoke-TaskControl.ps1') -Request $inputCommand -ConfigPath $ConfigPath -CodexHome $CodexHome
+                        Send-Json -Response $response -Value $reply
+                        continue
+                    }
                     $commentParameters = @{ TaskId=$requestedTaskId; Text=$commentText; Author='user'; ConfigPath=$ConfigPath }
                     if (-not [string]::IsNullOrWhiteSpace($requestId)) { $commentParameters.RequestId = $requestId }
                     if (-not [string]::IsNullOrWhiteSpace($questionId)) { $commentParameters.QuestionId = $questionId }
