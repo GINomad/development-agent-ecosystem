@@ -146,6 +146,7 @@ function Get-KnowledgeCatalog($Config, [string] $CodexHome) {
 
 function Update-KnowledgeCatalog {
     param([Parameter(Mandatory)] $Config, [string] $CodexHome, [ref] $IndexHash)
+    . (Join-Path $PSScriptRoot 'KnowledgeFreshness.ps1')
     $catalogRoot = Get-KnowledgeCatalogRoot $Config $CodexHome
     [IO.Directory]::CreateDirectory($catalogRoot) | Out-Null
     Assert-KnowledgePath $catalogRoot
@@ -325,6 +326,7 @@ function Update-KnowledgeCatalog {
             }
         }
 
+        $sourceContext = New-KnowledgeSourceContext -Config $Config -CodexHome $CodexHome -Candidates $candidates.ToArray()
         $entries = [Collections.Generic.List[object]]::new()
         $changedCount = 0
         foreach ($group in @($candidates | Group-Object identity | Sort-Object Name)) {
@@ -367,16 +369,17 @@ function Update-KnowledgeCatalog {
                 $latest = $candidate
             }
             $currentVersion = @($versions | Where-Object fingerprint -eq $fingerprint | Sort-Object version -Descending | Select-Object -First 1)[0]
+            $validation = $null
             $freshness = 'unvalidated'
             if ($latest.status -eq 'superseded') { $freshness='superseded' }
             elseif ($latest.status -eq 'proposed' -or $latest.status -eq 'unreviewed') { $freshness='unreviewed' }
-            elseif (-not $latest.sourceBindings.Count) { $freshness='metadata-missing' }
-            else {
-                $due = Get-KnowledgeProperty $latest.revalidation 'nextReviewAtUtc' ''
-                if ($due) { try { $reviewAt=ConvertTo-KnowledgeTimestamp $due; if(-not $reviewAt){throw 'Invalid review date.'}; if ([DateTimeOffset]::Parse($reviewAt) -le [DateTimeOffset]::UtcNow) { $freshness='review-due' } } catch { $freshness='metadata-missing' } }
+            elseif ($latest.status -eq 'verified') {
+                $validation = Test-KnowledgeSourceBindings $sourceContext $latest
+                $freshness = $validation.status
             }
             $provenance = @($group.Group | ForEach-Object source | Sort-Object path,taskId -Unique)
             $entries.Add([pscustomobject][ordered]@{id=$id;knowledgeId=$latest.knowledgeId;projectId=$latest.projectId;title=$latest.title;description=$latest.description;applicability=$latest.applicability;category=$latest.category;tags=@($latest.tags);classificationSource=$latest.classificationSource;status=$latest.status;kind=$latest.kind;version=[int]$currentVersion.version;fingerprint=$fingerprint;updatedAtUtc=$currentVersion.updatedAtUtc;freshness=$freshness;recordPath=$currentVersion.recordPath;history=@($versions);provenance=$provenance;sourceBindings=@($latest.sourceBindings);chatEvidence=(Get-KnowledgeProperty $latest 'chatEvidence')})
+            if ($validation) { $entries[$entries.Count-1] | Add-Member -NotePropertyName sourceValidation -NotePropertyValue $validation }
         }
         # Disappeared sources stay visible as stale records and never lose their history.
         foreach ($old in @($previous.entries)) {
@@ -384,7 +387,11 @@ function Update-KnowledgeCatalog {
             if (@($old.provenance).Count -and -not @($old.provenance | Where-Object {
                 [IO.Path]::GetFileName([string]$_.path) -ne 'publication-receipt.json'
             }).Count) { continue }
-            if ($old.id -notin @($entries | ForEach-Object id)) { $old.freshness='source-missing'; $entries.Add($old) }
+            if ($old.id -notin @($entries | ForEach-Object id)) {
+                $old.freshness='source-missing'
+                $old.PSObject.Properties.Remove('sourceValidation')
+                $entries.Add($old)
+            }
         }
         $tagPool = @($entries | ForEach-Object tags | Group-Object | Sort-Object Name | ForEach-Object { [pscustomobject]@{id=$_.Name;count=$_.Count} })
         $index = [ordered]@{schemaVersion='1.0';generatedAtUtc=[DateTime]::UtcNow.ToString('o');categories=@('architecture & design','coding standards and practices','business');tags=$tagPool;entries=@($entries);coverage=[ordered]@{sourceFiles=$seenFiles.Count;entryCount=$entries.Count;newVersions=$changedCount;issueCount=$issues.Count;issues=@($issues)}}

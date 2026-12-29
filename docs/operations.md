@@ -1,5 +1,13 @@
 # Operations and rollback
 
+## Automatic knowledge checks
+
+Every catalog publication checks the bound Git files of verified entries. The scheduled Wiki job refreshes the catalog when the index reaches 24 hours of age. Each run checks the configured repository against its origin without switching branches or modifying the working tree. Set `repositories[].knowledgeValidationBranch` to a short branch name such as `main` to pin the comparison. Otherwise the remote default branch supplies the comparison commit.
+
+The index stores the inspected branch, revision and reasons in `sourceValidation`. All bound files must match their reviewed Git blobs to earn `current`. An unrelated merge preserves that result. Changed or deleted files are `stale`, an expired review is `review-due`, and an unavailable origin or unsupported revision remains `unvalidated`. A content change requires a new evidence-backed review through Knowledge Keeper. Rechecking the same content does not increment the knowledge version.
+
+For an immediate refresh, run `scripts/Update-KnowledgeCatalog.ps1` with the installed configuration. Use `scripts/Get-KnowledgeFreshnessReport.ps1` for diagnostics on individual task artifacts, including older revisions. Its explicit `-RepositoryRoots` override compares offline fixture commits at HEAD. The published catalog always uses the configured remote. These jobs use PowerShell 7 and require noninteractive Git access.
+
 ## Installation and service diagnostics
 
 Use [the setup report](installation.md#verify-the-installation) after installation or an upgrade. Check the returned list before starting a live task. If a chat cannot find project knowledge, check the selected profile, the installed plugin and the enabled `ecosystem-chat` registration. Run `./scripts/Invoke-EcosystemChat.ps1 -Tool get_overview`. A changed receipt requires a fresh publication. An empty library needs its first verified source. A chat opened before installation may need a new conversation for native discovery.

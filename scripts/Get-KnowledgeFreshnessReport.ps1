@@ -11,9 +11,10 @@ $ErrorActionPreference='Stop'
 Import-Module (Join-Path $PSScriptRoot 'AgentEcosystem.psm1') -Force
 $config=Get-EcosystemConfig -ConfigPath $ConfigPath -CodexHome $CodexHome
 $tasksRoot=Join-Path (Get-EcosystemStateRoot -Config $config -CodexHome $CodexHome) 'tasks'
-foreach($repository in @($config.repositories)){if(-not $RepositoryRoots.ContainsKey([string]$repository.id) -and $repository.localWorkspace){$RepositoryRoots[[string]$repository.id]=[string]$repository.localWorkspace}}
+. (Join-Path $PSScriptRoot 'KnowledgeCatalog.ps1')
+. (Join-Path $PSScriptRoot 'KnowledgeFreshness.ps1')
+$sourceContext = New-KnowledgeSourceContext -Config $config -CodexHome $CodexHome -RepositoryRoots $RepositoryRoots
 function Read-Json([string]$Path){try{Get-Content -LiteralPath $Path -Raw -Encoding UTF8|ConvertFrom-Json}catch{$null}}
-function Get-Head([string]$Root){$value=@(& git -C $Root rev-parse HEAD 2>$null);if($LASTEXITCODE -eq 0 -and $value.Count){([string]$value[0]).Trim()}else{''}}
 $results=[Collections.Generic.List[object]]::new()
 if(Test-Path -LiteralPath $tasksRoot -PathType Container){
  foreach($taskDirectory in @(Get-ChildItem -LiteralPath $tasksRoot -Directory)){
@@ -21,21 +22,13 @@ if(Test-Path -LiteralPath $tasksRoot -PathType Container){
   foreach($file in @(Get-ChildItem -LiteralPath $taskDirectory.FullName -Recurse -File -Filter knowledge-update.json)){
    $knowledge=Read-Json $file.FullName;if(-not $knowledge){continue}
    foreach($entry in @($knowledge.entries)){
-    $reasons=[Collections.Generic.List[string]]::new();$bindings=@(if($entry.PSObject.Properties['sourceBindings']){@($entry.sourceBindings)}else{@()});$triggers=@(if($entry.PSObject.Properties['revalidation']){@($entry.revalidation.triggers)}else{@()})
-    $owner=if($entry.PSObject.Properties['owner']){[string]$entry.owner}else{''}
-    if(-not $owner -or -not $bindings.Count -or -not $triggers.Count){$status='contract-metadata-missing';$reasons.Add('owner, sourceBindings, or revalidation triggers are missing')}
-    else {
-     foreach($binding in $bindings){
-      $repositoryId=[string]$binding.repositoryId;$boundRevision=([string]$binding.revision).Replace('git:','')
-      if(-not $RepositoryRoots.ContainsKey($repositoryId) -or -not (Test-Path -LiteralPath ([string]$RepositoryRoots[$repositoryId]) -PathType Container)){$reasons.Add("repository-unavailable:$repositoryId");continue}
-      $root=[IO.Path]::GetFullPath([string]$RepositoryRoots[$repositoryId]);$sourcePath=[IO.Path]::GetFullPath((Join-Path $root ([string]$binding.path)))
-      if(-not $sourcePath.StartsWith($root.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase) -or -not (Test-Path -LiteralPath $sourcePath -PathType Leaf)){$reasons.Add("source-file-missing:$repositoryId/$([string]$binding.path)")}
-      $head=Get-Head $root;if(-not $head -or $head -ne $boundRevision){$reasons.Add("source-revision-changed:$repositoryId")}
-     }
-     if($entry.revalidation.PSObject.Properties['nextReviewAtUtc'] -and $entry.revalidation.nextReviewAtUtc){try{if([DateTime]::Parse([string]$entry.revalidation.nextReviewAtUtc).ToUniversalTime() -le [DateTime]::UtcNow){$reasons.Add('scheduled-review-due')}}catch{$reasons.Add('invalid-next-review-date')}}
-     $status=if($reasons.Count){'stale'}else{'current'}
-    }
-    $results.Add([pscustomobject][ordered]@{taskId=[string]$task.taskId;knowledgeId=[string]$entry.id;owner=$owner;status=$status;reasons=@($reasons);sourceBindings=$bindings;revalidationTriggers=$triggers})
+    $check = Test-KnowledgeSourceBindings $sourceContext $entry
+    $owner = [string](Get-KnowledgeProperty $entry 'owner' '')
+    $bindings = @(Get-KnowledgeProperty $entry 'sourceBindings' @())
+    $triggers = @(Get-KnowledgeProperty (Get-KnowledgeProperty $entry 'revalidation') 'triggers' @())
+    $reasons = @($check.reasons)
+    $status = if ($check.status -eq 'metadata-missing') { 'contract-metadata-missing' } elseif ($check.status -eq 'current') { 'current' } else { 'stale' }
+    $results.Add([pscustomobject][ordered]@{taskId=[string]$task.taskId;knowledgeId=[string]$entry.id;owner=$owner;status=$status;freshness=$check.status;targets=$check.targets;reasons=@($reasons);sourceBindings=$bindings;revalidationTriggers=$triggers})
    }
   }
  }

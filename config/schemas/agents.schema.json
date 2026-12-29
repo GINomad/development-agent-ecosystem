@@ -1564,6 +1564,11 @@
             "type": "string",
             "minLength": 1
           },
+          "knowledgeValidationBranch": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._/-]*$",
+            "description": "Branch used for published knowledge validation. Defaults to the remote HEAD branch."
+          },
           "workspaceCloneSource": {
             "type": "string",
             "minLength": 1

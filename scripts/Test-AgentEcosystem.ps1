@@ -3247,6 +3247,8 @@ if ($PSVersionTable.PSVersion.Major -ge 7) {
 if ($LASTEXITCODE -ne 0) { throw 'Wiki reader behavioral tests failed.' }
 Add-Check -Name 'project-wiki' -Detail 'Wiki scope, immutable source references, generation contracts, safe Markdown, tables and diagrams'
 
+& (Join-Path $root 'tests/Test-KnowledgeFreshness.ps1') -OutputRoot (Join-Path $OutputRoot 'knowledge-freshness') | Out-Null
+Add-Check -Name 'knowledge-source-freshness' -Detail 'Published evidence follows the remote branch and exact committed files even with a dirty checkout.'
 & (Join-Path $root 'tests/Test-KnowledgeCatalog.ps1') -OutputRoot (Join-Path $OutputRoot 'knowledge-catalog') | Out-Null
 Add-Check -Name 'project-knowledge-catalog' -Detail 'Independent project catalog, initial import, exact publication provenance, tags, fulltext search, immutable versions, missing sources, contracts and HTTP scope.'
 

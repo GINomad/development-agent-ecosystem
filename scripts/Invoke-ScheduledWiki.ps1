@@ -40,9 +40,9 @@ try {
         $executionState=[WikiRuntime.NativePower]::SetThreadExecutionState([uint32]2147483649) -ne 0
     }
     if($policy.enabled){
-        # The headless publisher repairs missed syncs even on an already-run
-        # schedule. Bootstrap the catalog once on a fresh installation.
-        if(Test-Path -LiteralPath (Join-Path $state 'knowledge-catalog/index.json') -PathType Leaf){
+        # Recheck repository tips and due dates daily even without a new task.
+        $index=Get-Item -LiteralPath (Join-Path $state 'knowledge-catalog/index.json') -ErrorAction SilentlyContinue
+        if($index -and $index.LastWriteTimeUtc -gt [datetime]::UtcNow.AddDays(-1)){
             & (Join-Path $PSScriptRoot 'Export-ObsidianVault.ps1') -Config $config -CodexHome $CodexHome -IfChanged | Out-Null
         }else{
             & (Join-Path $PSScriptRoot 'Update-KnowledgeCatalog.ps1') -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
