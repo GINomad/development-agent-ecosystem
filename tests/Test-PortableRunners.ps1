@@ -29,7 +29,8 @@ $noSeedInput=Join-Path $run 'empty-import.local.json'
 $example.knowledge.seedSources=@()
 $example|ConvertTo-Json -Depth 100|Set-Content -LiteralPath $noSeedInput
 $noSeedProfile=Join-Path $run 'no-seed.local.json'
-$null=& $create -Provider claude -Model synthetic -SourcePath $noSeedInput -Destination $noSeedProfile -Storage folders
+$adapter=Join-Path $PSScriptRoot 'fixtures/prepare-only.cjs'
+$null=& $create -Provider adapter -AdapterPath $adapter -AdapterSha256 (Get-FileHash -LiteralPath $adapter).Hash -Model synthetic -SourcePath $noSeedInput -Destination $noSeedProfile -Storage folders
 $emptyConfig=Get-EcosystemConfig -ConfigPath $noSeedProfile
 if(@($emptyConfig.knowledge.seedSources).Count){throw 'An empty knowledge library received unexpected imports.'}
 $prepare=Join-Path $scriptDir 'Test-SetupProjects.ps1'
