@@ -79,3 +79,35 @@ try{
     if(-not $process.WaitForExit(3000)){$process.Kill();$process.WaitForExit()}
     $process.Dispose()
 }
+
+# Exercise a live installation update without touching a shared module or
+# changing the operator's profile. Keep the same process and JSON-RPC session.
+$fixture=Join-Path (Split-Path -Parent $ConfigPath) ('chat-reload-'+[guid]::NewGuid().ToString('N'))
+[IO.Directory]::CreateDirectory($fixture)|Out-Null
+$server=Join-Path $fixture 'Start-EcosystemChatMcpServer.ps1'
+Copy-Item -LiteralPath $start.ArgumentList[3] -Destination $server
+$start.ArgumentList[3]=$server
+$module=Join-Path $fixture 'AgentEcosystem.psm1'
+$reader=Join-Path $fixture 'ChatKnowledge.ps1'
+$provider=@'
+function Get-ChatToolCatalog { @{name='get_overview'} }
+function Invoke-ChatKnowledgeTool($Config,$Tool,$Values) { @{profile=$Config;reader='first'} }
+'@
+[IO.File]::WriteAllText($reader,$provider)
+[IO.File]::WriteAllText($module,"function Get-EcosystemConfig { throw 'Old profile validator' }")
+$process=[Diagnostics.Process]::Start($start)
+try{
+    $null=Invoke-ChatRpc 'initialize' @{protocolVersion='2025-06-18'}
+    Invoke-ChatTest get_overview @{} -Reject
+    [IO.File]::WriteAllText($module,"function Get-EcosystemConfig { 'updated' }")
+    $map=Invoke-ChatTest get_overview @{}
+    if($map.profile -ne 'updated' -or $map.reader -ne 'first'){throw 'Chat kept the previous config validator.'}
+    [IO.File]::WriteAllText($reader,$provider.Replace('first','second'))
+    if((Invoke-ChatTest get_overview @{}).reader -ne 'second'){throw 'Chat kept the previous reader.'}
+    [IO.File]::WriteAllText($module,"function Get-EcosystemConfig { throw 'Profile rejected' }")
+    Invoke-ChatTest get_overview @{} -Reject
+}finally{
+    $process.StandardInput.Close()
+    if(-not $process.WaitForExit(3000)){$process.Kill();$process.WaitForExit()}
+    $process.Dispose()
+}

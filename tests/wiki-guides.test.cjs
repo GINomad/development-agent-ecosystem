@@ -49,6 +49,20 @@ test('Legacy cited edges stay text-only with an accessible label',()=>{
   assert.equal(WikiMarkdown.parseFlowchart(diagram).edges[0].label,'enables [kn-test v3]');
   assert.equal(WikiMarkdown.parseFlowchart(diagram+'\nclick A "bad"'),null);
 });
+test('User flow checks numbering and evidence independently across subflows',()=>{
+  const steps = '1. Start [kn-test v3]\n2. Submit [kn-test v3]';
+  const other = '### Alternative\n\n1. Review [kn-test v3]\n2. Accept [kn-test v3]';
+  const validate = body=>validateDocument({documentKind:'workflow',markdown:
+    lead.replace('1. Check account. [kn-test v3]',body)+'\n\n## Exceptions\nUnknown\n\n## Sources\n- [kn-test v3]'},'Business');
+  const both = steps+'\n\n'+other;
+  assert.doesNotThrow(()=>validate(both));
+  assert.doesNotThrow(()=>validate(both.replace('1. Review','3. Review').replace('2. Accept','4. Accept')));
+  assert.throws(()=>validate(both.replace('### Alternative','Alternative')),/number/);
+  assert.throws(()=>validate(both.replace('2. Accept','3. Accept')),/number/);
+  assert.throws(()=>validate(both.replace('Review [kn-test v3]','Review')),/evidence/);
+  assert.throws(()=>validate(steps+'\n~~~text\n### Example\n~~~\n1. Retry [kn-test v3]'),/number/);
+  assert.throws(()=>validate('1. Start [kn-test v3]\n~~~text\n2. Example [kn-test v3]\n~~~'),/at least two/);
+});
 test('Future form output must include cited steps, fields, exceptions and a working diagram',()=>{
   const markdown = lead.replace('1. Check', '1. Open account. [kn-test v3]\n2. Check') +
     '\n\n## Fields\n|Field|Use|\n|---|---|\n|Balance|Read only [kn-test v3]|\n\n## Exceptions\nUnknown [kn-test v3]\n\n## Sources\n- [kn-test v3]';

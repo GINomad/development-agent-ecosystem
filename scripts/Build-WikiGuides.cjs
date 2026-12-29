@@ -8,7 +8,8 @@ require('../dashboard/wiki-markdown.js');
 const {parseFlowchart} = globalThis.WikiMarkdown;
 const digest = value => crypto.createHash('sha256').update(value).digest('hex');
 const unique = values => [...new Set(values)];
-function check(test, why) { if (!test) throw new Error(why); }
+class GuideValidationError extends Error {}
+function check(test, why) { if (!test) throw new GuideValidationError(why); }
 function key(id) {
   check(typeof id === 'string' && /^[a-z0-9_-]{1,140}$/.test(id), 'Invalid guide identity');
   return id;
@@ -175,6 +176,31 @@ function build(root, planFile, preview, areas=[]) {
   fs.renameSync(pending,pointerFile);
   return {run,edition,pages:directory.length,redirects:Object.keys(result.redirects).length,review:directory.filter(p=>p.requiresReview).length};
 }
+function validateActions(flow, citation) {
+  let next = 1, total = 0, subsection = false, fence = null;
+  for (const line of flow.split(/\r?\n/)) {
+    if (fence) {
+      if (fence.test(line)) fence = null;
+      continue;
+    }
+    const opening = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (opening) {
+      fence = new RegExp('^ {0,3}' + opening[1][0] + '{' + opening[1].length + ',}\\s*$');
+      continue;
+    }
+    if (/^#{3,6}\s+\S/.test(line)) subsection = true;
+    const action = /^(\d+)\. /.exec(line);
+    if (!action) continue;
+    // A subflow may restart at one or continue the preceding list.
+    if (subsection && action[1] === '1') next = 1;
+    check(action[1] === String(next), 'Unexpected action number in User flow');
+    check(citation.test(line), 'Every numbered action needs evidence');
+    subsection = false;
+    next++;
+    total++;
+  }
+  check(total >= 2, 'User flow needs at least two numbered actions');
+}
 function validateDocument(doc,category) {
   const {markdown,documentKind:kind}=doc;
   check(['form','workflow','reference','scope'].includes(kind),'Missing or invalid documentKind');
@@ -193,8 +219,7 @@ function validateDocument(doc,category) {
   }
   if (kind==='form' || kind==='workflow') {
     const flow=body.split(/^## User flow\s*$/im)[1]?.split(/^## /m)[0] || '';
-    const actions=flow.split(/\r?\n/).filter(t=>/^\d+\. /.test(t));
-    check(actions.length>=2 && actions.every((t,i)=>t.startsWith((i+1)+'. ') && citation.test(t)), 'Every numbered action needs evidence');
+    validateActions(flow, citation);
     check(charts(flow).length,'Missing flowchart in User flow');
     check(/^## Exceptions\s*$/im.test(body),'Workflow needs exceptions or explicitly unknown cases');
     if(kind==='form'){
@@ -215,7 +240,13 @@ function lint(markdown) {
   for (const flow of flows) check(parseFlowchart(flow)?.edges.length,'Unrenderable diagram');
 }
 if (require.main===module && process.argv[2]==='--lint') {
-  validateDocument(read(process.argv[3]),process.argv[4]);
+  try {
+    validateDocument(read(process.argv[3]),process.argv[4]);
+  } catch (error) {
+    // Expose only fixed validation messages, never input text or host paths.
+    console.log(error instanceof GuideValidationError ? error.message : 'Unreadable guide input');
+    process.exitCode = 1;
+  }
 } else if (require.main===module) {
   const [root,plan,preview,...areas]=process.argv.slice(2);
   console.log(JSON.stringify(build(root,plan,preview,areas)));

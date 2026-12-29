@@ -113,8 +113,8 @@ function Invoke-WikiFeaturePipeline {
         $pageId=$feature.featureId+'-documentation'
         $validate={param($out)
             $v=Read-ValidatedWikiBatch -OutputRoot $out -Entries $fe -Artifacts $fa -ProjectIds @($feature.projectId) -PageIdPrefix ($feature.featureId+'-');if($v.pages.Count-ne1){throw 'Feature needs exactly one documentation page.'};$page=$v.pages[0];if($page.id-ne$pageId){throw 'Feature page ID is not stable.'}
-            & node (Join-Path $PSScriptRoot 'Build-WikiGuides.cjs') --lint (Join-Path $out ('pages/'+$pageId+'.json')) ([string]$feature.category) | Out-Null
-            if($LASTEXITCODE -ne 0){throw 'Wiki document does not meet the reader contract.'}
+            $reason=& node (Join-Path $PSScriptRoot 'Build-WikiGuides.cjs') --lint (Join-Path $out ('pages/'+$pageId+'.json')) ([string]$feature.category)
+            if($LASTEXITCODE -ne 0){throw "Wiki document does not meet the reader contract. Page $pageId. $reason"}
             if(@($fe|Where-Object{[string]$_.id-notin@($page.sources|ForEach-Object id)}).Count){throw 'Page omitted planned sources.'};$raw=Read-WikiFeatureJson (Join-Path $out ('pages/'+$pageId+'.json'));$ids=@(Get-WikiFeatureProperty $raw 'artifactIds' @());if(@($ids|Where-Object{$_-notin$feature.artifactIds}).Count){throw 'Page introduced unknown artifacts.'};Assert-WikiArtifactCitations -Markdown $page.markdown -Artifacts $fa -ArtifactIds $ids
             $prose=[regex]::Replace($page.markdown,'(?s)```.*?```','');$prose=[regex]::Replace($prose,'\[[^\]]+\]','');if(($prose-replace'[^\p{L}]','').Length-lt160){throw 'Feature needs substantive textual documentation.'}
             $page | Add-Member -NotePropertyName documentKind -NotePropertyValue $raw.documentKind -Force

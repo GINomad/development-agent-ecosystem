@@ -11,7 +11,6 @@ function Send-ChatReply($Value){
     [Console]::Out.WriteLine((ConvertTo-Json -InputObject $Value -Depth 20 -Compress -WarningAction Stop))
     [Console]::Out.Flush()
 }
-$loaded=$false
 :requests while($null -ne ($line=[Console]::In.ReadLine())){
     $id=$null
     try{
@@ -36,12 +35,14 @@ $loaded=$false
                 $values=if($params.Contains('arguments')){$params['arguments']}else{@{}}
                 if($values -isnot [System.Collections.IDictionary]){throw 'Invalid arguments.'}
                 try {
-                    if(-not $loaded){
-                        Import-Module (Join-Path $PSScriptRoot 'AgentEcosystem.psm1') -DisableNameChecking -WarningAction SilentlyContinue
-                        $loaded=$true
+                    # The desktop can keep this process alive across installations.
+                    # Read the current validator and provider with the current profile.
+                    $data=& {
+                        Import-Module (Join-Path $PSScriptRoot 'AgentEcosystem.psm1') -Force -Scope Local -DisableNameChecking -WarningAction SilentlyContinue
+                        . (Join-Path $PSScriptRoot 'ChatKnowledge.ps1')
+                        $config=Get-EcosystemConfig -ConfigPath $ConfigPath
+                        Invoke-ChatKnowledgeTool $config $tool[0] $values
                     }
-                    $config=Get-EcosystemConfig -ConfigPath $ConfigPath
-                    $data=Invoke-ChatKnowledgeTool $config $tool[0] $values
                     $text=ConvertTo-Json -InputObject $data -Depth 12 -Compress -WarningAction Stop
                     if([Text.Encoding]::UTF8.GetByteCount($text) -gt 98304){throw 'Response too large.'}
                     $result=@{content=@(@{type='text';text=$text});isError=$false}
