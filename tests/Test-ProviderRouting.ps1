@@ -90,15 +90,24 @@ Write-Utf8NoBom -Path (Join-Path $taskRoot 'context-pack.json') -Content (([orde
 $emptyMcpSession=& (Join-Path $root 'scripts\New-McpSession.ps1') -TaskId $taskId -AgentId reviewer -RunId 'run-provider-test' -LeaseId 'lease-provider-test' -TaskRoot $taskRoot -Workspaces @($root) -AllowedTools @() -Config $config -AttemptId 'attempt-provider-test'
 if(@($emptyMcpSession.Session.allowedTools).Count){throw 'An external-only MCP policy was repopulated with local ecosystem-read tools.'}
 
-foreach($provider in @('codex','copilot','claude')){
+foreach($provider in @('codex','copilot','claude','gemini')){
     $installParameters=@{Provider=$provider;DestinationRoot=(Join-Path $OutputRoot ('preview-'+$provider));ConfigPath=$testConfigPath}
     if($provider -ne 'codex'){$installParameters.Preview=$true}
     $preview=& (Join-Path $root 'scripts\Install-ChatOnlyAgents.ps1') @installParameters
-    $managedAssetCount=@($preview.Written).Count+@($preview.Unchanged).Count
-    # Eight agents, 17 skills, four Humanizer license/reference files and five Analyst assets.
+    $guideName = switch ($provider) {
+        'codex' { 'AGENTS.md' }
+        'claude' { 'CLAUDE.md' }
+        'gemini' { 'GEMINI.md' }
+        'copilot' { 'copilot-instructions.md' }
+    }
+    $guidePath = Join-Path $preview.DestinationRoot $guideName
     $calculationSkill=Join-Path $preview.DestinationRoot 'skills/numerical-calculation-safety/SKILL.md'
     $assets=@($preview.Written)+@($preview.Unchanged)
-    if($managedAssetCount -ne 34 -or $calculationSkill -notin $assets -or [bool]$preview.DashboardInstalled){throw "Chat-only preview for '$provider' is incomplete."}
+    if (@($assets | Where-Object { $_ -eq $guidePath }).Count -ne 1) { throw "Missing or duplicate routing guide for '$provider'." }
+    $roleAssets = @($assets | Where-Object { $_ -ne $guidePath })
+    # Gemini installs the roles as skills without the five separate Analyst files.
+    $expectedAssets = if ($provider -eq 'gemini') { 29 } else { 34 }
+    if($roleAssets.Count -ne $expectedAssets -or $calculationSkill -notin $roleAssets -or [bool]$preview.DashboardInstalled){throw "Chat-only preview for '$provider' is incomplete."}
     foreach($name in 'humanizer','humanizer-ru'){
         foreach($file in 'SKILL.md','LICENSE','references/patterns.md'){
             if((Join-Path $preview.DestinationRoot "skills/$name/$file") -notin $assets){throw "Missing $name/$file in $provider."}

@@ -241,6 +241,27 @@ function Get-PendingCommentOwner {
     return $null
 }
 
+function Test-PendingHealthRoute {
+    $path = Join-Path $taskRoot 'health-routing.jsonl'
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $false }
+    $pending = & (Join-Path $PSScriptRoot 'Get-AgentCommentBatch.ps1') -TaskId $TaskId -AgentId health_check -ConfigPath $ConfigPath -CodexHome $CodexHome
+    if (-not $pending.count) { return $false }
+    foreach ($line in Get-Content -LiteralPath $path -Encoding UTF8) {
+        if (-not $line) { continue }
+        $route = $line | ConvertFrom-Json
+        if ($route.taskId -ne $TaskId -or $route.executionMode -ne 'ecosystem-repair' -or
+            ($route.targets -join '|') -ne 'health_check' -or ($route.agentSequence -join '|') -ne 'health_check' -or
+            $route.codeChangesAllowed -or $route.continueAutomatically -or $route.requiresUserInput) { continue }
+        foreach ($comment in $pending.comments) {
+            if ($comment.targetAgentId -ne 'health_check' -or $comment.sourceEventId -ne $route.sourceEventId) { continue }
+            if ($route.preservedDirectTarget -and $comment.eventId -eq $route.sourceEventId) { return $true }
+            if ($comment.eventId -in $route.routedEventIds -and $comment.author -eq 'orchestrator' -and
+                $comment.evidence -contains "routing:$($route.routingId)") { return $true }
+        }
+    }
+    return $false
+}
+
 $ownerFile = Join-Path (Get-EcosystemStateRoot -Config $config -CodexHome $CodexHome) "operator/ownership/$TaskId.json"
 for ($step = 1; $step -le [int]$chainConfig.maxChainSteps; $step++) {
     $managed = Test-Path -LiteralPath $ownerFile
@@ -286,6 +307,10 @@ for ($step = 1; $step -le [int]$chainConfig.maxChainSteps; $step++) {
     if (-not $authorityHandoffPending -and ($currentAgentId -in @('orchestrator','health_check') -or [bool]$executionPolicy.ContinueAutomatically)) {
     switch ($currentAgentId) {
         'orchestrator' {
+            if ($config.health.enabled -and (Test-PendingHealthRoute)) {
+                $nextAgentId = 'health_check'
+                break
+            }
             foreach ($candidate in @($config.workflow.orchestration.dispatchPriority)) {
                 if ([string]$candidate -notin $agentSequence) { continue }
                 $pendingInput = & (Join-Path $PSScriptRoot 'Get-AgentCommentBatch.ps1') -TaskId $TaskId -AgentId ([string]$candidate) -ConfigPath $ConfigPath -CodexHome $CodexHome

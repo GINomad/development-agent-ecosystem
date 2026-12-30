@@ -116,8 +116,28 @@ while ($true) {
                 }
                 $run.UserInstruction = 'In the assigned clone integrate the current configured base, retain independent changes, resolve conflicts, repeat clean tests and report exact commits. Never bypass an approval.'
             }
-            Write-ControlEvent $context dispatch "Assigning $agentId" 'Inspect outcome and outstanding gates' $agentId
-            & (Join-Path $PSScriptRoot 'Start-DevelopmentWorkflow.ps1') @run | Out-Null
+            if ($job.action -eq 'health') {
+                $current = Get-CurrentHostFailure $taskRoot $task
+                if (!$current -or $current.Failure.agentId -ne $agentId -or $job.key -ne ('health-' + $current.Failure.failureSignature) -or
+                    !$launch.Config.health.enabled -or !$launch.Config.health.automaticRecovery.enabled -or
+                    (Get-OrchestrationView $taskRoot $owner '').questions.Count) { throw 'Health request changed.' }
+                Write-ControlEvent $context dispatch 'Starting independent Health Check' 'Validate the repair before any retry' health_check
+                & (Join-Path $PSScriptRoot 'Start-AgentHealthRecovery.ps1') -TaskId $TaskId -FailurePath $current.Path -ConfigPath $launch.ConfigPath -CodexHome $CodexHome -SuppressExternalDelivery -SuppressTargetedResume | Out-Null
+                $task = Read-Ownership $native
+            }
+            if ($job.action -eq 'health' -or ($job.action -eq 'resume' -and $task.agentStatuses[$agentId].status -eq 'failed')) {
+                $message = 'A failed role requires a validated Health Check repair.'
+                $next = 'Verify the latest failure and the host validation receipt before resuming'
+                $source = & (Join-Path $PSScriptRoot 'Get-EcosystemSourceFingerprint.ps1')
+                $proof = Get-OwnerHealthRetry $taskRoot $task $agentId $source.Revision
+                if ($source.Dirty -or !$proof -or !$launch.Config.health.enabled -or
+                    !$launch.Config.health.automaticRecovery.enabled) { throw $message }
+                Write-ControlEvent $context dispatch "Resuming $agentId after verified repair" 'Check the targeted retry limit' $agentId
+                & (Join-Path $PSScriptRoot 'Start-HealthTargetedResume.ps1') @context @proof | Out-Null
+            } else {
+                Write-ControlEvent $context dispatch "Assigning $agentId" 'Inspect outcome and outstanding gates' $agentId
+                & (Join-Path $PSScriptRoot 'Start-DevelopmentWorkflow.ps1') @run | Out-Null
+            }
         }
         $task = Read-Ownership $native
         $snapshot = Get-OrchestrationView $taskRoot $owner ''
@@ -166,6 +186,11 @@ while ($true) {
         Save-Ownership $path $state
         return [bool]$state.pending.Count
     }
-    if (!$again) { break }
+    if (!$again) {
+        if ($status -eq 'blocked' -and $job.action -ne 'health') {
+            Request-HostRecovery $root $TaskId $ConfigPath $CodexHome | Out-Null
+        }
+        break
+    }
     if ($status -eq 'queued') { Start-Sleep -Seconds 5 }
 }

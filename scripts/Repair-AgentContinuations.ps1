@@ -181,6 +181,21 @@ try {
             continue
         }
 
+        # A stopped managed workflow can require Health Check before any
+        # successful role has emitted a continuation request.
+        $ownership = Join-Path $stateRoot "operator/ownership/$($directory.Name).json"
+        if (Test-Path -LiteralPath $ownership -PathType Leaf) {
+            $recoveryStatus = 'managed'
+            if ($Repair) {
+                try {
+                    . (Join-Path $PSScriptRoot 'TaskOwnership.ps1')
+                    if (Request-HostRecovery $stateRoot $directory.Name $ConfigPath $CodexHome) { $recoveryStatus = 'health-queued' }
+                } catch { $recoveryStatus = 'health-unavailable' }
+            }
+            $items.Add([pscustomobject]@{TaskId=$directory.Name;Status=$recoveryStatus})
+            continue
+        }
+
         $resolvedRequestIds = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         foreach ($resolved in @($events | Where-Object type -eq 'continuation-reconciled')) {
             foreach ($evidence in @($resolved.evidence)) {

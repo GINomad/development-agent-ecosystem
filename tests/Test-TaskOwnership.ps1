@@ -60,6 +60,12 @@ if ($TaskId -eq 'crash' -and !(Test-Path (Join-Path $dir 'crashed'))) {
     [Environment]::Exit(17)
 }
 if ($TaskId -eq 'missing') { throw 'No agent available.' }
+if ($TaskId -eq 'host-repair') {
+    @{taskId=$TaskId;agentId='orchestrator';failureSignature=('e' * 64);disposition='active';occurredAtUtc=[datetime]::UtcNow} |
+        ConvertTo-Json | Set-Content (Join-Path $dir 'agent-failure-example.json')
+    & "$PSScriptRoot/Set-AgentTaskStatus.ps1" @ctx -AgentId orchestrator -AgentStatus failed -Status interrupted -Stage routing -Message 'Synthetic failure' | Out-Null
+    return
+}
 if ($TaskId -eq 'wait' -and !(Test-Path (Join-Path $dir 'asked'))) {
     New-Item (Join-Path $dir 'asked') -ItemType File | Out-Null
     $params=@{AgentId='requirements_analyst';Question='Include a chart?';Reason='Affects scope'
@@ -74,6 +80,16 @@ if ($TaskId -eq 'slow') { Start-Sleep -Seconds 2 }
 & "$PSScriptRoot/Set-AgentTaskStatus.ps1" @ctx -AgentId requirements_analyst -AgentStatus completed -Status completed -Stage done -Message 'Synthetic check complete' | Out-Null
 '@
 [IO.File]::WriteAllText((Join-Path $fixture 'Start-DevelopmentWorkflow.ps1'),$mock)
+$healthMock = @'
+param($TaskId,$ConfigPath,$CodexHome,$FailurePath,[switch]$SuppressExternalDelivery,[switch]$SuppressTargetedResume)
+if (!$SuppressExternalDelivery -or !$SuppressTargetedResume -or $TaskId -ne 'host-repair') { throw 'Unsafe recovery.' }
+$dir = Split-Path -Parent $FailurePath
+Add-Content (Join-Path $dir 'calls') 'health_check'
+# A diagnosis without a host validation receipt must not resume product work.
+'{"status":"blocked"}' | Set-Content (Join-Path $dir 'health-recovery-result.json')
+'@
+[IO.File]::WriteAllText((Join-Path $fixture 'Start-AgentHealthRecovery.ps1'),$healthMock)
+[IO.File]::WriteAllText((Join-Path $fixture 'Get-EcosystemSourceFingerprint.ps1'),'[pscustomobject]@{Dirty=$false;Revision=("a" * 40)}')
 $control=Join-Path $fixture 'Invoke-TaskControl.ps1'
 function Send-TestCommand($Body) { & $control @inputs -Request $Body }
 function Wait-TestTask($Id,$Expected) {
@@ -133,6 +149,16 @@ $null=Send-TestCommand @{taskId='crash';action='resume';requestId='after-crash';
 $null=Wait-TestTask crash completed
 $null=Send-TestCommand (New-TestJob missing)
 $null=Wait-TestTask missing blocked
+$null=Send-TestCommand (New-TestJob host-repair)
+$calls=Join-Path $config.runtime.stateRoot 'tasks/host-repair/calls'
+$deadline=[datetime]::UtcNow.AddSeconds(90)
+do {
+    Start-Sleep -Milliseconds 250
+    $healthState=(Send-TestCommand @{taskId='host-repair';action='status'}).orchestration
+    if ($healthState.status -eq 'blocked' -and $healthState.action -like 'A failed role requires*') { break }
+} while ([datetime]::UtcNow -lt $deadline)
+if ($healthState.status -ne 'blocked' -or $healthState.action -notlike 'A failed role requires*' -or
+    (@(Get-Content $calls) -join ',') -ne 'orchestrator,health_check') { throw 'Expected one automatic diagnosis and no unverified retry.' }
 $null=Send-TestCommand (New-TestJob slow)
 $null=Send-TestCommand @{taskId='slow';action='pause';version=1;requestId='pause-slow'}
 $paused=Wait-TestTask slow paused

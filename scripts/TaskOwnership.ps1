@@ -18,6 +18,88 @@ function Save-Ownership {
     Write-Utf8NoBomAtomic -Path $Path -Content (ConvertTo-Json -InputObject $Record -Depth 40 -Compress)
 }
 
+function Get-CurrentHostFailure {
+    param($TaskRoot, $Task)
+    $item = Get-ChildItem -LiteralPath $TaskRoot -File -Filter 'agent-failure-*.json' |
+        Sort-Object Name -Descending | Select-Object -First 1
+    if (!$item -or $item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return }
+    $failure = Read-Ownership $item.FullName
+    if ($failure.taskId -ne $Task.taskId -or $failure.agentId -eq 'health_check' -or
+        !$Task.agentStatuses.Contains($failure.agentId) -or $Task.agentStatuses[$failure.agentId].status -ne 'failed' -or
+        $failure.disposition -ne 'active' -or $failure.failureSignature -notmatch '^[a-f0-9]{64}$') { return }
+    if ($failure['executionRunId'] -and $Task['executionRunId'] -and $failure.executionRunId -ne $Task.executionRunId) { return }
+    if ($failure['executionAttemptId'] -and $Task['workflowAttemptId'] -and $failure.executionAttemptId -ne $Task.workflowAttemptId) { return }
+    @{Path=$item.FullName; Failure=$failure}
+}
+
+function Get-OwnerHealthRetry {
+    param($TaskRoot, $Task, $AgentId, $Revision)
+    if ($Task.agentStatuses.health_check.status -ne 'completed') { return }
+    $current = Get-CurrentHostFailure $TaskRoot $Task
+    if (!$current -or $current.Failure.agentId -ne $AgentId) { return }
+    $failure = $current.Failure
+    $proof = Join-Path $TaskRoot 'health-recovery-result.json'
+    $log = Join-Path $TaskRoot 'health-recovery-attempts.jsonl'
+    foreach ($path in $proof, $log) {
+        if (!(Test-Path -LiteralPath $path -PathType Leaf) -or
+            (Get-Item -LiteralPath $path).Attributes -band [IO.FileAttributes]::ReparsePoint) { return }
+    }
+    $result = Read-Ownership $proof
+    if ($result.status -ne 'repaired' -or $result.failureSignature -ne $failure.failureSignature) { return }
+    # A model response alone is insufficient. Require the host's final receipt
+    # for the same attempt, task revision and validated ecosystem commit.
+    $entries = @(Get-Content -LiteralPath $log -Encoding UTF8 | Where-Object { $_ } |
+        ForEach-Object { $_ | ConvertFrom-Json } | Where-Object failureSignature -eq $failure.failureSignature)
+    if ($entries.Count -lt 2) { return }
+    $start, $end = $entries[-2,-1]
+    if ($start.type -ne 'recovery-started' -or $end.type -ne 'recovery-completed' -or
+        !$start.attemptId -or $start.attemptId -ne $end.attemptId -or $end.status -ne 'repaired' -or
+        $start.taskRevision -ne $Task.revision -or [datetimeoffset]$start.timestampUtc -lt [datetimeoffset]$failure.occurredAtUtc -or
+        $end.resultPath -ne $proof -or $Revision -notmatch '^[a-f0-9]{40}$' -or $end.commit -ne $Revision) { return }
+    @{FailurePath=$current.Path; RecoveryEvidencePath=$proof}
+}
+
+function Get-PendingHostRecovery {
+    param($TaskRoot, $Task, $Owner, $Config)
+    if ($Owner.owner -ne 'ecosystem' -or $Owner.status -ne 'blocked' -or $Owner.active -or
+        $Owner.pending.Count -or (Test-WorkerProcess $Owner) -or !$Config.health.enabled -or
+        !$Config.health.automaticRecovery.enabled -or $Task.status -in 'completed','running','queued','held','waiting_for_input','review_pending' -or
+        $Task.agentStatuses.health_check.status -in 'running','failed','waiting') { return }
+    $current = Get-CurrentHostFailure $TaskRoot $Task
+    if (!$current -or $current.Failure.agentId -notin $Config.health.automaticRecovery.targetedResume.allowedAgentIds) { return }
+    $key = 'health-' + $current.Failure.failureSignature
+    if ($Owner['lastHealthRequest'] -eq $key) { return }
+    $attempts = Join-Path $TaskRoot 'health-recovery-attempts.jsonl'
+    if (Test-Path -LiteralPath $attempts) {
+        foreach ($line in [IO.File]::ReadLines($attempts)) {
+            if ($line -and ($line | ConvertFrom-Json).failureSignature -eq $current.Failure.failureSignature) { return }
+        }
+    }
+    if ((Get-OrchestrationView $TaskRoot $Owner '').questions.Count) { return }
+    @{action='health';key=$key;target=$current.Failure.agentId;generation=$Owner.generation}
+}
+
+function Request-HostRecovery {
+    param($StateRoot, $Id, $Profile, $ClientHome)
+    $ownerPath = Get-OwnershipPath $StateRoot $Id
+    $folder = Join-Path $StateRoot "tasks/$Id"
+    Invoke-EcosystemFileLock -LockPath "$ownerPath.lock" -Action {
+        $record = Read-Ownership $ownerPath
+        if (!$record -or $record.owner -ne 'ecosystem' -or $record.status -ne 'blocked' -or
+            $record.taskId -cne $Id -or $record.workerPid -or $record.active -or $record.pending.Count) { return }
+        $document = Read-Ownership (Join-Path $folder 'task.json')
+        if (!$document -or $document.taskId -cne $Id -or $document['workflowProcessId']) { return }
+        $bound = & (Join-Path $PSScriptRoot 'Resolve-TaskLaunchConfig.ps1') -TaskId $Id -HostConfigPath $Profile -CodexHome $ClientHome
+        $job = Get-PendingHostRecovery $folder $document $record $bound.Config
+        if (!$job) { return }
+        $record['lastHealthRequest'] = $job.key
+        $record.pending = @($job)
+        $record.status = 'queued'
+        Start-OwnershipWorker $record $ownerPath $Profile $ClientHome
+        return $true
+    }
+}
+
 function Test-WorkerProcess {
     param($Record)
     if (!$Record.workerPid) { return $false }

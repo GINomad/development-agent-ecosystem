@@ -412,6 +412,7 @@ if (Test-Path -LiteralPath $workflowRoutingPath -PathType Leaf) {
     $latestWorkflowRoute = @(Get-Content -LiteralPath $workflowRoutingPath -Encoding UTF8 | Where-Object { $_ } | ForEach-Object { try { $_ | ConvertFrom-Json } catch { } } | Where-Object { $_.PSObject.Properties['executionMode'] }) | Select-Object -Last 1
     if ($latestWorkflowRoute) { $workflowRouteExecutionMode = [string]$latestWorkflowRoute.executionMode }
 }
+if ($executedAgentId -eq 'health_check') { $workflowRouteExecutionMode = 'ecosystem-repair' }
 $agentWorkingDirectory = Resolve-AgentWorkingDirectory -ProductWorkspace $Workspace -AgentId $executedAgentId -WorkflowExecutionMode $workflowRouteExecutionMode
 $ecosystemWorkingDirectorySelected = $agentWorkingDirectory.Equals([IO.Path]::GetFullPath((Get-EcosystemRoot)), [StringComparison]::OrdinalIgnoreCase)
 $contextPack = $null
@@ -1021,8 +1022,8 @@ try {
     }
 }
 catch {
-    if ($managedOwner -and $_.Exception.Message -in 'Integration required.','Fresh review required.') { throw }
     $workflowHostError = $_
+    if ($managedOwner -and $workflowHostError.Exception.Message -in 'Integration required.','Fresh review required.') { throw $workflowHostError }
     $workflowHostErrorPath = $null
     $workflowHostErrorEvidence = $null
     try {

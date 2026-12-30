@@ -25,6 +25,11 @@ $executionModeDefinition = $executionModeProperty.Value
 $agentSequence = @($executionModeDefinition.agentSequence | ForEach-Object { [string]$_ })
 $codeChangesAllowed = [bool]$executionModeDefinition.codeChangesAllowed
 $continueAutomatically = [bool]$executionModeDefinition.continueAutomatically
+$healthOnly = $ExecutionMode -eq 'ecosystem-repair'
+if ($healthOnly -and (-not $config.health.enabled -or ($agentSequence -join '|') -ne 'health_check' -or
+    $codeChangesAllowed -or $continueAutomatically)) {
+    throw 'Ecosystem repair requires an enabled, isolated Health Check policy.'
+}
 if (-not $agentSequence.Count) { throw "Execution mode '$ExecutionMode' has no agent sequence." }
 $taskRoot = Join-Path (Get-EcosystemStateRoot -Config $config -CodexHome $CodexHome) "tasks\$TaskId"
 $taskPath = Join-Path $taskRoot 'task.json'
@@ -40,7 +45,7 @@ foreach ($taskRepositoryId in $taskRepositoryIds) {
     if ($taskRepository.PSObject.Properties['allowedExecutionModes']) {
         $allowedModes = @($taskRepository.allowedExecutionModes | ForEach-Object { [string]$_ })
     }
-    if ($allowedModes.Count -and $ExecutionMode -notin $allowedModes) { throw "Repository '$taskRepositoryId' does not allow execution mode '$ExecutionMode'." }
+    if (-not $healthOnly -and $allowedModes.Count -and $ExecutionMode -notin $allowedModes) { throw "Repository '$taskRepositoryId' does not allow execution mode '$ExecutionMode'." }
 }
 
 $events = @(Get-Content -LiteralPath $ledgerPath -Encoding UTF8 | Where-Object { $_ } | ForEach-Object { try { $_ | ConvertFrom-Json } catch { } })
@@ -70,8 +75,20 @@ $existingRoutes = @()
 if (Test-Path -LiteralPath $routingPath -PathType Leaf) {
     $existingRoutes = @(Get-Content -LiteralPath $routingPath -Encoding UTF8 | Where-Object { $_ } | ForEach-Object { try { $_ | ConvertFrom-Json } catch { } })
 }
-$existing = @($existingRoutes | Where-Object { [string]$_.sourceEventId -eq $SourceEventId }) | Select-Object -First 1
-if ($existing) { return [pscustomobject]@{ Status='already-routed'; TaskId=$TaskId; Routing=$existing; RoutingPath=$routingPath } }
+# A maintenance request on a product task has its own receipt. A standalone
+# maintenance task still uses the normal route and closure contract.
+$healthPath = Join-Path $taskRoot 'health-routing.jsonl'
+$productActive = @($existingRoutes | Where-Object { $_.executionMode -ne 'ecosystem-repair' }).Count -gt 0
+$separateHealth = $healthOnly -and $productActive
+foreach ($path in @($routingPath, $healthPath)) {
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
+    $routes = if ($path -eq $routingPath) { $existingRoutes } else {
+        Get-Content -LiteralPath $path -Encoding UTF8 | Where-Object { $_ } | ForEach-Object { $_ | ConvertFrom-Json }
+    }
+    $existing = $routes | Where-Object { $_ -and [string]$_.sourceEventId -eq $SourceEventId } | Select-Object -First 1
+    if ($existing) { return [pscustomobject]@{ Status='already-routed'; TaskId=$TaskId; Routing=$existing; RoutingPath=$path } }
+}
+if ($separateHealth) { $routingPath = $healthPath }
 
 $knownAgentIds = @($config.agents | ForEach-Object { [string]$_.id })
 $targets = [Collections.Generic.List[string]]::new()
@@ -124,7 +141,9 @@ $stream = [IO.File]::Open($routingPath, [IO.FileMode]::Append, [IO.FileAccess]::
 try { $stream.Write($bytes, 0, $bytes.Length) } finally { $stream.Dispose() }
 
 $task = Get-Content -LiteralPath $taskPath -Raw -Encoding UTF8 | ConvertFrom-Json
-$modeAgentIds = @($policy.executionModes.PSObject.Properties | ForEach-Object { @($_.Value.agentSequence) } | ForEach-Object { [string]$_ } | Select-Object -Unique)
+$modeAgentIds = if (-not $separateHealth) {
+    @($policy.executionModes.PSObject.Properties | ForEach-Object { @($_.Value.agentSequence) } | ForEach-Object { [string]$_ } | Select-Object -Unique)
+}
 foreach ($agentId in $modeAgentIds) {
     if (-not $task.agentStatuses.PSObject.Properties[$agentId]) { continue }
     $agentStatus = [string]$task.agentStatuses.$agentId.status
@@ -146,7 +165,7 @@ if ($RequiresUserInput) {
     )
     & (Join-Path $PSScriptRoot 'Open-AgentQuestion.ps1') -TaskId $TaskId -AgentId $orchestratorId -Question $Rationale.Trim() -Reason 'The Orchestrator cannot choose a safe owner or execution path without a human decision.' -Options $interventionOptions -RecommendedOption $interventionOptions[0] -RecommendationRationale 'Providing the missing decision preserves the original request and allows deterministic routing to continue.' -Stage orchestration_waiting_for_input -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
 }
-else {
+elseif (-not $separateHealth) {
     $task = Get-Content -LiteralPath $taskPath -Raw -Encoding UTF8 | ConvertFrom-Json
     if ([string]$task.status -ne 'running') {
         & (Join-Path $PSScriptRoot 'Set-AgentTaskStatus.ps1') -TaskId $TaskId -Status interrupted -Stage orchestration_routed -Message "Orchestrator routed input to: $(@($targets) -join ', ')." -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null

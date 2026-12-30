@@ -745,6 +745,8 @@ if (@($answeredDuplicateQuestionView.Tasks[0].openQuestions).Count -ne 0) { thro
 Add-Check -Name 'duplicate-question-collapse' -Detail 'Dashboard exposes only the latest question per agent and keeps older duplicates hidden after that question is answered'
 
 $routingRoot = Join-Path $OutputRoot 'workflow-routing'
+& (Join-Path $root 'tests/Test-HealthRouting.ps1') -OutputRoot (Join-Path $OutputRoot 'health-routing') | Out-Null
+Add-Check -Name 'isolated-health-routing' -Detail 'Maintenance preserves product routes and statuses, rejects product targets and dispatches once.'
 $routingConfigPath = Join-Path $routingRoot 'agents.json'
 $routingConfig = Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
 $routingConfig.runtime.stateRoot = Join-Path $routingRoot 'state'
@@ -2869,6 +2871,14 @@ $diagnosticScript = [scriptblock]::Create(($diagnosticStatements.Extent.Text -jo
     $syntheticThrowPath = Join-Path $unknownJsonRoot 'throw-host.ps1'
     [IO.File]::WriteAllText($syntheticThrowPath, "throw ('synthetic host failure') # COMMAND_TEXT_MARKER", [Text.UTF8Encoding]::new($false))
     $prefixScript = [scriptblock]::Create($prefixText)
+    $managedOwner = $true
+    foreach ($signal in 'Integration required.','Fresh review required.') {
+        try {
+            try { throw $signal } catch { . $prefixScript }
+            throw 'The host swallowed a managed rework signal.'
+        } catch { if ($_.Exception.Message -ne $signal) { throw } }
+    }
+    $managedOwner = $null
     try { & $syntheticThrowPath } catch { . $prefixScript }
     $firstEvidencePath = $workflowHostErrorPath
     $firstEvidenceContent = [IO.File]::ReadAllText($firstEvidencePath)
