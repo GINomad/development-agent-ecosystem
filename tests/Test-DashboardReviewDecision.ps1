@@ -115,7 +115,8 @@ function Start-FixtureDashboard {
     $stderr = Join-Path $runRoot ("dashboard-$port.err.log")
     $pwshPath = (Get-Command pwsh.exe -ErrorAction Stop | Select-Object -First 1).Source
     $process = Start-Process -FilePath $pwshPath -ArgumentList @('-NoProfile','-File',(Join-Path $fixtureRoot 'scripts\Start-AgentDashboard.ps1'),'-NoOpen','-MaxRequests',$Requests,'-ConfigPath',$fixtureConfigPath) -RedirectStandardOutput $stdout -RedirectStandardError $stderr -WindowStyle Hidden -PassThru
-    $deadline = [DateTime]::UtcNow.AddSeconds(15)
+    # Wait for the test server to signal readiness even on a busy Windows host.
+    $deadline = [DateTime]::UtcNow.AddSeconds(60)
     do {
         if (Test-Path -LiteralPath $stdout) {
             $line = Get-Content -LiteralPath $stdout -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -124,9 +125,12 @@ function Start-FixtureDashboard {
             }
         }
         Start-Sleep -Milliseconds 100
-    } while ([DateTime]::UtcNow -lt $deadline)
-    if (-not $process.HasExited) { $process.Kill() }
-    throw "Fixture dashboard did not start. $((Get-Content -LiteralPath $stderr -Raw -ErrorAction SilentlyContinue))"
+    } while (-not $process.HasExited -and [DateTime]::UtcNow -lt $deadline)
+    if ($process.HasExited) {
+        throw "Fixture dashboard exited before readiness (code $($process.ExitCode)). $((Get-Content -LiteralPath $stderr -Raw -ErrorAction SilentlyContinue))"
+    }
+    $process.Kill()
+    throw "Fixture dashboard did not signal readiness within 60 seconds."
 }
 
 function Invoke-FixtureApi {

@@ -150,7 +150,8 @@ $stderr = Join-Path $fixtureRoot 'dashboard.err.log'
 $pwshPath = (Get-Command pwsh.exe -ErrorAction Stop | Select-Object -First 1).Source
 $dashboardProcess = Start-Process -FilePath $pwshPath -ArgumentList @('-NoProfile','-File',(Join-Path $root 'scripts\Start-AgentDashboard.ps1'),'-NoOpen','-MaxRequests','0','-ConfigPath',$configPath) -RedirectStandardOutput $stdout -RedirectStandardError $stderr -WindowStyle Hidden -PassThru
 try {
-    $deadline = [DateTime]::UtcNow.AddSeconds(15)
+    # Wait for the test server to signal readiness even on a busy Windows host.
+    $deadline = [DateTime]::UtcNow.AddSeconds(60)
     $sessionToken = $null
     do {
         if (Test-Path -LiteralPath $stdout -PathType Leaf) {
