@@ -6,7 +6,11 @@ $root=Split-Path -Parent $PSScriptRoot
 Import-Module (Join-Path $root 'scripts/AgentEcosystem.psm1') -Force
 . (Join-Path $root 'scripts/KnowledgeCatalog.ps1')
 . (Join-Path $root 'scripts/McpKnowledge.ps1')
-function Assert-That([bool] $Condition,[string] $Message){if(-not $Condition){throw $Message}}
+$script:catalogChecks = 0
+function Assert-That([bool] $Condition,[string] $Message){
+    if(-not $Condition){throw $Message}
+    $script:catalogChecks++
+}
 function Write-Json([string]$Path,$Value){[IO.Directory]::CreateDirectory((Split-Path -Parent $Path))|Out-Null;Write-Utf8NoBom -Path $Path -Content (($Value|ConvertTo-Json -Depth 24)+[Environment]::NewLine)}
 $fixture=Join-Path ([IO.Path]::GetFullPath($OutputRoot)) ([guid]::NewGuid().ToString('N'))
 $config=Read-KnowledgeJson (Join-Path $root 'config/agents.json')
@@ -148,6 +152,52 @@ Assert-That ($indexReceipt.indexedPublicationSha256 -eq $publishedHash) 'Indexin
 $vaultMarker=Read-KnowledgeJson $markerPath
 Assert-That ($indexReceipt.obsidianCatalogHash -eq $vaultMarker.catalogHash -and $vaultMarker.catalogHash -eq (Get-EcosystemFileSha256 (Join-Path $config.runtime.stateRoot 'knowledge-catalog/index.json'))) 'Retry did not publish the exact catalog revision to the headless vault.'
 Assert-That ($indexReceipt.indexedMapHashes -contains (Get-EcosystemFileSha256 $mapPath) -and (Get-Content $vaultSource.path -Raw) -match $revertedRule.fingerprint) 'Vault revision does not contain the indexed map and updated rule.'
+# A second task can publish a newer graph while this task reuses its audited map.
+$repo=$project.repositoryIds[0]
+$task.repositoryIds=@($repo)
+Write-Json (Join-Path $taskRoot 'task.json') $task
+$older=Read-KnowledgeJson $mapPath
+$older.sourceFingerprint='b'*64
+$older.revision='def456'
+$older.audit=@{semanticStatus='verified';knowledgeAudit=@{taskId='published-task';taskIds=@('published-task');repositoryRevision=$older.revision}}
+$olderPath=Join-Path $config.runtime.stateRoot "repository-maps/$repo-$($older.sourceFingerprint).json"
+Write-Json $olderPath $older
+[IO.File]::SetLastWriteTimeUtc($olderPath,[IO.File]::GetLastWriteTimeUtc($mapPath).AddMinutes(-1))
+$olderHash=Get-EcosystemFileSha256 $olderPath
+$mapEvidence=@("knowledge-update-sha256:$publishedHash","repository-map:${repo}:$olderHash","repository-map-source:${repo}:$($older.sourceFingerprint):$olderHash")
+$mapEvent=@{actor='knowledge_keeper';type='knowledge-updated';evidence=$mapEvidence}
+[IO.File]::AppendAllText($ledger,(($mapEvent|ConvertTo-Json -Compress)+[Environment]::NewLine))
+$withOlder=& (Join-Path $root 'scripts/Update-KnowledgeCatalog.ps1') -ConfigPath $configPath -PublicationTaskId 'published-task' -PublicationSha256 $publishedHash
+Assert-That ($olderHash -in $withOlder.indexedMapHashes) 'Reusing a finalized task map lost its exact hash when a newer graph existed.'
+$publishedMap=@((Get-KnowledgeCatalog $config).entries | Where-Object kind -eq 'project-map')
+Assert-That ($publishedMap.Count -eq 1 -and $publishedMap[0].version -eq $mapEntry.version -and $publishedMap[0].provenance.Count -eq 2) 'Historical evidence replaced or duplicated the current graph.'
+$note=Get-Content -LiteralPath (Join-Path $vaultCatalog ($mapEntry.id+'.md')) -Raw
+Assert-That ($note -match 'Revision: abc123' -and $note -match 'def456' -and $note -notmatch 'Revision: def456') 'The exported note lost the current graph or the exact historical source.'
+$older.revision='changed'
+Write-Json $olderPath $older
+[IO.File]::SetLastWriteTimeUtc($olderPath,[IO.File]::GetLastWriteTimeUtc($mapPath).AddMinutes(-1))
+$changedMap=Update-KnowledgeCatalog -Config $config
+Assert-That (@($changedMap.entries | Where-Object kind -eq 'project-map' | ForEach-Object provenance).Count -eq 1) 'A changed historical map was credited to the task.'
+$older.revision='def456'
+$older.audit.knowledgeAudit.taskIds=@('other-task')
+$older.audit.knowledgeAudit.taskId='other-task'
+Write-Json $olderPath $older
+[IO.File]::SetLastWriteTimeUtc($olderPath,[IO.File]::GetLastWriteTimeUtc($mapPath).AddMinutes(-1))
+$foreignHash=Get-EcosystemFileSha256 $olderPath
+[IO.File]::AppendAllText($ledger,(($mapEvent|ConvertTo-Json -Compress).Replace($olderHash,$foreignHash)+[Environment]::NewLine))
+$foreignMap=Update-KnowledgeCatalog -Config $config
+Assert-That (@($foreignMap.entries | Where-Object kind -eq 'project-map' | ForEach-Object provenance).Count -eq 1) 'A matching hash with an unrelated task audit was credited.'
+$older.audit.knowledgeAudit.taskIds=@('published-task')
+$older.audit.knowledgeAudit.taskId='published-task'
+Write-Json $olderPath $older
+[IO.File]::SetLastWriteTimeUtc($olderPath,[IO.File]::GetLastWriteTimeUtc($mapPath).AddMinutes(-1))
+[IO.File]::AppendAllText($ledger,(($mapEvent|ConvertTo-Json -Compress)+[Environment]::NewLine))
+$task.repositoryIds=@('different-repo')
+Write-Json (Join-Path $taskRoot 'task.json') $task
+$otherScope=Update-KnowledgeCatalog -Config $config
+Assert-That (@($otherScope.entries | Where-Object kind -eq 'project-map' | ForEach-Object provenance).Count -eq 1) 'A task credited a map outside its repository scope.'
+$task.repositoryIds=@($repo)
+Write-Json (Join-Path $taskRoot 'task.json') $task
 $wrongPublicationRejected=$false;try{& (Join-Path $root 'scripts/Update-KnowledgeCatalog.ps1') -ConfigPath $configPath -PublicationTaskId 'published-task' -PublicationSha256 ('0'*64)|Out-Null}catch{$wrongPublicationRejected=$true}
 Assert-That $wrongPublicationRejected 'An unindexed or mismatched publication produced an indexing receipt.'
 $timeline=& (Join-Path $root 'scripts/Get-KnowledgeCatalog.ps1') -ConfigPath $configPath -ProjectId $project.id -View history -Limit 1
@@ -209,4 +259,4 @@ try{
     $detail=Invoke-RestMethod -Uri "http://127.0.0.1:$port/api/knowledge?id=$($rule.id)&version=1&projectId=$($project.id)" -Headers @{'X-Ecosystem-Token'=$token}
     Assert-That ($detail.record.version -eq 1 -and $detail.record.tags -contains 'tech-debt') 'HTTP version history failed.'
 }finally{if(-not $process.HasExited){Stop-Process -Id $process.Id};$process.Dispose()}
-[pscustomobject]@{Status='passed';Checks=39;OutputRoot=$fixture}
+[pscustomobject]@{Status='passed';Checks=$script:catalogChecks;OutputRoot=$fixture}

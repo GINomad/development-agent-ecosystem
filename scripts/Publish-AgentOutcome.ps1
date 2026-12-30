@@ -169,6 +169,9 @@ if ($AgentId -eq 'knowledge_keeper') {
         $mapPublication = & (Join-Path $PSScriptRoot 'Finalize-RepositoryKnowledgeMaps.ps1') -TaskId $TaskId -ConfigPath $ConfigPath -CodexHome $CodexHome
         foreach ($repositoryMap in @($mapPublication.RepositoryMaps)) {
             $publicationEvidence.Add("repository-map:$([string]$repositoryMap.RepositoryId):$([string]$repositoryMap.MapSha256)")
+            # The content hash authenticates the map. Its source fingerprint locates it
+            # without choosing a different task's newer graph or scanning every graph.
+            $publicationEvidence.Add("repository-map-source:$($repositoryMap.RepositoryId):$($repositoryMap.SourceFingerprint):$($repositoryMap.MapSha256)")
         }
         if ($mapPublication.PSObject.Properties['Skipped'] -and [bool]$mapPublication.Skipped) {
             $publicationEvidence.Add("repository-map-finalization:skipped:$([string]$mapPublication.Reason)")

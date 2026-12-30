@@ -240,8 +240,13 @@ if ($provisionSource -notmatch 'Resolve-UnownedWorkspaceRecoveryPath' -or $provi
                 Remove-WorkspaceDirectoryWithRetry -Path $safePath
 '@
     $cleanup=$cleanup.Replace('                Remove-WorkspaceDirectoryWithRetry -Path $safePath',$probe)
-    Write-Utf8NoBom -Path "$testScripts/Remove-CompletedTaskWorkspaces.ps1" -Content $cleanup
-    $cleanupResult=& "$testScripts/Remove-CompletedTaskWorkspaces.ps1" -TaskId 'test-cleanup' -ConfigPath $cfg
+    # Hold a child handle until the first Windows rename retry, then allow retirement.
+    $moveLock=[IO.File]::Open("$clone/original",'Open','Read','None')
+    try {
+        $cleanup=$cleanup.Replace('Start-Sleep -Milliseconds (50 * $moveAttempt)', '$moveLock.Dispose()')
+        Write-Utf8NoBom -Path "$testScripts/Remove-CompletedTaskWorkspaces.ps1" -Content $cleanup
+        $cleanupResult=& "$testScripts/Remove-CompletedTaskWorkspaces.ps1" -TaskId 'test-cleanup' -ConfigPath $cfg
+    } finally { $moveLock.Dispose() }
     if($cleanupResult.Status -ne 'cleaned' -or -not (Test-Path "$clone/replacement") -or (Test-Path "$clone/original") -or @(Get-ChildItem (Split-Path $clone -Parent) -Filter '.retired-*' -Force).Count){throw 'Cleanup did not preserve the new workspace.'}
     # Missing .git after a legacy interruption cannot authorize disposal.
     Write-Utf8NoBom -Path "$targetTask/workspaces/repo.json" -Content (@{taskId='test-cleanup';repositoryId='repo';lifecycle='released';clonePath=$clone}|ConvertTo-Json)

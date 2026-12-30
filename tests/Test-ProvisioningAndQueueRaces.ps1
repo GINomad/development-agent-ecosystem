@@ -43,9 +43,18 @@ function Save-Task([string]$Id,[string]$Run='',[string]$Lease='',[string]$Status
     Write-Utf8NoBomAtomic -Path $path -Content ($task|ConvertTo-Json -Depth 15)
     return $path
 }
-function Wait-File([string]$Path) {
-    $deadline=[DateTime]::UtcNow.AddSeconds(20)
-    while(-not(Test-Path -LiteralPath $Path)){if([DateTime]::UtcNow -gt $deadline){throw "Barrier timed out: $Path"};Start-Sleep -Milliseconds 20}
+# Allow for process startup and Git initialization on busy Windows hosts.
+# The separate lock probe below still has to fail within its original budget.
+function Wait-File([string]$Path, $Job) {
+    $deadline=[DateTime]::UtcNow.AddSeconds(90)
+    while(-not(Test-Path -LiteralPath $Path)) {
+        if($Job.State -in 'Completed','Stopped','Failed' -and -not(Test-Path -LiteralPath $Path)) {
+            $reason=Receive-Job $Job -Keep -ErrorAction Stop | Select-Object -Last 1
+            throw "Worker ended before barrier $Path ($($Job.State)): $($reason | ConvertTo-Json -Compress)"
+        }
+        if([DateTime]::UtcNow -gt $deadline){throw "Barrier timed out: $Path ($($Job.State))"}
+        Start-Sleep -Milliseconds 20
+    }
 }
 Save-Coordinator @()
 $switch=Join-Path $root 'scripts\Switch-TaskWorkspace.ps1'
@@ -109,7 +118,7 @@ try {
             if($forward -contains 'clone') {
                 [IO.File]::WriteAllText($global:FixtureReady,'ready')
                 $wait=[Threading.EventWaitHandle]::OpenExisting($global:FixtureGate)
-                try{if(-not $wait.WaitOne(20000)){throw 'Clone gate timed out.'}}finally{$wait.Dispose()}
+                try{if(-not $wait.WaitOne([TimeSpan]::FromMinutes(2))){throw 'Clone gate timed out.'}}finally{$wait.Dispose()}
             }
             & $global:FixtureGit @forward
             $global:LASTEXITCODE=$LASTEXITCODE
@@ -117,7 +126,7 @@ try {
         try{$result=& $Script -TaskId $Task -RepositoryIds @($Repo) -RunId $Run -LeaseId $Lease -ConfigPath $Config;[pscustomobject]@{Ok=$true;Result=$result}}
         catch{[pscustomobject]@{Ok=$false;Message=$_.Exception.Message}}
     } -ArgumentList $provision,$fixtureConfig,$taskId,$repositoryId,$oldRun,$oldLease,$nativeGit,$oldReady,$gateName
-    Wait-File $oldReady
+    Wait-File $oldReady $oldJob
     $null=Save-Task $taskId $newRun $newLease running
     $lease.runId=$newRun;$lease.leaseId=$newLease
     Save-Coordinator @($lease)
@@ -129,10 +138,10 @@ try {
         try{$result=& $Script -TaskId $Task -RepositoryIds @($Repo) -RunId $Run -LeaseId $Lease -ConfigPath $Config;[pscustomobject]@{Ok=$true;Result=$result}}
         catch{[pscustomobject]@{Ok=$false;Message=$_.Exception.Message}}
     } -ArgumentList $provision,$fixtureConfig,$taskId,$repositoryId,$newRun,$newLease,$nativeGit,$newEntered,$newClone
-    Wait-File $newEntered
+    Wait-File $newEntered $newJob
     if(Test-Path -LiteralPath $newClone){throw 'Replacement provisioning entered clone while old cleanup still owned the task operation lock.'}
     $null=$gate.Set()
-    $null=Wait-Job -Job @($oldJob,$newJob) -Timeout 40
+    $null=Wait-Job -Job @($oldJob,$newJob) -Timeout 90
     if($oldJob.State -ne 'Completed' -or $newJob.State -ne 'Completed'){throw 'Provisioning race jobs did not terminate.'}
     $oldResult=@(Receive-Job $oldJob -ErrorAction Stop)|Select-Object -Last 1
     $newResult=@(Receive-Job $newJob -ErrorAction Stop)|Select-Object -Last 1
@@ -163,7 +172,7 @@ try {
             param([string]$Path,[string]$Content)
             [IO.File]::WriteAllText($script:Ready,'ready')
             $gate=[Threading.EventWaitHandle]::OpenExisting($script:Gate)
-            try{if(-not $gate.WaitOne(15000)){throw 'Commit gate timed out.'}}finally{$gate.Dispose()}
+            try{if(-not $gate.WaitOne([TimeSpan]::FromMinutes(2))){throw 'Commit gate timed out.'}}finally{$gate.Dispose()}
             & $script:AtomicImplementation -Path $Path -Content $Content
         }
         $config=$Config;$coordinatorPath=$Coordinator;$TaskId=$Task;$RunId=$Run;$LeaseId=$Lease
@@ -173,13 +182,13 @@ try {
         Write-WorkspaceManifestLocked -Path $ManifestPath -Manifest $Manifest
         'committed'
     } -ArgumentList (Join-Path $root 'scripts/AgentEcosystem.psm1'),$helper,$config,$coordinator,$taskId,$newRun,$newLease,(Join-Path $state "tasks\$taskId\workspaces\$repositoryId.json"),$manifest,$writeReady,$writeGateName
-    Wait-File $writeReady
+    Wait-File $writeReady $commitJob
     $replacementWasBlocked=$false
     try { Invoke-EcosystemFileLock -LockPath ($coordinator+'.lock') -TimeoutSeconds 1 -Action { 'replacement-escaped' }|Out-Null }
     catch { $replacementWasBlocked=$_.Exception.Message -match 'Timed out waiting for exclusive lock' }
     if(-not $replacementWasBlocked){throw 'Lease replacement escaped during the post-validation/pre-write window.'}
     $null=$writeGate.Set()
-    $null=Wait-Job $commitJob -Timeout 20
+    $null=Wait-Job $commitJob -Timeout 90
     $committed=@(Receive-Job $commitJob -ErrorAction Stop)
     if($commitJob.State -ne 'Completed' -or $committed[-1] -ne 'committed'){throw 'Atomic manifest commit did not complete after barrier release.'}
 } finally {

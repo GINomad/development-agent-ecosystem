@@ -127,11 +127,26 @@ while ($true) {
                 & (Join-Path $PSScriptRoot 'Start-AgentHealthRecovery.ps1') -TaskId $TaskId -FailurePath $current.Path -ConfigPath $launch.ConfigPath -CodexHome $CodexHome -SuppressExternalDelivery -SuppressTargetedResume | Out-Null
                 $task = Read-Ownership $native
             }
-            if ($job.action -eq 'health' -or ($job.action -eq 'resume' -and $task.agentStatuses[$agentId].status -eq 'failed')) {
+            if ($job.action -eq 'revalidate') {
+                $message = 'Host verification did not complete. Existing work retained.'
+                $next = 'Inspect the validation receipt and current host revision'
+                . (Join-Path $PSScriptRoot 'OwnerHealthValidation.ps1')
+                Write-ControlEvent $context dispatch 'Validating the installed repair at operator request' 'Run the full suite before targeted resume' health_check
+                $verification = Invoke-OwnerValidation $taskRoot $path $context
+                $task = Read-Ownership $native
+            }
+            if ($job.action -in 'health','revalidate' -or ($job.action -eq 'resume' -and $task.agentStatuses[$agentId].status -eq 'failed')) {
                 $message = 'A failed role requires a validated Health Check repair.'
                 $next = 'Verify the latest failure and the host validation receipt before resuming'
                 $source = & (Join-Path $PSScriptRoot 'Get-EcosystemSourceFingerprint.ps1')
-                $proof = Get-OwnerHealthRetry $taskRoot $task $agentId $source.Revision
+                if ($job.action -eq 'revalidate') {
+                    $proof = $verification
+                    if ($source.Revision -ne $job.validation.sourceRevision -or
+                        $task.agentStatuses.health_check.status -ne 'completed' -or
+                        $task.agentStatuses[$agentId].status -ne 'failed') { throw 'Revalidation was superseded.' }
+                } else {
+                    $proof = Get-OwnerHealthRetry $taskRoot $task $agentId $source.Revision
+                }
                 if ($source.Dirty -or !$proof -or !$launch.Config.health.enabled -or
                     !$launch.Config.health.automaticRecovery.enabled) { throw $message }
                 Write-ControlEvent $context dispatch "Resuming $agentId after verified repair" 'Check the targeted retry limit' $agentId
@@ -196,7 +211,7 @@ while ($true) {
         return [bool]$state.pending.Count
     }
     if (!$again) {
-        if ($status -eq 'blocked' -and $job.action -ne 'health') {
+        if ($status -eq 'blocked' -and $job.action -notin 'health','revalidate') {
             Request-HostRecovery $root $TaskId $ConfigPath $CodexHome | Out-Null
         }
         break

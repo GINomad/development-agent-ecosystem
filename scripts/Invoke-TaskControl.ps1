@@ -50,7 +50,7 @@ function Assert-Transfer {
 
 function Invoke-OperatorCommand {
     if ($operation -eq 'discuss') { return @{status='discussion';started=$false} }
-    if ($operation -notin 'start','followup','answer','resume','pause','switch','package','status','sync','result','finish') {
+    if ($operation -notin 'start','followup','answer','resume','pause','switch','package','status','sync','result','finish','revalidate') {
         throw 'Unsupported operator action.'
     }
     if (!$identity) { return @{status='identify-task';started=$false} }
@@ -184,7 +184,24 @@ function Invoke-OperatorCommand {
             if ($record.status -eq 'pausing' -or ($record.status -eq 'paused' -and $operation -ne 'resume')) { throw 'Execution is paused.' }
             if ($operation -eq 'finish') { throw 'Only the workflow can close a managed task.' }
             if (!$live -and $record.active -and $operation -ne 'resume') { throw 'Interrupted worker. Resume at the recorded checkpoint.' }
-            if ($operation -eq 'resume') {
+            if ($operation -eq 'revalidate') {
+                if ($live -or $record.status -ne 'blocked' -or $record.active -or $record.pending.Count -or
+                    $command['decision'] -cne 'validate-installed-repair' -or
+                    (Get-OrchestrationView $taskRoot $record '').questions.Count) { throw 'Expected an explicit decision for a stopped task.' }
+                . (Join-Path $PSScriptRoot 'OwnerHealthValidation.ps1')
+                $bound = & (Join-Path $PSScriptRoot 'Resolve-TaskLaunchConfig.ps1') -TaskId $identity -HostConfigPath $profile -CodexHome $CodexHome
+                if (!$bound.Config.health.enabled) { throw 'Health checks are disabled.' }
+                $candidate = Get-ValidationCandidate $taskRoot $task $command $bound.Config $CodexHome
+                if ($record['lastValidationAttempt'] -eq $command.attemptId -or
+                    (Test-Path -LiteralPath (Join-Path $taskRoot ("health-validation-" + $command.attemptId + '.json')))) {
+                    throw 'That validation has already been requested.'
+                }
+                $record['lastValidationAttempt'] = $command.attemptId
+                $validation = @{attemptId=$command.attemptId;failureSignature=$command.failureSignature
+                    taskRevision=$command.taskRevision;sourceRevision=$command.sourceRevision;evidenceHash=$candidate.evidenceHash}
+                $target = $candidate.agent
+                $enqueue = $true
+            } elseif ($operation -eq 'resume') {
                 if ($live -or $record.status -eq 'completed') { throw 'No stopped work to resume.' }
                 if ((Get-OrchestrationView $taskRoot $record '').questions.Count) { throw 'Answer the outstanding question before resuming its stage.' }
                 if ($record.active) {
@@ -221,6 +238,7 @@ function Invoke-OperatorCommand {
         }
         if ($enqueue) {
             $job = @{action=$operation;key=$key;target=$target;generation=$record.generation}
+            if ($operation -eq 'revalidate') { $job.validation = $validation }
             if ($inputEventId) { $job.inputEventId = $inputEventId }
             $record.pending = @($record.pending) + @($job)
         }

@@ -144,6 +144,30 @@ function Get-KnowledgeCatalog($Config, [string] $CodexHome) {
     $catalog
 }
 
+function Get-AuditedMapSource {
+    param([string] $MapRoot, [string] $RepositoryId, $Claim, [string] $CurrentPath)
+    # Construct paths only from the configured repository and a validated fingerprint.
+    $path = Join-Path $MapRoot "$RepositoryId-$($Claim.fingerprint).json"
+    if ($path -eq $CurrentPath -or -not (Test-Path -LiteralPath $path -PathType Leaf)) { return }
+    Assert-KnowledgePath $path
+    # A subsequent audit can legitimately supersede a ledger hash. Never return it
+    # as a source unless the exact bytes and the task's audit still agree.
+    if ((Get-EcosystemFileSha256 -Path $path) -ne $Claim.sha256) { return }
+    $map = Read-KnowledgeJson $path
+    $audit = Get-KnowledgeProperty $map.audit 'knowledgeAudit'
+    $taskIds = @(Get-KnowledgeProperty $audit 'taskIds' @((Get-KnowledgeProperty $audit 'taskId' '')))
+    if ($map.repositoryId -ne $RepositoryId -or $map.sourceFingerprint -ne $Claim.fingerprint -or
+        $map.audit.semanticStatus -ne 'verified' -or $Claim.taskId -notin $taskIds -or
+        -not $map.revision -or $map.revision -ne $audit.repositoryRevision) {
+        throw 'Finalized repository map identity or task audit mismatch.'
+    }
+    if ((Get-EcosystemFileSha256 -Path $path) -ne $Claim.sha256) { throw 'Repository map changed during indexing.' }
+    [pscustomobject]@{
+        path=$path; sha256=$Claim.sha256; relativePath="maps/$RepositoryId/$($Claim.fingerprint)"
+        taskId=$Claim.taskId; discussionIds=@(); revision=[string]$map.revision; published=$false
+    }
+}
+
 function Update-KnowledgeCatalog {
     param([Parameter(Mandatory)] $Config, [string] $CodexHome, [ref] $IndexHash)
     . (Join-Path $PSScriptRoot 'KnowledgeFreshness.ps1')
@@ -242,6 +266,7 @@ function Update-KnowledgeCatalog {
                 Add-CatalogSource $file.FullName $root.projectId $relative
             }
         }
+        $mapClaims = @{}
         $tasksRoot = Join-Path $stateRoot 'tasks'
         if (Test-Path -LiteralPath $tasksRoot) {
             foreach ($directory in @(Get-ChildItem -LiteralPath $tasksRoot -Directory | Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | Sort-Object Name)) {
@@ -249,14 +274,15 @@ function Update-KnowledgeCatalog {
                 if (-not (Test-Path -LiteralPath $taskPath)) { continue }
                 try { $task = Read-KnowledgeJson $taskPath } catch { $issues.Add([pscustomobject]@{path=$taskPath;reason=$_.Exception.Message}); continue }
                 $projectId = [string](Get-KnowledgeProperty $task 'projectId' '')
+                $taskRepositories=@(Get-KnowledgeProperty $task 'repositoryIds' @((Get-KnowledgeProperty $task 'repositoryId' '')))
                 if (-not $projectId) {
-                    $taskRepositories=@(Get-KnowledgeProperty $task 'repositoryIds' @((Get-KnowledgeProperty $task 'repositoryId' '')))
                     $inferredProjects=@($projects | Where-Object { @($_.repositoryIds | Where-Object { $_ -in $taskRepositories }).Count })
                     if ($inferredProjects.Count -eq 1) { $projectId=[string]$inferredProjects[0].id }
                 }
                 if ($projectId -notin @($projects | ForEach-Object { [string]$_.id })) { continue }
                 $ledgerPath = Join-Path $directory.FullName 'task-ledger.jsonl'
                 $publishedHashes = @()
+                $taskMapClaims = @{}
                 $legacyPublications = [Collections.Generic.List[object]]::new()
                 if (Test-Path -LiteralPath $ledgerPath) {
                     foreach ($line in [IO.File]::ReadLines($ledgerPath)) {
@@ -265,6 +291,16 @@ function Update-KnowledgeCatalog {
                             if ([string]$event.actor -eq 'knowledge_keeper' -and [string]$event.type -in @('agent-result','knowledge-updated')) {
                                 $boundHashes=@(Get-KnowledgeProperty $event 'evidence' @() | Where-Object { $_ -like 'knowledge-update-sha256:*' } | ForEach-Object { $_.Substring(24) })
                                 $publishedHashes += $boundHashes
+                                if ($boundHashes.Count -eq 1 -and $boundHashes[0] -match '^[a-f0-9]{64}$') {
+                                    foreach ($binding in @($event.evidence)) {
+                                        if ($binding -notmatch '^repository-map-source:([a-z0-9-]+):([a-f0-9]{64}):([a-f0-9]{64})$') { continue }
+                                        $repo, $fp, $sha = $Matches[1], $Matches[2], $Matches[3]
+                                        if ($repo -notin $taskRepositories -or "repository-map:${repo}:$sha" -notin $event.evidence) { continue }
+                                        $taskMapClaims["$($boundHashes[0])/$repo"] = [pscustomobject]@{
+                                            taskId=$directory.Name; fingerprint=$fp; sha256=$sha
+                                        }
+                                    }
+                                }
                                 if (-not $boundHashes.Count -and [string]$event.type -eq 'agent-result' -and @(Get-KnowledgeProperty $event 'evidence' @()) -contains 'agent:knowledge_keeper') { $legacyPublications.Add($event) }
                             }
                         } catch { }
@@ -294,11 +330,23 @@ function Update-KnowledgeCatalog {
                             }
                         } catch { }
                     }
-                    if ($isPublished -or $isLegacy) { Add-CatalogSource $artifact $projectId ('tasks/'+$directory.Name+'/'+(Split-Path -Leaf $artifactRoot)+'/knowledge-update.json') ([string]$task.taskId) $isPublished $isLegacy }
+                    if ($isPublished -or $isLegacy) {
+                        $before = $candidates.Count
+                        Add-CatalogSource $artifact $projectId ('tasks/'+$directory.Name+'/'+(Split-Path -Leaf $artifactRoot)+'/knowledge-update.json') ([string]$task.taskId) $isPublished $isLegacy
+                        if (-not $isPublished -or $candidates.Count -eq $before -or $task.taskId -ne $directory.Name) { continue }
+                        foreach ($repo in $taskRepositories) {
+                            $claim = $taskMapClaims["$hash/$repo"]
+                            if (-not $claim) { continue }
+                            $key = "$projectId/map/$repo"
+                            if (-not $mapClaims.ContainsKey($key)) { $mapClaims[$key] = @{} }
+                            $mapClaims[$key]["$($claim.fingerprint)/$($claim.sha256)"] = $claim
+                        }
+                    }
                 }
             }
         }
-        # Select one latest map per enabled repository before parsing potentially large graphs.
+        # Keep a single current graph. Task-specific audited maps contribute evidence
+        # only and must never replace the default graph or advance its version.
         $mapRoot = Join-Path $stateRoot 'repository-maps'
         $mapFiles = @(if (Test-Path -LiteralPath $mapRoot) { Get-ChildItem -LiteralPath $mapRoot -File -Filter '*.json' })
         foreach ($project in $projects) {
@@ -378,6 +426,15 @@ function Update-KnowledgeCatalog {
                 $freshness = $validation.status
             }
             $provenance = @($group.Group | ForEach-Object source | Sort-Object path,taskId -Unique)
+            if ($latest.kind -eq 'project-map' -and $mapClaims.ContainsKey($group.Name)) {
+                foreach ($claim in @($mapClaims[$group.Name].Values | Sort-Object fingerprint,sha256)) {
+                    try {
+                        $source = Get-AuditedMapSource -MapRoot $mapRoot -RepositoryId $latest.map.repositoryId -Claim $claim -CurrentPath $latest.source.path
+                        if ($source) { $provenance += $source }
+                    }
+                    catch { $issues.Add([pscustomobject]@{path=$claim.fingerprint;reason=$_.Exception.Message}) }
+                }
+            }
             $entries.Add([pscustomobject][ordered]@{id=$id;knowledgeId=$latest.knowledgeId;projectId=$latest.projectId;title=$latest.title;description=$latest.description;applicability=$latest.applicability;category=$latest.category;tags=@($latest.tags);classificationSource=$latest.classificationSource;status=$latest.status;kind=$latest.kind;version=[int]$currentVersion.version;fingerprint=$fingerprint;updatedAtUtc=$currentVersion.updatedAtUtc;freshness=$freshness;recordPath=$currentVersion.recordPath;history=@($versions);provenance=$provenance;sourceBindings=@($latest.sourceBindings);chatEvidence=(Get-KnowledgeProperty $latest 'chatEvidence')})
             if ($validation) { $entries[$entries.Count-1] | Add-Member -NotePropertyName sourceValidation -NotePropertyValue $validation }
         }

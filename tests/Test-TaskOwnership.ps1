@@ -40,10 +40,12 @@ $config.ui.openBrowser=$false
 $inputs=@{ConfigPath=$path;CodexHome=$homePath}
 $sample=($config|ConvertTo-Json -Depth 100).Replace('${REPO_ROOT}',$root.Replace('\','/')) | ConvertFrom-Json -Depth 100
 $sample.workflow.orchestration.transitionEntryPoint=$config.workflow.orchestration.transitionEntryPoint
+$sample.health.automaticRecovery.workspace=$run
+$sample.workflow.workspaceScheduling.coordinatorStatePath=Join-Path $run 'isolated-coordinator.json'
 [IO.File]::WriteAllText($path,($sample|ConvertTo-Json -Depth 100))
 $fixture=Join-Path $run 'scripts'
 [void][IO.Directory]::CreateDirectory($fixture)
-foreach ($file in 'Reopen-AgentTask.ps1','Write-AgentActivity.ps1','Write-TaskConfigBinding.ps1','AgentEcosystem.psm1','TaskOwnership.ps1','VerifiedDelivery.ps1','Invoke-TaskControl.ps1',
+foreach ($file in 'Reopen-AgentTask.ps1','Write-AgentActivity.ps1','Write-TaskConfigBinding.ps1','AgentEcosystem.psm1','TaskOwnership.ps1','OwnerHealthValidation.ps1','VerifiedDelivery.ps1','Invoke-TaskControl.ps1',
     'Start-TaskOwner.ps1','Resolve-TaskLaunchConfig.ps1','Add-TaskEvent.ps1','New-AgentTask.ps1',
     'Get-AgentCommentBatch.ps1','Acknowledge-AgentCommentBatch.ps1','Set-WorkflowInputRoute.ps1','Get-AgentResumePlan.ps1',
     'Publish-AgentOutcome.ps1','Open-AgentQuestion.ps1','Set-AgentTaskStatus.ps1','Add-TaskComment.ps1','Resolve-TaskWorkspace.ps1','Test-PrePushReviewCoverage.ps1') {
@@ -132,7 +134,21 @@ Add-Content (Join-Path $dir 'calls') 'health_check'
 '{"status":"blocked"}' | Set-Content (Join-Path $dir 'health-recovery-result.json')
 '@
 [IO.File]::WriteAllText((Join-Path $fixture 'Start-AgentHealthRecovery.ps1'),$healthMock)
-[IO.File]::WriteAllText((Join-Path $fixture 'Get-EcosystemSourceFingerprint.ps1'),'[pscustomobject]@{Dirty=$false;Revision=("a" * 40)}')
+[IO.File]::WriteAllText((Join-Path $fixture 'Get-EcosystemSourceFingerprint.ps1'),'[pscustomobject]@{Dirty=$false;Revision=("a" * 40);Fingerprint=("c"*64)}')
+$validationMock=@'
+param($ConfigPath,$CodexHome)
+$logs=Join-Path (Get-Content $ConfigPath -Raw|ConvertFrom-Json).runtime.stateRoot 'tasks/host-repair/calls'
+Add-Content $logs 'validation'
+[pscustomobject]@{Passed=$true;Checks=@([pscustomobject]@{Status='passed'})}
+'@
+[IO.File]::WriteAllText((Join-Path $fixture 'Test-AgentEcosystem.ps1'),$validationMock)
+$targetMock=@'
+param($TaskId,$ConfigPath,$CodexHome,$FailurePath,$RecoveryEvidencePath)
+$receipt=Get-Content -LiteralPath $RecoveryEvidencePath -Raw|ConvertFrom-Json
+if ($receipt.status -ne 'repaired' -or $receipt.checksPassed -ne 1 -or $receipt.taskId -ne $TaskId) { throw 'Missing validation receipt.' }
+Add-Content (Join-Path (Split-Path -Parent $FailurePath) 'calls') 'targeted'
+'@
+[IO.File]::WriteAllText((Join-Path $fixture 'Start-HealthTargetedResume.ps1'),$targetMock)
 $control=Join-Path $fixture 'Invoke-TaskControl.ps1'
 function Send-TestCommand($Body) { & $control @inputs -Request $Body }
 function Wait-TestTask($Id,$Expected,$TimeoutSeconds=50) {
@@ -210,6 +226,51 @@ do {
 } while ([datetime]::UtcNow -lt $deadline)
 if ($healthState.status -ne 'blocked' -or $healthState.action -notlike 'A failed role requires*' -or
     (@(Get-Content $calls) -join ',') -ne 'orchestrator,health_check') { throw 'Expected one automatic diagnosis and no unverified retry.' }
+# Recheck only a previously failed host validation. Repair and resume are separate mock processes.
+$failedFolder=Split-Path -Parent $calls
+$failedState=Get-Content (Join-Path $failedFolder 'task.json') -Raw | ConvertFrom-Json
+$check=@{taskId='host-repair';version=$healthState.version;requestId='check-after-fix';action='revalidate'
+    decision='validate-installed-repair';attemptId=('b'*32);taskRevision=$failedState.revision
+    failureSignature=('e'*64);sourceRevision=('a'*40)}
+Assert-TestDenied { Send-TestCommand $check }
+& (Join-Path $fixture 'Set-AgentTaskStatus.ps1') @inputs -TaskId 'host-repair' -AgentId health_check -AgentStatus failed -Message 'Synthetic host validation error' | Out-Null
+$pending=Join-Path $failedFolder 'health-recovery-result.json'
+$attempts=Join-Path $failedFolder 'health-recovery-attempts.jsonl'
+$time=[datetime]::UtcNow
+$base=@{failureSignature=$check.failureSignature;attemptId=$check.attemptId;taskRevision=$check.taskRevision;timestampUtc=$time}
+($base + @{type='recovery-started'}),($base + @{type='recovery-failed'}) |
+    ForEach-Object { $_ | ConvertTo-Json -Compress } | Set-Content $attempts
+@{failureSignature=$check.failureSignature;status='validation-pending';repairOwner='ecosystem_recovery'
+    requiresUserInput=$false;routeAgentId=$null;validation=@('example check')} | ConvertTo-Json | Set-Content $pending
+$hash=(Get-FileHash $pending).Hash
+($base + @{resultHash=$hash}) | ConvertTo-Json | Set-Content (Join-Path $failedFolder 'health-validation-pending.json')
+foreach ($field in 'attemptId','decision','failureSignature','taskRevision','sourceRevision') {
+    $wrong=$check.Clone()
+    $wrong[$field]=if ($field -eq 'taskRevision') { 999 } else { 'different' }
+    Assert-TestDenied { Send-TestCommand $wrong }
+}
+$nativePath=Join-Path $failedFolder 'task.json'
+$stopped=Get-Content $nativePath -Raw | ConvertFrom-Json -AsHashtable
+$stopped.status='running'
+$stopped.currentStage='health_recovery'
+$stopped.workflowProcessId=$PID
+$stopped | ConvertTo-Json -Depth 40 | Set-Content $nativePath
+'{"leases":[]}' | Set-Content $sample.workflow.workspaceScheduling.coordinatorStatePath
+Assert-TestDenied { Send-TestCommand $check }
+$stopped.workflowProcessId=[int]::MaxValue
+$stopped | ConvertTo-Json -Depth 40 | Set-Content $nativePath
+'{"leases":[{"taskId":"host-repair"}]}' | Set-Content $sample.workflow.workspaceScheduling.coordinatorStatePath
+Assert-TestDenied { Send-TestCommand $check }
+'{"leases":[]}' | Set-Content $sample.workflow.workspaceScheduling.coordinatorStatePath
+$null=Send-TestCommand $check
+$null=Send-TestCommand $check
+$null=Wait-TestTask host-repair blocked 90
+if ((@(Get-Content $calls) -join ',') -ne 'orchestrator,health_check,validation,targeted' -or
+    (Get-FileHash $pending).Hash -ne $hash -or @(Get-Content $attempts).Count -ne 2) {
+    throw 'Host checks failed, repeated an attempt or changed the original evidence.'
+}
+$check.requestId='duplicate-check'
+Assert-TestDenied { Send-TestCommand $check }
 $null=Send-TestCommand (New-TestJob slow)
 $null=Send-TestCommand @{taskId='slow';action='pause';version=1;requestId='pause-slow'}
 $paused=Wait-TestTask slow paused

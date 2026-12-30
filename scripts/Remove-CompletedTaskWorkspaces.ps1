@@ -290,7 +290,25 @@ foreach ($taskPath in $taskPaths) {
                 if (Test-Path -LiteralPath $sourcePath -PathType Container) {
                     $destination=Join-Path (Split-Path -Parent $sourcePath) ('.retired-'+[guid]::NewGuid().ToString('N'))
                     $detachedPath=Resolve-SafeCleanupPath -ClonePath $destination
-                    [IO.Directory]::Move($sourcePath,$detachedPath)
+                    # Windows also reports a transient open child handle as access denied.
+                    # Keep the coordinator lock and recheck ownership before every retry.
+                    for ($moveAttempt=1; ; $moveAttempt++) {
+                        try {
+                            [IO.Directory]::Move($sourcePath,$detachedPath)
+                            break
+                        } catch [IO.IOException], [UnauthorizedAccessException] {
+                            $code = $_.Exception.GetBaseException().HResult -band 65535
+                            if ($moveAttempt -ge 5 -or $code -notin 5,32,33 -or
+                                [Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { throw }
+                            Start-Sleep -Milliseconds (50 * $moveAttempt)
+                            $fresh = Get-WorkspaceCleanupPlan -CandidateTaskId $candidateTaskId -CandidateTaskPath $taskPath
+                            if ($fresh.Status -ne 'eligible' -or $fresh.TaskSha256 -ne $plan.TaskSha256 -or
+                                $fresh.SummarySha256 -ne $plan.SummarySha256 -or
+                                @($fresh.Entries | Where-Object { $_.ManifestPath -eq $entry.ManifestPath -and
+                                    $_.ManifestSha256 -eq $entry.ManifestSha256 -and $_.ClonePath -eq $sourcePath }).Count -ne 1 -or
+                                (Test-Path -LiteralPath $detachedPath)) { throw 'Workspace ownership changed while retiring a closed clone.' }
+                        }
+                    }
                 } elseif (Test-Path -LiteralPath $sourcePath) {
                     throw "Expected a workspace directory: $sourcePath"
                 }
