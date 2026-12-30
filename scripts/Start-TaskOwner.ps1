@@ -112,8 +112,9 @@ while ($true) {
             if ($job.action -eq 'integrate') {
                 $previousRoute = Get-Content -LiteralPath (Join-Path $taskRoot $settings.workflow.orchestration.routingArtifact) -Tail 1 | ConvertFrom-Json
                 $stages = $settings.workflow.orchestration.executionModes.($previousRoute.executionMode).agentSequence
-                foreach ($role in $stages | Where-Object { $_ -in 'developer','reviewer','review_verifier','pipeline_monitor','knowledge_keeper' }) {
-                    if ($task.agentStatuses[$role].status -in 'failed','waiting') { throw 'Existing failure or approval gate.' }
+                $integrationRoles = @($stages | Where-Object { $_ -in 'developer','reviewer','review_verifier','pipeline_monitor','knowledge_keeper' })
+                Assert-IntegrationPreflight $task $integrationRoles @(Read-ControlLedger $taskRoot -IncludeUserComments)
+                foreach ($role in $integrationRoles) {
                     & (Join-Path $PSScriptRoot 'Set-AgentTaskStatus.ps1') @context -AgentId $role -AgentStatus pending -Stage integration -Message 'Target changed. Repeat integration and independent checks.' | Out-Null
                 }
                 $run.UserInstruction = 'In the assigned clone integrate the current configured base, retain independent changes, resolve conflicts, repeat clean tests and report exact commits. Never bypass an approval.'

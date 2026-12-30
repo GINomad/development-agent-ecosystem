@@ -135,7 +135,7 @@ function Test-WorkerProcess {
 }
 
 function Read-ControlLedger {
-    param($TaskRoot, [switch]$IncludeAcknowledgements)
+    param($TaskRoot, [switch]$IncludeAcknowledgements, [switch]$IncludeUserComments)
     $ledger = Join-Path $TaskRoot 'task-ledger.jsonl'
     if (Test-Path -LiteralPath $ledger) {
         $lines = Invoke-EcosystemFileLock -LockPath ($ledger + '.append.lock') -Action {
@@ -143,9 +143,53 @@ function Read-ControlLedger {
         }
         foreach ($line in $lines) {
             if ($line -and ($line -match '"(task-reopened|workflow-status|routing-decision|agent-result|agent-failure|question-opened|question-resolved)"' -or
-                ($IncludeAcknowledgements -and $line -match '"user-comment-acknowledged"'))) {
+                ($IncludeAcknowledgements -and $line -match '"user-comment-acknowledged"') -or
+                ($IncludeUserComments -and $line -match '"user-comment"'))) {
                 $line | ConvertFrom-Json -AsHashtable
             }
+        }
+    }
+}
+
+function Assert-IntegrationPreflight {
+    param($Task, [string[]]$Roles, [object[]]$Events)
+    $revision = 1
+    $questions = @{}
+    $answers = @{}
+    foreach ($event in $Events) {
+        if ($event.type -eq 'task-reopened') { $revision++; $questions = @{}; $answers = @{}; continue }
+        if ($event.type -eq 'question-opened') {
+            $questions[[string]$event.eventId] = @{event=$event; resolved=$false}
+        } elseif ($event.type -eq 'user-comment' -and $event.actor -eq 'user') {
+            $answers[[string]$event.eventId] = $event
+        } elseif ($event.type -eq 'question-resolved' -and $event.actor -eq 'user') {
+            foreach ($qid in @($event.evidence)) {
+                if (!$questions.ContainsKey([string]$qid)) { continue }
+                $q = $questions[[string]$qid].event
+                foreach ($aid in @($event.evidence)) {
+                    if (!$answers.ContainsKey([string]$aid)) { continue }
+                    $answer = $answers[[string]$aid]
+                    if ($qid -in @($answer.evidence) -and $answer.targetAgentId -eq $q.actor) {
+                        $questions[[string]$qid].resolved = $true
+                        $questions[[string]$qid].answerAt = $answer.timestampUtc
+                    }
+                }
+            }
+        }
+    }
+    if ($revision -ne [int]$Task.revision) { throw 'Existing failure or approval gate.' }
+    if (@($questions.Values | Where-Object { !$_.resolved }).Count) { throw 'Existing failure or approval gate.' }
+    foreach ($role in $Roles) {
+        $status = $Task.agentStatuses[$role]
+        if ($status.status -eq 'failed') { throw 'Existing failure or approval gate.' }
+        if ($status.status -eq 'waiting') {
+            $matching = @($questions.Values | Where-Object {
+                $_.resolved -and $_.event.actor -eq $role -and $_.event.summary -ceq $status.message -and
+                ("revision:$revision" -in @($_.event.evidence)) -and
+                $_.answerAt -and $status.updatedAtUtc -and
+                ([datetimeoffset]$status.updatedAtUtc -le [datetimeoffset]$_.answerAt)
+            })
+            if ($matching.Count -ne 1) { throw 'Existing failure or approval gate.' }
         }
     }
 }
