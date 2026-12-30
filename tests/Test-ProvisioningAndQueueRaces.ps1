@@ -187,4 +187,32 @@ try {
     if($commitJob){if($commitJob.State -eq 'Running'){Stop-Job $commitJob};Remove-Job $commitJob -Force -ErrorAction SilentlyContinue}
     $writeGate.Dispose()
 }
-[pscustomobject]@{Passed=$true;Checks=@('three tasks drain FIFO without starvation','terminal queue pruned and fresh resume registration preserved','provisioning heartbeat and bounded task metadata traversal','stale clone/provision/cleanup versus replacement barrier','atomic post-validation/pre-write manifest commit barrier');OutputRoot=$OutputRoot}
+$manifestPath=Join-Path $state "tasks\$taskId\workspaces\$repositoryId.json"
+$clonePath=[string]$manifest.clonePath
+$fixtureFile=Join-Path $clonePath 'fixture.txt'
+Write-Utf8NoBom -Path $fixtureFile -Content 'uncommitted fixture'
+$initialHead=(& $nativeGit -C $clonePath rev-parse HEAD).Trim()
+$initialBranch=(& $nativeGit -C $clonePath branch --show-current).Trim()
+foreach($lifecycle in @('active','provisioning')) {
+    $manifest.runId=$oldRun; $manifest.leaseId=$oldLease; $manifest.lifecycle=$lifecycle
+    Write-Utf8NoBom -Path $manifestPath -Content ($manifest|ConvertTo-Json -Depth 16)
+    $newOwner=@{taskId=$taskId;runId=$newRun;leaseId=$newLease;lifecycle='provisioning';heartbeatAtUtc=[DateTime]::UtcNow.ToString('o');repositories=@($repositoryId)}
+    $oldOwner=@{taskId=$taskId;runId=$oldRun;leaseId=$oldLease;lifecycle=$lifecycle;heartbeatAtUtc=[DateTime]::UtcNow.ToString('o');repositories=@($repositoryId)}
+    Save-Coordinator @($newOwner,$oldOwner)
+    $rejected=$false
+    try { & $provision -TaskId $taskId -RepositoryIds @($repositoryId) -RunId $newRun -LeaseId $newLease -ConfigPath $fixtureConfig | Out-Null } catch { $rejected=$_.Exception.Message -like '*different active workspace run*' }
+    if(-not $rejected){throw 'A live prior owner was not rejected.'}
+    Save-Coordinator @($newOwner)
+    $currentTaskPath = Join-Path $state "tasks\$taskId\task.json"
+    $currentTask = Get-Content $currentTaskPath -Raw | ConvertFrom-Json
+    $currentTask | Add-Member workflowProcessId $PID
+    Write-Utf8NoBomAtomic -Path $currentTaskPath -Content ($currentTask | ConvertTo-Json -Depth 16)
+    $rejected=$false
+    try { & $provision -TaskId $taskId -RepositoryIds @($repositoryId) -RunId $newRun -LeaseId $newLease -ConfigPath $fixtureConfig | Out-Null } catch { $rejected=$_.Exception.Message -like '*live controller*' }
+    if (!$rejected) { throw 'A live controller without a coordinator entry was not protected.' }
+    $currentTask.PSObject.Properties.Remove('workflowProcessId')
+    Write-Utf8NoBomAtomic -Path $currentTaskPath -Content ($currentTask | ConvertTo-Json -Depth 16)
+    $adopted=& $provision -TaskId $taskId -RepositoryIds @($repositoryId) -RunId $newRun -LeaseId $newLease -ConfigPath $fixtureConfig
+    if($adopted.Path -ne $clonePath -or (& $nativeGit -C $clonePath rev-parse HEAD).Trim() -ne $initialHead -or (& $nativeGit -C $clonePath branch --show-current).Trim() -ne $initialBranch -or (Get-Content -LiteralPath $fixtureFile -Raw) -ne 'uncommitted fixture'){throw 'Orphan adoption changed the existing clone.'}
+}
+[pscustomobject]@{Passed=$true;Checks=@('three tasks drain FIFO without starvation','terminal queue pruned and fresh resume registration preserved','provisioning heartbeat and bounded task metadata traversal','stale clone/provision/cleanup versus replacement barrier','atomic post-validation/pre-write manifest commit barrier','orphan adoption and live-owner rejection');OutputRoot=$OutputRoot}

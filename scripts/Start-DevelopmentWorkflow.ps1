@@ -274,6 +274,11 @@ if ($WorkspaceLeaseId) { $leaseParameters.ExpectedLeaseId = $WorkspaceLeaseId }
 if ($Resume -and $TargetAgentId -eq 'developer' -and $UserInstruction -like 'Process the explicit approved review finding *') {
     $leaseParameters.ReviewResumeInstruction=$UserInstruction
 }
+$sourceConfigPath = $ConfigPath
+$launchPrepared = $false
+$ownsWorkspaceLease = $false
+$roleAttemptId = [guid]::NewGuid().ToString('N')
+try {
 $workspaceLease = & (Join-Path $PSScriptRoot 'Switch-TaskWorkspace.ps1') @leaseParameters
 if ([string]$workspaceLease.Status -in @('queued','would-queue')) {
     return [pscustomobject]@{ Mode=$Mode; TaskId=$TaskId; TaskRoot=$task.TaskRoot; RepositoryIds=@($RepositoryIds); WorkspaceLease=$workspaceLease; Status=[string]$workspaceLease.Status }
@@ -288,10 +293,6 @@ function Update-CurrentWorkspaceLeaseHeartbeat {
     if ($PrepareOnly) { return }
     & $heartbeatScriptPath -TaskId $heartbeatTaskId -RunId $heartbeatRunId -LeaseId $heartbeatLeaseId -ConfigPath $HeartbeatConfigPath -CodexHome $CodexHome | Out-Null
 }
-try {
-$sourceConfigPath = $ConfigPath
-$launchPrepared = $false
-$roleAttemptId = [guid]::NewGuid().ToString('N')
 Update-CurrentWorkspaceLeaseHeartbeat -HeartbeatConfigPath $ConfigPath
 $workspaceRecords = @($workspaceLease.Workspaces)
 if (-not $workspaceRecords.Count) { throw "Workspace lease for task '$TaskId' returned no repositories." }
@@ -833,37 +834,39 @@ try {
         $healthRecoveryEligible = $healthStatus -eq 'waiting' -or $completedEcosystemRecovery
         $failurePath = $null
         if ($healthRecoveryEligible -and $completedEcosystemRecovery) {
+            # A maintenance diagnosis may name an affected component without
+            # authorizing a retry of the role that last used that component.
+            $affected = if ($diagnosis.PSObject.Properties['affectedAgent']) { [string]$diagnosis.affectedAgent } else { '' }
+            $failedRole = $affected -in @($config.health.automaticRecovery.targetedResume.allowedAgentIds) -and
+                $currentTask.agentStatuses.PSObject.Properties[$affected] -and $currentTask.agentStatuses.$affected.status -eq 'failed'
+            $failureOwner = if ($failedRole) { $affected } else { 'workflow_host' }
             foreach ($candidate in @(Get-ChildItem -LiteralPath $task.TaskRoot -Filter 'agent-failure-*.json' -File | Sort-Object LastWriteTimeUtc -Descending)) {
                 try { $candidateFailure = Get-Content -LiteralPath $candidate.FullName -Raw -Encoding UTF8 | ConvertFrom-Json } catch { continue }
-                if ([string]$candidateFailure.stage -eq 'health_diagnosis_recovery' -and $diagnosisEvidenceKey -and @($candidateFailure.evidence) -contains $diagnosisEvidenceKey) {
+                if ($candidateFailure -and $candidateFailure.agentId -eq $failureOwner -and [string]$candidateFailure.stage -eq 'health_diagnosis_recovery' -and $diagnosisEvidenceKey -and @($candidateFailure.evidence) -contains $diagnosisEvidenceKey) {
                     $failurePath = $candidate.FullName
                     break
                 }
             }
             if (-not $failurePath) {
-                $affectedAgentId = if ($diagnosis.PSObject.Properties['affectedAgent']) { [string]$diagnosis.affectedAgent } else { '' }
-                $allowedTargets = @($config.health.automaticRecovery.targetedResume.allowedAgentIds | ForEach-Object { [string]$_ })
-                if ($affectedAgentId -notin $allowedTargets) {
-                    $affectedAgentId = if ('orchestrator' -in $allowedTargets) { 'orchestrator' } else { $allowedTargets | Select-Object -First 1 }
-                }
-                if ([string]::IsNullOrWhiteSpace($affectedAgentId)) { throw 'Completed Health Check requested ecosystem recovery without an allowed affected agent.' }
                 $diagnostic = if ($diagnosis.PSObject.Properties['rootCause'] -and -not [string]::IsNullOrWhiteSpace([string]$diagnosis.rootCause)) { [string]$diagnosis.rootCause } else { [string]$diagnosis.summary }
                 $diagnosisSignatureEvidence = if ($diagnosis.PSObject.Properties['failureSignature'] -and -not [string]::IsNullOrWhiteSpace([string]$diagnosis.failureSignature)) { "health-diagnosis-signature:$([string]$diagnosis.failureSignature)" } else { $null }
                 $diagnosisEvidence = @($diagnosisPath, $diagnosisEvidenceKey)
                 if ($diagnosisSignatureEvidence) { $diagnosisEvidence += $diagnosisSignatureEvidence }
-                $failureResult = & (Join-Path $PSScriptRoot 'Write-AgentFailure.ps1') -TaskId $TaskId -AgentId $affectedAgentId -Stage health_diagnosis_recovery -Summary ([string]$diagnosis.summary) -Diagnostic $diagnostic -Evidence $diagnosisEvidence -ConfigPath $ConfigPath -CodexHome $CodexHome
+                $hostIdentity = if ($failedRole) { @{} } else { @{ExecutionRunId=$ExecutionRunId;ExecutionAttemptId=$roleAttemptId} }
+                $failureResult = & (Join-Path $PSScriptRoot 'Write-AgentFailure.ps1') -TaskId $TaskId -AgentId $failureOwner -Stage health_diagnosis_recovery @hostIdentity -Summary ([string]$diagnosis.summary) -Diagnostic $diagnostic -Evidence $diagnosisEvidence -ConfigPath $ConfigPath -CodexHome $CodexHome
                 $failurePath = [string]$failureResult.FailurePath
             }
         }
         elseif ($healthRecoveryEligible) {
             foreach ($candidate in @(Get-ChildItem -LiteralPath $task.TaskRoot -Filter 'agent-failure-*.json' -File | Sort-Object LastWriteTimeUtc -Descending)) {
                 try { $candidateFailure = Get-Content -LiteralPath $candidate.FullName -Raw -Encoding UTF8 | ConvertFrom-Json } catch { continue }
-                if ([string]$candidateFailure.agentId -ne 'health_check') { $failurePath = $candidate.FullName; break }
+                if ($candidateFailure -and [string]$candidateFailure.agentId -notin 'health_check','workflow_host') { $failurePath = $candidate.FullName; break }
             }
         }
         if ($healthRecoveryEligible -and $failurePath -and $diagnosis) {
             & (Join-Path $PSScriptRoot 'Write-AgentActivity.ps1') -TaskId $TaskId -AgentId health_check -Level progress -Stage health_recovery_handoff -Summary 'Health Check completed diagnosis and handed the bounded correction to automatic recovery.' -Details "Failure: $failurePath; diagnosis: $diagnosisPath" -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
             $recoveryParameters = @{ TaskId=$TaskId; FailurePath=$failurePath; DiagnosisPath=$diagnosisPath; ConfigPath=$ConfigPath; CodexHome=$CodexHome }
+            if ($completedEcosystemRecovery -and !$failedRole) { $recoveryParameters.SuppressTargetedResume = $true }
             $recoveryParameters.ExecutionRunId = [string]$workspaceLease.RunId
             $recoveryParameters.WorkspaceLeaseId = [string]$workspaceLease.LeaseId
             if ($ElevatedApproved) { $recoveryParameters.ElevatedApproved = $true }
@@ -1118,7 +1121,12 @@ catch {
     } else { [string]$workflowHostError.Exception.Message }
     $lastDiagnostic = if ((Get-Variable -Name guardResult -ErrorAction SilentlyContinue) -and $null -ne $guardResult -and [bool]$guardResult.guardTriggered -and -not [string]::IsNullOrWhiteSpace([string]$guardResult.failureDetail)) { [string]$guardResult.failureDetail } else { $hostDiagnostic }
     $failureExitCode = if (Get-Variable -Name codexExitCode -ErrorAction SilentlyContinue) { [Nullable[int]]$codexExitCode } else { $null }
-    $failureHandoff = & (Join-Path $PSScriptRoot 'Write-AgentFailure.ps1') -TaskId $TaskId -AgentId $failureAgentId -ExecutionAgentId $failureAgentId -ExecutionRunId ([string]$workspaceLease.RunId) -ExecutionAttemptId $roleAttemptId -Stage failed -Summary $failureMessage -ExitCode $failureExitCode -Diagnostic $lastDiagnostic -Evidence $failureEvidence -ConfigPath $ConfigPath -CodexHome $CodexHome
+    try {
+        $failureHandoff = & (Join-Path $PSScriptRoot 'Write-AgentFailure.ps1') -TaskId $TaskId -AgentId $failureAgentId -ExecutionAgentId $failureAgentId -ExecutionRunId ([string]$workspaceLease.RunId) -ExecutionAttemptId $roleAttemptId -Stage failed -Summary $failureMessage -ExitCode $failureExitCode -Diagnostic $lastDiagnostic -Evidence $failureEvidence -ConfigPath $ConfigPath -CodexHome $CodexHome
+    } catch {
+        Write-Warning "Failure recording failed ($($_.Exception.GetType().Name)). Preserving the original workflow error."
+        throw $workflowHostError
+    }
     if ([bool]$failureHandoff.Stale -and -not $continuationInProgress) {
         & (Join-Path $PSScriptRoot 'Write-AgentActivity.ps1') -TaskId $TaskId -AgentId $failureAgentId -Level warning -Stage stale_failure_ignored -Summary "Ignored a stale failure superseded by a completed '$failureAgentId' outcome." -Evidence @([string]$failureHandoff.FailurePath, "superseded-by-result:$([string]$failureHandoff.SupersedingResultEventId)") -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
         return [pscustomobject]@{ Status='stale-superseded'; TaskId=$TaskId; AgentId=$failureAgentId; FailurePath=[string]$failureHandoff.FailurePath; SupersedingResultEventId=[string]$failureHandoff.SupersedingResultEventId }
@@ -1201,14 +1209,35 @@ catch {
 }
 catch {
     $startupFailure=$_
-    if ($ownsWorkspaceLease -and -not $launchPrepared) {
-        # This step did not launch an agent. Never attribute the error to a
-        # completed role, or let a late startup failure overwrite another run.
+    $releasedProvision = $startupFailure.Exception.Data['releasedProvisioningRun'] -eq $ExecutionRunId
+    if (!$launchPrepared -and !$PrepareOnly -and ($ownsWorkspaceLease -or $releasedProvision) -and
+        $taskDocument.status -notin 'held','review_pending','waiting_for_input','completed') {
         try {
-            $message="Workflow startup failed before agent launch: $($startupFailure.Exception.Message)"
-            if ($message.Length -gt 600) { $message=$message.Substring(0,600) }
-            & (Join-Path $PSScriptRoot 'Set-AgentTaskStatus.ps1') -TaskId $TaskId -Status interrupted -Stage launch_failed -Message $message -ClearProcessId -ExpectedExecutionRunId $heartbeatRunId -ExpectedWorkspaceLeaseId $heartbeatLeaseId -ConfigPath $sourceConfigPath -CodexHome $CodexHome | Out-Null
-        } catch { Write-Warning "Cannot reconcile failed workflow startup: $($_.Exception.Message)" }
+            $startupContext = @{TaskId=$TaskId;ConfigPath=$sourceConfigPath;CodexHome=$CodexHome}
+            $guard = if ($ownsWorkspaceLease) {
+                @{ExpectedExecutionRunId=$heartbeatRunId;ExpectedWorkspaceLeaseId=$heartbeatLeaseId}
+            } else {
+                # A failed provision has already relinquished its lease. Do not
+                # clear another worker's PID or touch a newer task snapshot.
+                @{ExpectedTaskState=$taskDocument}
+            }
+            if ($releasedProvision -and $taskDocument.PSObject.Properties['workflowProcessId'] -and
+                $taskDocument.workflowProcessId -and (Get-Process -Id $taskDocument.workflowProcessId -ErrorAction SilentlyContinue)) {
+                throw 'An existing controller is still running.'
+            }
+            $location = [IO.Path]::GetFileName($startupFailure.InvocationInfo.ScriptName)
+            $summary = "Workflow startup failed in $location at line $($startupFailure.InvocationInfo.ScriptLineNumber)."
+            $interrupted = & (Join-Path $PSScriptRoot 'Set-AgentTaskStatus.ps1') @startupContext @guard -Status interrupted -Stage launch_failed -Message $summary -ClearProcessId
+            if ($interrupted.Status -eq 'interrupted' -and !$HealthRecoveryRetry -and !$ManualTargetedResumeAuthorizationPath -and
+                $TargetAgentId -ne 'health_check' -and $config.health.enabled -and $config.health.automaticRecovery.enabled -and
+                $taskDocument.agentStatuses.health_check.status -notin 'running','waiting','failed') {
+                if (!$managedOwner) { . (Join-Path $PSScriptRoot 'TaskOwnership.ps1') }
+                $startupRepair = @{Context=$startupContext;TaskRoot=$task.TaskRoot;ErrorRecord=$startupFailure;Owner=$managedOwner
+                    RunId=$ExecutionRunId;AttemptId=$roleAttemptId;Summary=$summary}
+                if ($ownsWorkspaceLease) { $startupRepair.LeaseId=$heartbeatLeaseId }
+                Invoke-StartupRecovery @startupRepair
+            }
+        } catch { Write-Warning "Startup diagnostics failed ($($_.Exception.GetType().Name)). The original error is retained." }
     }
     throw $startupFailure
 }

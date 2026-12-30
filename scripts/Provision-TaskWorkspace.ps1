@@ -115,14 +115,33 @@ function Update-ProvisioningLeaseHeartbeat {
     if (-not $updated) { throw "Workspace provisioning authority was released or replaced for task '$TaskId' run '$RunId'." }
 }
 function Write-WorkspaceManifestLocked {
-    param([Parameter(Mandatory)][string] $Path, [Parameter(Mandatory)] $Manifest)
+    param([Parameter(Mandatory)][string] $Path, [Parameter(Mandatory)] $Manifest, $PreviousManifest)
     Invoke-EcosystemFileLock -LockPath $manifestLockPath -TimeoutSeconds ([int]$config.workflow.workspaceScheduling.lockTimeoutSeconds) -MetricsPath $lockMetricsPath -CorrelationId $lockCorrelationId -Action {
+        if ($PreviousManifest) {
+            if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw 'Workspace manifest disappeared during provisioning.' }
+            $currentManifest = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
+            foreach ($field in @('taskId','repositoryId','clonePath','branch','lifecycle','runId','leaseId')) {
+                if ([string]$currentManifest.$field -cne [string]$PreviousManifest.$field) { throw "Workspace manifest changed during provisioning: $field" }
+            }
+        }
         # Manifest -> coordinator is the only commit lock order.  The global
         # lock covers no Git work and no task-state lock acquisition.
         $ownsLease = Invoke-EcosystemFileLock -LockPath "$coordinatorPath.lock" -TimeoutSeconds ([int]$config.workflow.workspaceScheduling.lockTimeoutSeconds) -MetricsPath $lockMetricsPath -CorrelationId $lockCorrelationId -Action {
             if (-not (Test-Path -LiteralPath $coordinatorPath -PathType Leaf)) { return $false }
             $coordinator = Get-Content -LiteralPath $coordinatorPath -Raw -Encoding UTF8 | ConvertFrom-Json
             if (@($coordinator.leases | Where-Object { [string]$_.taskId -eq $TaskId -and [string]$_.runId -eq $RunId -and [string]$_.leaseId -eq $LeaseId }).Count -ne 1) { return $false }
+            if ($PreviousManifest -and [string]$PreviousManifest.lifecycle -in @('provisioning','active') -and
+                ([string]$PreviousManifest.runId -ne $RunId -or [string]$PreviousManifest.leaseId -ne $LeaseId)) {
+                if (-not [string]$PreviousManifest.runId -or -not [string]$PreviousManifest.leaseId) { throw 'Workspace ownership is ambiguous.' }
+                # The replacement must be the sole claim. A missing coordinator
+                # row is insufficient if the old controller can still be alive.
+                if (@($coordinator.leases | Where-Object { $_.taskId -eq $TaskId }).Count -ne 1) { throw "Task '$TaskId' already owns a different active workspace run." }
+                $owner = Get-Content -LiteralPath $taskPath -Raw -Encoding UTF8 | ConvertFrom-Json
+                if ($owner.PSObject.Properties['workflowProcessId'] -and $owner.workflowProcessId -and
+                    (Get-Process -Id $owner.workflowProcessId -ErrorAction SilentlyContinue)) {
+                    throw "Task '$TaskId' still has a live controller."
+                }
+            }
             Write-Utf8NoBomAtomic -Path $Path -Content (($Manifest | ConvertTo-Json -Depth 16) + [Environment]::NewLine)
             return $true
         }
@@ -160,14 +179,13 @@ try {
         if (-not $recoverableWorkspaceNeedsProvisioning) {
             if (-not $cloneExists) { throw "Workspace clone is missing: $($manifest.clonePath)" }
             Assert-TaskWorkspaceGitRoot -WorkingDirectory ([string]$manifest.clonePath)
-            $ownedByAnotherRun = [string]$manifest.lifecycle -in @('provisioning','active') -and ([string]$manifest.leaseId -ne $LeaseId -or [string]$manifest.runId -ne $RunId)
-            if ($ownedByAnotherRun) { throw "Task '$TaskId' already owns a different active workspace run for '$repositoryId'." }
+            $previousManifest = $manifest.PSObject.Copy()
             $manifest | Add-Member -NotePropertyName runId -NotePropertyValue $RunId -Force
             $manifest | Add-Member -NotePropertyName leaseId -NotePropertyValue $LeaseId -Force
             $manifest | Add-Member -NotePropertyName lifecycle -NotePropertyValue 'provisioning' -Force
             $manifest | Add-Member -NotePropertyName updatedAtUtc -NotePropertyValue ([DateTime]::UtcNow.ToString('o')) -Force
             $manifest | Add-Member -NotePropertyName manifestPath -NotePropertyValue $manifestPath -Force
-            Write-WorkspaceManifestLocked -Path $manifestPath -Manifest $manifest
+            Write-WorkspaceManifestLocked -Path $manifestPath -Manifest $manifest -PreviousManifest $previousManifest
             $results.Add((ConvertTo-WorkspaceResult -Manifest $manifest)); continue
         }
     }

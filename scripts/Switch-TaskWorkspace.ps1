@@ -202,6 +202,12 @@ try {
     return [pscustomobject]@{ Status='active'; TaskId=$TaskId; RunId=$RunId; LeaseId=[string]$admission.Lease.leaseId; Capacity=$admission.Capacity; ActiveTaskCount=$admission.ActiveTaskCount; QueuePosition=$null; Workspaces=@($workspaces) }
 }
 catch {
-    try { & (Join-Path $PSScriptRoot 'Release-TaskWorkspaceLease.ps1') -TaskId $TaskId -LeaseId ([string]$admission.Lease.leaseId) -Reason 'provisioning-failed' -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null } catch { }
-    throw
+    $failure = $_
+    try {
+        & (Join-Path $PSScriptRoot 'Release-TaskWorkspaceLease.ps1') -TaskId $TaskId -LeaseId ([string]$admission.Lease.leaseId) -Reason 'provisioning-failed' -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
+        # Only this newly admitted run may report a failed provision. An
+        # admission refusal or a lease that changed hands is not a host fault.
+        $failure.Exception.Data['releasedProvisioningRun'] = $RunId
+    } catch { Write-Warning 'Failed provisioning could not release its own lease.' }
+    throw $failure
 }

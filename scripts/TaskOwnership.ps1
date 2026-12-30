@@ -21,13 +21,42 @@ function Get-CurrentHostFailure {
     $item = Get-ChildItem -LiteralPath $TaskRoot -File -Filter 'agent-failure-*.json' |
         Sort-Object Name -Descending | Select-Object -First 1
     if (!$item -or $item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return }
-    $failure = Read-Ownership $item.FullName
-    if ($failure.taskId -ne $Task.taskId -or $failure.agentId -eq 'health_check' -or
+    # Never fall back to a different attempt if the newest envelope is corrupt.
+    try { $failure = Read-Ownership $item.FullName } catch { return }
+    if ($failure -isnot [Collections.IDictionary] -or !$failure['agentId'] -or
+        $failure.taskId -ne $Task.taskId -or $failure.agentId -in 'health_check','workflow_host' -or
         !$Task.agentStatuses.Contains($failure.agentId) -or $Task.agentStatuses[$failure.agentId].status -ne 'failed' -or
         $failure.disposition -ne 'active' -or $failure.failureSignature -notmatch '^[a-f0-9]{64}$') { return }
     if ($failure['executionRunId'] -and $Task['executionRunId'] -and $failure.executionRunId -ne $Task.executionRunId) { return }
     if ($failure['executionAttemptId'] -and $Task['workflowAttemptId'] -and $failure.executionAttemptId -ne $Task.workflowAttemptId) { return }
     @{Path=$item.FullName; Failure=$failure}
+}
+
+function Invoke-StartupRecovery {
+    param($Context, $TaskRoot, $ErrorRecord, $Owner, $RunId, $AttemptId, $Summary, $LeaseId)
+    # Only failures in the local bootstrap are repair candidates. Admission
+    # conflicts, review transitions, provider failures and input gates are not.
+    $script = [IO.Path]::GetFileName($ErrorRecord.InvocationInfo.ScriptName)
+    if ($script -notin 'Provision-TaskWorkspace.ps1','Switch-TaskWorkspace.ps1','Start-DevelopmentWorkflow.ps1',
+        'AgentEcosystem.psm1','Sync-AgentDefinitions.ps1','Import-InitialKnowledge.ps1','New-AgentContextPack.ps1') { return }
+    $detail = $ErrorRecord.Exception.Message
+    if ($detail -match '(?i)^(integration required|fresh review required|git |remote branch |refusing |enabled repository |configured |repository .+ workspaceCloneSource)|no unfinished agents|approval|permission|access denied|unauthorized|authentication|credential|controller|different active workspace|ownership|changed during|released or replaced|timed out acquiring|lease .+(replaced|released)|not enough space|disk full|no space left|CLI was not found') { return }
+    if ($ErrorRecord.Exception -is [UnauthorizedAccessException] -or
+        (& (Join-Path $PSScriptRoot 'Get-ProviderFailureClassification.ps1') -Diagnostic $detail).IsExternal) { return }
+    if ($Owner) {
+        $current = Read-Ownership (Get-OwnershipPath (Split-Path (Split-Path $TaskRoot)) $Context.TaskId)
+        if (!$current -or $current.owner -ne 'ecosystem' -or $current.status -ne 'running' -or
+            $current.workerPid -ne $PID -or !(Test-WorkerProcess $current) -or $current.active.action -eq 'health' -or
+            $current.active.key -ne $Owner.active.key -or (Get-OrchestrationView $TaskRoot $current '').questions.Count) { return }
+    }
+    # Do not log raw exceptions, command lines or paths. No role has started:
+    # the host owns this failure, never an earlier completed product agent.
+    $diagnostic = "$script line $($ErrorRecord.InvocationInfo.ScriptLineNumber) ($($ErrorRecord.Exception.GetType().Name))"
+    $incident = & (Join-Path $PSScriptRoot 'Write-AgentFailure.ps1') @Context -AgentId workflow_host -Stage workflow_startup -Summary $Summary -Diagnostic $diagnostic -ExecutionRunId $RunId -ExecutionAttemptId $AttemptId
+    $argsForRepair = @{FailurePath=$incident.FailurePath;SuppressTargetedResume=$true;SuppressExternalDelivery=$true}
+    if ($LeaseId) { $argsForRepair.ExecutionRunId=$RunId; $argsForRepair.WorkspaceLeaseId=$LeaseId }
+    if ($Owner) { Write-ControlEvent $Context dispatch 'Starting Health Check for workflow startup' 'Verify repair before a separate resume' health_check }
+    & (Join-Path $PSScriptRoot 'Start-AgentHealthRecovery.ps1') @Context @argsForRepair | Out-Null
 }
 
 function Get-OwnerHealthRetry {

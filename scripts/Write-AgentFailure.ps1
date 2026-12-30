@@ -19,7 +19,9 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'AgentEcosystem.psm1') -Force
 $config = Get-EcosystemConfig -ConfigPath $ConfigPath -CodexHome $CodexHome
-if (-not @($config.agents | Where-Object { [string]$_.id -eq $AgentId }).Count) { throw "Unknown agent '$AgentId'." }
+$hostOnly = $AgentId -eq 'workflow_host' -and $Stage -in 'workflow_startup','health_diagnosis_recovery'
+if (!$hostOnly -and -not @($config.agents | Where-Object { [string]$_.id -eq $AgentId }).Count) { throw "Unknown agent '$AgentId'." }
+if ($hostOnly -and ($ExecutionAgentId -or !$ExecutionRunId -or !$ExecutionAttemptId)) { throw 'Host failures require their own run and attempt.' }
 if ($ExecutionAgentId -and -not @($config.agents | Where-Object { [string]$_.id -eq $ExecutionAgentId }).Count) { throw "Unknown execution agent '$ExecutionAgentId'." }
 $taskRoot = Join-Path (Get-EcosystemStateRoot -Config $config -CodexHome $CodexHome) "tasks\$TaskId"
 if (-not (Test-Path -LiteralPath (Join-Path $taskRoot 'task.json') -PathType Leaf)) { throw "Task '$TaskId' was not found." }
@@ -38,7 +40,7 @@ $occurredAtUtc = [DateTime]::UtcNow.ToString('o')
 $boundExecutionAgentId = if ($ExecutionAgentId) { $ExecutionAgentId } else { $AgentId }
 $staleOutcome = $null
 $ledgerPath = Join-Path $taskRoot 'task-ledger.jsonl'
-if ($ExecutionRunId -and (Test-Path -LiteralPath $ledgerPath -PathType Leaf)) {
+if (!$hostOnly -and $ExecutionRunId -and (Test-Path -LiteralPath $ledgerPath -PathType Leaf)) {
     $staleOutcome = @(Get-Content -LiteralPath $ledgerPath -Encoding UTF8 | Where-Object { $_ } | ForEach-Object { try { $_ | ConvertFrom-Json } catch { } } | Where-Object {
         [string]$_.type -eq 'agent-result' -and
         [string]$_.actor -eq $boundExecutionAgentId -and
@@ -67,13 +69,13 @@ $failure = [ordered]@{
     evidence = @($Evidence | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
 }
 $failurePath = Join-Path $taskRoot "agent-failure-$($occurredAtUtc.Replace(':','').Replace('-','').Replace('.',''))-$failureId.json"
-Write-Utf8NoBom -Path $failurePath -Content (($failure | ConvertTo-Json -Depth 12) + [Environment]::NewLine)
+Write-Utf8NoBomAtomic -Path $failurePath -Content (($failure | ConvertTo-Json -Depth 12) + [Environment]::NewLine)
 $eventEvidence = @($failure.evidence) + @("execution-agent:$boundExecutionAgentId")
 if ($ExecutionRunId) { $eventEvidence += "execution-run:$ExecutionRunId" }
 if ($ExecutionAttemptId) { $eventEvidence += "execution-attempt:$ExecutionAttemptId" }
 if ($staleOutcome) { $eventEvidence += "superseded-by-result:$([string]$staleOutcome.eventId)" }
 & (Join-Path $PSScriptRoot 'Add-TaskEvent.ps1') -TaskId $TaskId -Actor $AgentId -Type agent-failure -Summary ([string]$failure.summary) -Artifact $failurePath -Evidence $eventEvidence -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
-if (-not $staleOutcome) {
+if (-not $staleOutcome -and !$hostOnly) {
     & (Join-Path $PSScriptRoot 'Set-AgentTaskStatus.ps1') -TaskId $TaskId -AgentId $AgentId -AgentStatus failed -Stage $Stage -Message ([string]$failure.summary) -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
 }
 [pscustomobject]@{ FailurePath=$failurePath; Failure=[pscustomobject]$failure; Stale=[bool]$staleOutcome; SupersedingResultEventId=if ($staleOutcome) { [string]$staleOutcome.eventId } else { $null } }
