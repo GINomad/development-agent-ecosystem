@@ -45,7 +45,8 @@ $fixture=Join-Path $run 'scripts'
 [void][IO.Directory]::CreateDirectory($fixture)
 foreach ($file in 'Reopen-AgentTask.ps1','Write-AgentActivity.ps1','Write-TaskConfigBinding.ps1','AgentEcosystem.psm1','TaskOwnership.ps1','VerifiedDelivery.ps1','Invoke-TaskControl.ps1',
     'Start-TaskOwner.ps1','Resolve-TaskLaunchConfig.ps1','Add-TaskEvent.ps1','New-AgentTask.ps1',
-    'Open-AgentQuestion.ps1','Set-AgentTaskStatus.ps1','Add-TaskComment.ps1','Resolve-TaskWorkspace.ps1','Test-PrePushReviewCoverage.ps1') {
+    'Get-AgentCommentBatch.ps1','Acknowledge-AgentCommentBatch.ps1','Set-WorkflowInputRoute.ps1','Get-AgentResumePlan.ps1',
+    'Publish-AgentOutcome.ps1','Open-AgentQuestion.ps1','Set-AgentTaskStatus.ps1','Add-TaskComment.ps1','Resolve-TaskWorkspace.ps1','Test-PrePushReviewCoverage.ps1') {
     Copy-Item -LiteralPath (Join-Path $root "scripts/$file") -Destination $fixture
 }
 # Only the role host is simulated. No provider credentials, remote Git or product data.
@@ -75,8 +76,50 @@ if ($TaskId -eq 'wait' -and !(Test-Path (Join-Path $dir 'asked'))) {
     return
 }
 if ($TaskId -eq 'slow') { Start-Sleep -Seconds 2 }
+if ($TaskId -eq 'wait' -and $TargetAgentId -eq 'requirements_analyst') {
+    $answers=& "$PSScriptRoot/Get-AgentCommentBatch.ps1" @ctx -AgentId requirements_analyst
+    & "$PSScriptRoot/Acknowledge-AgentCommentBatch.ps1" @ctx -AgentId requirements_analyst -EventIds $answers.eventIds | Out-Null
+}
+if ($TaskId -eq 'wait' -and $TargetAgentId -eq 'orchestrator') {
+    . "$PSScriptRoot/TaskOwnership.ps1"
+    # Hold the first role until the second operator request has arrived.
+    $deadline=[datetime]::UtcNow.AddSeconds(60)
+    while (!(Test-Path (Join-Path $dir 'release'))) {
+        if ([datetime]::UtcNow -gt $deadline) { throw 'Second input did not arrive.' }
+        Start-Sleep -Milliseconds 100
+    }
+    $owner=Read-Ownership (Get-OwnershipPath $state $TaskId)
+    $incoming=& "$PSScriptRoot/Get-AgentCommentBatch.ps1" @ctx -AgentId orchestrator
+    $direct=& "$PSScriptRoot/Get-AgentCommentBatch.ps1" @ctx -AgentId requirements_analyst
+    if ($direct.count) { throw 'Unexpected direct analyst work before classification.' }
+    if (!$incoming.count) { throw 'The worker replayed an already handled request.' }
+    $note=Get-ManagedRoleInput $owner orchestrator $incoming
+    if (!$note.Contains($owner.active.inputEventId) -or !$note.Contains('Draft a reading list') -or !$note.Contains('Include authors')) { throw 'The active prompt lost a current request.' }
+    try {
+        & "$PSScriptRoot/Acknowledge-AgentCommentBatch.ps1" @ctx -AgentId orchestrator -EventIds $incoming.eventIds | Out-Null
+        throw 'A bare acknowledgement discarded unclassified requests.'
+    } catch { if ($_.Exception.Message -notlike 'Route operator input*') { throw } }
+    try {
+        & "$PSScriptRoot/Publish-AgentOutcome.ps1" @ctx -AgentId orchestrator -Summary 'Old handoff' | Out-Null
+        throw 'Published an old handoff while the followup was unread.'
+    } catch { if ($_.Exception.Message -notlike 'Pending orchestrator input*') { throw } }
+    foreach ($entry in $incoming.comments) {
+        & "$PSScriptRoot/Set-WorkflowInputRoute.ps1" @ctx -SourceEventId $entry.eventId -ExecutionMode research-only -TargetAgentIds requirements_analyst -Rationale 'Text only' | Out-Null
+    }
+    & "$PSScriptRoot/Publish-AgentOutcome.ps1" @ctx -AgentId orchestrator -Summary 'Text requested' | Out-Null
+    $routed=& "$PSScriptRoot/Get-AgentCommentBatch.ps1" @ctx -AgentId requirements_analyst
+    $recipient=Get-ManagedRoleInput $owner requirements_analyst $routed
+    if (!$recipient.Contains('Include authors') -or $recipient.Contains($owner.handoff.goal)) { throw 'Wrong recipient input.' }
+    $routed.comments.text | Set-Content (Join-Path $dir 'received')
+    & "$PSScriptRoot/Acknowledge-AgentCommentBatch.ps1" @ctx -AgentId requirements_analyst -EventIds $routed.eventIds | Out-Null
+    & "$PSScriptRoot/Set-AgentTaskStatus.ps1" @ctx -AgentId requirements_analyst -AgentStatus completed -Message 'Applied revision' | Out-Null
+    $plan=& "$PSScriptRoot/Get-AgentResumePlan.ps1" @ctx -PreserveArtifactIndex
+    if ($plan.HasWork) { throw "Unexpected work after text-only followup: $($plan.UnfinishedAgentIds)" }
+}
 '{"taskId":"synthetic"}' | Set-Content (Join-Path $dir 'requirements-analysis.json')
-'{"executionMode":"research-only"}' | Set-Content (Join-Path $dir 'workflow-routing.jsonl')
+if (!(Test-Path (Join-Path $dir 'workflow-routing.jsonl'))) {
+    '{"executionMode":"research-only","sourceEventId":"initial"}' | Set-Content (Join-Path $dir 'workflow-routing.jsonl')
+}
 & "$PSScriptRoot/Set-AgentTaskStatus.ps1" @ctx -AgentId requirements_analyst -AgentStatus completed -Status completed -Stage done -Message 'Synthetic check complete' | Out-Null
 '@
 [IO.File]::WriteAllText((Join-Path $fixture 'Start-DevelopmentWorkflow.ps1'),$mock)
@@ -92,8 +135,8 @@ Add-Content (Join-Path $dir 'calls') 'health_check'
 [IO.File]::WriteAllText((Join-Path $fixture 'Get-EcosystemSourceFingerprint.ps1'),'[pscustomobject]@{Dirty=$false;Revision=("a" * 40)}')
 $control=Join-Path $fixture 'Invoke-TaskControl.ps1'
 function Send-TestCommand($Body) { & $control @inputs -Request $Body }
-function Wait-TestTask($Id,$Expected) {
-    $deadline=[datetime]::UtcNow.AddSeconds(50)
+function Wait-TestTask($Id,$Expected,$TimeoutSeconds=50) {
+    $deadline=[datetime]::UtcNow.AddSeconds($TimeoutSeconds)
     do {
         Start-Sleep -Milliseconds 250
         $view=(Send-TestCommand @{taskId=$Id;action='status'}).orchestration
@@ -125,6 +168,8 @@ $transfer.action='switch'
 $transfer.version=$pause.version
 $receipt=Send-TestCommand $transfer
 $job=New-TestJob wait
+$job.handoff=$handoff.Clone()
+$job.handoff.goal='Receive the archive receipt only. No further work.'
 $first=Send-TestCommand $job
 $second=Send-TestCommand $job
 if (!$first.accepted -or $first.version -ne $second.version) { throw 'Duplicate request.' }
@@ -141,8 +186,14 @@ $null=Send-TestCommand $answer
 $done=Wait-TestTask wait completed
 $dir=Join-Path $config.runtime.stateRoot 'tasks/wait'
 if ((@(Get-Content (Join-Path $dir 'calls')) -join ',') -ne 'orchestrator,requirements_analyst') { throw 'Duplicate or wrong dispatch.' }
-$null=Send-TestCommand @{taskId='wait';action='followup';requestId='request-fix';version=1;text='Исправляй'}
-$null=Wait-TestTask wait completed
+$null=Send-TestCommand @{taskId='wait';action='followup';requestId='request-fix';version=1;text='Draft a reading list'}
+$secondInput=@{taskId='wait';action='followup';requestId='request-detail';version=1;text='Include authors'}
+$null=Send-TestCommand $secondInput
+$null=Send-TestCommand $secondInput
+New-Item -ItemType File -Path (Join-Path $dir 'release') | Out-Null
+$null=Wait-TestTask wait completed 180
+if ((@(Get-Content (Join-Path $dir 'received')) -join '|') -cne 'Draft a reading list|Include authors') { throw 'Followups were lost, duplicated or reordered.' }
+if ((@(Get-Content (Join-Path $dir 'calls')) -join ',') -ne 'orchestrator,requirements_analyst,orchestrator') { throw 'Batched input started another revision.' }
 $null=Send-TestCommand (New-TestJob crash)
 $dead=Wait-TestTask crash interrupted
 $null=Send-TestCommand @{taskId='crash';action='resume';requestId='after-crash';version=$dead.version}

@@ -13,8 +13,9 @@ Consolidate questions against prior decisions and open questions for this revisi
 - Reload workflow.orchestration.executionModes at every invocation. They define which delivery roles may run, whether product changes are allowed, and whether automatic continuation is permitted.
 - The trusted host performs deterministic model routing before this role starts and persists the decision in task-local `model-routing.json`. Treat the selected tier as execution metadata, not as permission to broaden routing or delivery scope. Do not spend another model turn reclassifying model complexity.
 - Treat the task selector, Azure task evidence, user comments, open-question links, review-finding links, task status, and successful published outcomes as evidence. Never invent intent that is absent from them.
-- Explicit agent targets and answers linked to an open question are already routed and must remain with that agent.
-- On checkpoint resume, when the resume plan contains an unacknowledged explicitly targeted comment, call scripts/Set-WorkflowInputRoute.ps1 with that same source event, the same sole target, and the narrowest compatible -ExecutionMode. This confirms the mode without creating a second routed input or acknowledging the target agent's comment; never change the explicit target.
+- An operator followup addressed to Orchestrator enters the classification inbox. Route it by its own event ID even on a targeted restart. Apply current clarifications ahead of older goals and treat a request to draft instructions as text work. Preserve previous approvals and constraints.
+- Explicit specialist targets and answers linked to an open question are already routed and must remain with that agent.
+- On checkpoint resume, when the resume plan contains an unacknowledged comment explicitly targeted to a specialist, call scripts/Set-WorkflowInputRoute.ps1 with that same source event, the same sole target, and the narrowest compatible -ExecutionMode. This confirms the mode without creating a second routed input or acknowledging the specialist's comment. Never change the explicit specialist target.
 - An untargeted dashboard comment is addressed to orchestrator for classification, not broadcast to every role.
 
 ## Routing procedure

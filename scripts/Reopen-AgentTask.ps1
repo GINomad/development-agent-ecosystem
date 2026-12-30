@@ -6,6 +6,7 @@ param(
     [ValidateRange(1,2147483647)][int] $ExpectedRevision,
     [ValidatePattern('^[A-Za-z0-9._-]{12,128}$')][string] $ExpectedRunId,
     [ValidatePattern('^[A-Za-z0-9._-]{12,128}$')][string] $ExpectedLeaseId,
+    [switch] $OperatorInputPending,
     [string] $ConfigPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'config\agents.json'),
     [string] $CodexHome
 )
@@ -65,5 +66,7 @@ $currentRevision = [int]$mutation.Revision - 1
 $resetAgentIds = @($mutation.ResetAgentIds)
 $archiveRoot = [string]$mutation.ArchiveRoot
 & (Join-Path $PSScriptRoot 'Add-TaskEvent.ps1') -TaskId $TaskId -Actor user -Type task-reopened -Summary "Task reopened as revision $($currentRevision + 1) from '$ResumeFrom': $($Reason.Trim())" -Artifact $taskPath -Evidence @($archiveRoot) -TargetAgentId $ResumeFrom -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
-& (Join-Path $PSScriptRoot 'Add-TaskComment.ps1') -TaskId $TaskId -Text "Rework revision $($currentRevision + 1). Reason: $($Reason.Trim())" -Author user -TargetAgentId $ResumeFrom -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
+if (-not $OperatorInputPending) {
+    & (Join-Path $PSScriptRoot 'Add-TaskComment.ps1') -TaskId $TaskId -Text "Rework revision $($currentRevision + 1). Reason: $($Reason.Trim())" -Author user -TargetAgentId $ResumeFrom -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
+}
 [pscustomobject]@{ TaskId=$TaskId; Revision=$currentRevision + 1; ResumeFrom=$ResumeFrom; ResetAgentIds=$resetAgentIds; ArchiveRoot=$archiveRoot }

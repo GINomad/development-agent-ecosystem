@@ -102,7 +102,9 @@ while ($true) {
         $task = Read-Ownership $native
         if ($job.action -in 'followup','integrate','switch' -and $task.status -eq 'completed') {
             $boundary = if ($job.action -eq 'integrate') { 'developer' } else { 'requirements_analyst' }
-            & (Join-Path $PSScriptRoot 'Reopen-AgentTask.ps1') @context -ExpectedRevision $task.revision -ResumeFrom $boundary -Reason 'Continue the same managed request with the new input.' | Out-Null
+            # The revision boundary invalidates old results. Only the operator's
+            # actual request may dispatch a specialist on this new revision.
+            & (Join-Path $PSScriptRoot 'Reopen-AgentTask.ps1') @context -ExpectedRevision $task.revision -ResumeFrom $boundary -OperatorInputPending:($job.action -in 'followup','switch') -Reason 'Continue the same managed request with the new input.' | Out-Null
         }
         if ($job.action -ne 'package') {
             $run = @{TaskId=$TaskId;ConfigPath=$launch.ConfigPath;CodexHome=$CodexHome;Mode='manual';TaskSelector=$task.selector
@@ -145,6 +147,9 @@ while ($true) {
             $retry=$job; $status='queued'; $message='Waiting for an isolated workspace'; $next='Retry through the capacity coordinator'
         } elseif ($snapshot.questions.Count -or $task.status -in 'held','review_pending','waiting_for_input') {
             $status='waiting'; $message=if ($snapshot.questions.Count) { 'Waiting for an operator decision' } else { "Waiting at $($task.currentStage)" }; $next='Receive a decision for this version'
+        } elseif ($job['inputEventId'] -and $job.inputEventId -notin @(Get-RoutedFollowupIds $taskRoot)) {
+            $message='Orchestrator did not route and acknowledge the current followup.'
+            $next='Process the pending operator input before returning results'
         } elseif ($task.status -eq 'completed') {
             $message='Delivery checks incomplete. No files released.'
             $next='Inspect scope, integration and independent verification'
@@ -174,6 +179,10 @@ while ($true) {
         if ($state.workerPid -ne $PID) { return $false }
         if ($state.status -eq 'pausing') { Stop-AtCheckpoint $state; return $false }
         $state.active=$null
+        if ($status -eq 'completed' -and $state.pending.Count) {
+            $handled = @(Get-RoutedFollowupIds $taskRoot)
+            $state.pending = @($state.pending | Where-Object { !$_['inputEventId'] -or $_.inputEventId -notin $handled })
+        }
         if ($retry) { $state.pending = @($retry)+@($state.pending) }
         if ($state.pending.Count -and $status -eq 'completed') {
             $state.status='queued'

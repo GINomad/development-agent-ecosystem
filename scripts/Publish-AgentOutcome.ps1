@@ -16,10 +16,17 @@ Import-Module (Join-Path $PSScriptRoot 'AgentEcosystem.psm1') -Force
 $config = Get-EcosystemConfig -ConfigPath $ConfigPath -CodexHome $CodexHome
 $agent = @($config.agents | Where-Object { [string]$_.id -eq $AgentId }) | Select-Object -First 1
 if (-not $agent) { throw "Unknown agent '$AgentId'." }
-$taskRoot = Join-Path (Get-EcosystemStateRoot -Config $config -CodexHome $CodexHome) "tasks\$TaskId"
+$stateRoot = Get-EcosystemStateRoot -Config $config -CodexHome $CodexHome
+$taskRoot = Join-Path $stateRoot "tasks\$TaskId"
 $taskPath = Join-Path $taskRoot 'task.json'
 if (-not (Test-Path -LiteralPath $taskPath -PathType Leaf)) { throw "Task '$TaskId' was not found." }
 $task = Get-Content -LiteralPath $taskPath -Raw -Encoding UTF8 | ConvertFrom-Json
+if ($AgentId -eq 'orchestrator' -and (Test-Path -LiteralPath (Join-Path $stateRoot "operator/ownership/$TaskId.json"))) {
+    $batch = & (Join-Path $PSScriptRoot 'Get-AgentCommentBatch.ps1') -TaskId $TaskId -AgentId $AgentId -ConfigPath $ConfigPath -CodexHome $CodexHome
+    if ($batch.count) {
+        throw "Pending orchestrator input: $($batch.eventIds -join ', '). Process the current batch with Set-WorkflowInputRoute.ps1 before publishing."
+    }
+}
 $isPartialKnowledgePublication = [bool]$PartialKnowledgePublication
 if ($isPartialKnowledgePublication) {
     if ($AgentId -ne 'knowledge_keeper') { throw 'Partial knowledge publication is restricted to Knowledge Keeper.' }

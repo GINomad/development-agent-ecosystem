@@ -108,6 +108,7 @@ function Invoke-OperatorCommand {
         $live = Test-WorkerProcess $record
         $target = 'orchestrator'
         $enqueue = $false
+        $inputEventId = $null
         $phase = ''
         $message = ''
         $next = ''
@@ -212,13 +213,16 @@ function Invoke-OperatorCommand {
                     $argsForComment.TargetAgentId = 'orchestrator'
                     $record.generation++
                 }
-                & (Join-Path $PSScriptRoot 'Add-TaskComment.ps1') @context @argsForComment | Out-Null
+                $inputComment = & (Join-Path $PSScriptRoot 'Add-TaskComment.ps1') @context @argsForComment
+                if ($operation -eq 'followup') { $inputEventId = $inputComment.CommentId }
                 $enqueue = $true
             }
             $phase='queued'; $message='Operator instruction recorded'; $next='Continue at the next safe checkpoint'
         }
         if ($enqueue) {
-            $record.pending = @($record.pending) + @(@{action=$operation;key=$key;target=$target;generation=$record.generation})
+            $job = @{action=$operation;key=$key;target=$target;generation=$record.generation}
+            if ($inputEventId) { $job.inputEventId = $inputEventId }
+            $record.pending = @($record.pending) + @($job)
         }
         if ($record.pending.Count -and $record.owner -eq 'ecosystem' -and $record.status -notin 'paused','pausing') {
             $record.status = if ($live) {'running'} else {'queued'}
