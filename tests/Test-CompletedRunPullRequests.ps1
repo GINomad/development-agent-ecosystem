@@ -9,7 +9,7 @@ $state = Join-Path $fixture 'state'
 New-Item -ItemType Directory -Force $scripts,$state | Out-Null
 # Exercise the registered poller and its real transition scripts. Replace only
 # the external Azure CLI and model launches in this isolated script directory.
-foreach ($name in 'Sync-ActiveTaskPullRequests','Sync-TaskPullRequestStatus','Get-AgentTasks','Set-AgentTaskStatus',
+foreach ($name in 'Sync-ActiveTaskPullRequests','Sync-TaskPullRequestStatus','Get-AgentTasks','TaskOwnership','Set-AgentTaskStatus',
     'Request-TaskClosure','Open-AgentQuestion','Add-TaskComment','Add-TaskEvent','Get-AgentCommentBatch',
     'Acknowledge-AgentCommentBatch','Set-WorkflowInputRoute','Write-AgentActivity','Invoke-OrchestratorContinuation','Continue-AgentChain') {
     Copy-Item -LiteralPath (Join-Path $root "scripts/$name.ps1") -Destination $scripts

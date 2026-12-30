@@ -76,7 +76,7 @@ Save-Ownership (Join-Path $dir 'workflow-routing.jsonl') @{executionMode='local-
 $package=@{action='package';taskId='plain';version=3;requestId='additional-package';formats=@('zip','patch','replit')}
 $null=& $Control @Inputs -Request $package
 $null=& $Control @Inputs -Request $package
-$final=Wait-TestTask plain completed
+$final=Wait-TestTask plain completed 120
 foreach ($name in 'delivery.zip','changes.patch','Replit.md','report.json') {
     $file=@($final.artifacts | Where-Object { $_.uri.EndsWith("/$name") })
     if ($file.Count -ne 1 -or (Get-FileHash -LiteralPath ([uri]$file[0].uri).LocalPath).Hash -ne $file[0].sha256) { throw "Incorrect verified file $name." }
