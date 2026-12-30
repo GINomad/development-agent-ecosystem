@@ -745,6 +745,8 @@ if (@($answeredDuplicateQuestionView.Tasks[0].openQuestions).Count -ne 0) { thro
 Add-Check -Name 'duplicate-question-collapse' -Detail 'Dashboard exposes only the latest question per agent and keeps older duplicates hidden after that question is answered'
 
 $routingRoot = Join-Path $OutputRoot 'workflow-routing'
+& (Join-Path $root 'tests/Test-OwnershipContention.ps1') -OutputRoot $OutputRoot | Out-Null
+Add-Check -Name 'ownership-contention' -Detail 'Optional state stays optional, locked state retries and corrupt state fails closed.'
 & (Join-Path $root 'tests/Test-HealthRouting.ps1') -OutputRoot (Join-Path $OutputRoot 'health-routing') | Out-Null
 Add-Check -Name 'isolated-health-routing' -Detail 'Maintenance preserves product routes and statuses, rejects product targets and dispatches once.'
 $routingConfigPath = Join-Path $routingRoot 'agents.json'

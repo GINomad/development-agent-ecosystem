@@ -151,9 +151,10 @@ try {
         if (-not $directory) { continue }
         $taskPath = Join-Path $directory.FullName 'task.json'
         $ledgerPath = Join-Path $directory.FullName 'task-ledger.jsonl'
-        if (-not (Test-Path -LiteralPath $taskPath -PathType Leaf) -or -not (Test-Path -LiteralPath $ledgerPath -PathType Leaf)) { continue }
+        if (-not (Test-Path -LiteralPath $ledgerPath -PathType Leaf)) { continue }
         try {
-            $task = Get-Content -LiteralPath $taskPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            $task = Read-TaskStateWithRetry -Path $taskPath -AllowMissing
+            if (!$task) { continue }
             $events = @(Get-Content -LiteralPath $ledgerPath -Encoding UTF8 | Where-Object { $_ } | ForEach-Object { $_ | ConvertFrom-Json })
         }
         catch {

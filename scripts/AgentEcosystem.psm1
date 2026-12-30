@@ -555,18 +555,32 @@ function Get-EcosystemFileSha256 {
     return ([BitConverter]::ToString($hash) -replace '-', '').ToLowerInvariant()
 }
 function Read-TaskStateWithRetry {
-    param([Parameter(Mandatory)][string]$Path, [string]$MissingMessage, [ValidateRange(1,10)][int]$MaximumAttempts=5)
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [string]$MissingMessage,
+        [ValidateRange(1,10)][int]$MaximumAttempts=5,
+        [switch]$AsHashtable,
+        [switch]$AllowMissing
+    )
     # File.Replace on Windows can make a preflight Test-Path return false.
     # Open directly so missing files and sharing violations enter the same retry.
     for ($attempt=1; $attempt -le $MaximumAttempts; $attempt++) {
         try {
             $text = [IO.File]::ReadAllText((ConvertTo-EcosystemIoPath -Path $Path), [Text.Encoding]::UTF8)
+            if ($AsHashtable) {
+                $record = $text | ConvertFrom-Json -AsHashtable -NoEnumerate -ErrorAction Stop
+                if ($record -isnot [Collections.IDictionary]) { throw 'Expected a JSON object for task state.' }
+                return $record
+            }
             return ($text | ConvertFrom-Json -ErrorAction Stop)
         }
         catch [System.IO.IOException] {
+            $cause = $_.Exception.GetBaseException()
+            $missing = $cause -is [IO.FileNotFoundException] -or $cause -is [IO.DirectoryNotFoundException]
+            # Optional records often do not exist. A sharing violation must never look like an absent owner.
+            if ($AllowMissing -and $missing -and $attempt -eq 1) { return }
             if ($attempt -eq $MaximumAttempts) {
-                $cause = $_.Exception.GetBaseException()
-                if ($MissingMessage -and ($cause -is [IO.FileNotFoundException] -or $cause -is [IO.DirectoryNotFoundException])) { throw $MissingMessage }
+                if ($MissingMessage -and $missing) { throw $MissingMessage }
                 throw
             }
             Start-Sleep -Milliseconds (50 * $attempt)

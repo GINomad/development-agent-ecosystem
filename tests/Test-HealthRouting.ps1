@@ -1,9 +1,16 @@
-param([Parameter(Mandatory)][string] $OutputRoot)
+param([string] $OutputRoot)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $scripts = Join-Path $root 'scripts'
+Import-Module (Join-Path $scripts 'AgentEcosystem.psm1') -Force
+# Keep standalone diagnostics out of the trusted host's source fingerprint and Git index.
+$prefix = [IO.Path]::GetFullPath($root).TrimEnd('\','/') + [IO.Path]::DirectorySeparatorChar
+if (!$OutputRoot -or ([IO.Path]::GetFullPath($OutputRoot).TrimEnd('\','/') + [IO.Path]::DirectorySeparatorChar).StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+    $OutputRoot = Join-Path $root ('.health-validation-' + [guid]::NewGuid().ToString('N'))
+    Write-Verbose "Isolated fixture root: $OutputRoot"
+}
 $config = Get-Content -LiteralPath (Join-Path $root 'config/agents.json') -Raw | ConvertFrom-Json
 $dir = Join-Path $OutputRoot ([guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $dir -Force | Out-Null

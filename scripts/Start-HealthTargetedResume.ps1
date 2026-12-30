@@ -19,7 +19,7 @@ $hostConfig = Get-EcosystemConfig -ConfigPath $ConfigPath -CodexHome $CodexHome
 $stateRoot = Get-EcosystemStateRoot -Config $hostConfig -CodexHome $CodexHome
 $taskRoot = Join-Path $stateRoot "tasks\$TaskId"
 $taskPath = Join-Path $taskRoot 'task.json'
-if (-not (Test-Path -LiteralPath $taskPath -PathType Leaf)) { throw "Task '$TaskId' was not found." }
+$null = Read-TaskStateWithRetry -Path $taskPath -MissingMessage "Task '$TaskId' was not found."
 $launchConfig = & (Join-Path $PSScriptRoot 'Resolve-TaskLaunchConfig.ps1') -TaskId $TaskId -HostConfigPath $ConfigPath -CodexHome $CodexHome
 $ConfigPath = [string]$launchConfig.ConfigPath
 $config = $launchConfig.Config
@@ -53,7 +53,7 @@ if ($targetAgentId -notin $allowedAgentIds) {
 $resumeReason = 'validated repair'
 if ($RetryMissingTerminalStatus) {
     $retryTest = Join-Path $PSScriptRoot 'Test-MissingTerminalRetry.ps1'
-    $currentTask = Get-Content -LiteralPath $taskPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $currentTask = Read-TaskStateWithRetry -Path $taskPath
     if ($resolvedRecoveryEvidencePath -ne $resolvedFailurePath -or
         -not $config.health.enabled -or -not $config.health.automaticRecovery.enabled -or
         -not (& $retryTest -Failure $failure -Task $currentTask -Policy $targetedConfig -TaskRoot $taskRoot -ExecutionRunId $ExecutionRunId -WorkspaceLeaseId $WorkspaceLeaseId)) {
@@ -141,7 +141,7 @@ if ($attemptCount -ge $maximumAttempts) {
     return Write-TargetedResult -Status 'attempt-limit' -Message $message -AttemptCount $attemptCount
 }
 
-$task = Get-Content -LiteralPath $taskPath -Raw -Encoding UTF8 | ConvertFrom-Json
+$task = Read-TaskStateWithRetry -Path $taskPath
 $taskConfigPath = $ConfigPath
 $taskConfig = $config
 if ([string]$task.status -eq 'running' -and $task.PSObject.Properties['workflowProcessId']) {
@@ -198,7 +198,7 @@ $reservation = Invoke-EcosystemFileLock -LockPath "$attemptsPath.lock" -Action {
         if (@($prior | Where-Object { $_.PSObject.Properties['failureId'] -and $_.failureId -eq $failure.failureId }).Count) {
             return 'already-started'
         }
-        $latest = Get-Content -LiteralPath $taskPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $latest = Read-TaskStateWithRetry -Path $taskPath
         if (-not (& $retryTest -Failure $failure -Task $latest -Policy $targetedConfig -TaskRoot $taskRoot -ExecutionRunId $ExecutionRunId -WorkspaceLeaseId $WorkspaceLeaseId)) { return 'superseded' }
     }
     [IO.File]::AppendAllText($attemptsPath, ($attempt | ConvertTo-Json -Compress) + [Environment]::NewLine, (New-Object Text.UTF8Encoding($false)))
@@ -245,7 +245,7 @@ try {
         $leaseRenewed = $true
         & (Join-Path $PSScriptRoot 'Start-DevelopmentWorkflow.ps1') @workflowParameters | Out-Null
     }
-    $finalTask = Get-Content -LiteralPath $taskPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $finalTask = Read-TaskStateWithRetry -Path $taskPath
     $finalAgentStatus = [string]$finalTask.agentStatuses.$targetAgentId.status
     $resumeStatus = if ($finalAgentStatus -eq 'completed') { 'completed' } elseif ($finalAgentStatus -eq 'waiting') { 'waiting' } elseif ($finalAgentStatus -eq 'failed') { 'failed' } else { 'interrupted' }
     $message = "Automatic targeted resume finished for '$targetAgentId' with status '$finalAgentStatus'."

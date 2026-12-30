@@ -8,9 +8,7 @@ function Get-OwnershipPath {
 
 function Read-Ownership {
     param($Path)
-    if (Test-Path -LiteralPath $Path -PathType Leaf) {
-        [IO.File]::ReadAllText($Path) | ConvertFrom-Json -AsHashtable
-    }
+    Read-TaskStateWithRetry -Path $Path -AsHashtable -AllowMissing
 }
 
 function Save-Ownership {

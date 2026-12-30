@@ -187,8 +187,8 @@ if (Test-Path -LiteralPath $tasksRoot -PathType Container) {
     foreach ($directory in $directories) {
         if (-not $directory) { continue }
         $taskPath = Join-Path $directory.FullName 'task.json'
-        if (-not (Test-Path -LiteralPath $taskPath -PathType Leaf)) { continue }
-        try { $task = Get-Content -LiteralPath $taskPath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { continue }
+        try { $task = Read-TaskStateWithRetry -Path $taskPath -AllowMissing } catch { continue }
+        if (!$task) { continue }
         $repositoryIds = @()
         if ($task.PSObject.Properties['repositoryIds']) { $repositoryIds = @($task.repositoryIds | ForEach-Object { [string]$_ } | Where-Object { $_ }) }
         elseif ($task.PSObject.Properties['repositoryId'] -and $task.repositoryId) { $repositoryIds = @([string]$task.repositoryId) }

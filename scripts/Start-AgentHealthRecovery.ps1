@@ -187,7 +187,7 @@ if ($recoverySandboxMode -notin @('workspace-write','danger-full-access')) { thr
 $stateRoot = Get-EcosystemStateRoot -Config $config -CodexHome $CodexHome
 $taskRoot = Join-Path $stateRoot "tasks\$TaskId"
 $taskPath = Join-Path $taskRoot 'task.json'
-if (-not (Test-Path -LiteralPath $taskPath -PathType Leaf)) { throw "Task '$TaskId' was not found." }
+$null = Read-TaskStateWithRetry -Path $taskPath -MissingMessage "Task '$TaskId' was not found."
 
 function Test-HealthRecoveryOwnsCurrentRun {
     param(
@@ -197,7 +197,7 @@ function Test-HealthRecoveryOwnsCurrentRun {
         [Nullable[int]] $ExpectedRevision
     )
 
-    $current = Get-Content -LiteralPath $TaskPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $current = Read-TaskStateWithRetry -Path $TaskPath
     if ($ExpectedRunId -and $ExpectedLeaseId) {
         return ([string]$current.executionRunId -eq $ExpectedRunId -and [string]$current.workspaceLeaseId -eq $ExpectedLeaseId)
     }
@@ -219,7 +219,7 @@ if ([string]$failure.agentId -eq 'pipeline_monitor' -and
     $failure.PSObject.Properties['executionAgentId'] -and $failure.executionAgentId -eq 'pipeline_monitor' -and
     $failure.PSObject.Properties['executionRunId'] -and $failure.executionRunId -and
     $failure.PSObject.Properties['executionAttemptId'] -and $failure.executionAttemptId) {
-    $liveTask = Get-Content -LiteralPath $taskPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $liveTask = Read-TaskStateWithRetry -Path $taskPath
     $ledger = Join-Path $taskRoot 'task-ledger.jsonl'
     if ($liveTask.agentStatuses.pipeline_monitor.status -eq 'completed' -and (Test-Path -LiteralPath $ledger -PathType Leaf)) {
         foreach ($line in [IO.File]::ReadLines($ledger)) {
@@ -340,7 +340,7 @@ if ($reuseExistingRepairedResult) {
 }
 else {
     $preservation = & (Join-Path $PSScriptRoot 'Save-EcosystemRecoveryBaseline.ps1') -Workspace $workspace -TaskId $TaskId -FailureSignature $signature -ArtifactPath $preservationPath -RepairBranchPrefix ([string]$config.health.automaticRecovery.repairBranchPrefix)
-    $attemptTask = Get-Content -LiteralPath $taskPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $attemptTask = Read-TaskStateWithRetry -Path $taskPath
     $attempt = [ordered]@{ type='recovery-started'; attemptId=[guid]::NewGuid().ToString('N'); failureSignature=$signature; executionMode=$executionMode; sandboxMode=$recoverySandboxMode; taskRevision=if($attemptTask.PSObject.Properties['revision']){[int]$attemptTask.revision}else{$null}; executionRunId=$ExecutionRunId; workspaceLeaseId=$WorkspaceLeaseId; timestampUtc=[DateTime]::UtcNow.ToString('o') }
     [IO.File]::AppendAllText($attemptsPath, ($attempt | ConvertTo-Json -Compress) + [Environment]::NewLine, (New-Object Text.UTF8Encoding($false)))
 }
@@ -359,7 +359,7 @@ if (-not (Test-HealthRecoveryOwnsCurrentRun -TaskPath $taskPath -ExpectedRunId $
 
 $contextLimits = $config.runtime.contextLimits
 $maximumBytes = [int]$contextLimits.maxCommandOutputBytes
-$taskSnapshot = Get-Content -LiteralPath $taskPath -Raw -Encoding UTF8 | ConvertFrom-Json
+$taskSnapshot = Read-TaskStateWithRetry -Path $taskPath
 $diagnosticContextPath = Join-Path $taskRoot 'health-diagnostic-context.json'
 $existingDiagnosis = $null
 if ($DiagnosisPath) {
@@ -638,7 +638,7 @@ try {
     }
     elseif (-not $SuppressTargetedResume -and $routedAgentId) {
         $routingPath = Join-Path $taskRoot 'health-repair-routing.json'
-        $taskSnapshot = Get-Content -LiteralPath $taskPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $taskSnapshot = Read-TaskStateWithRetry -Path $taskPath
         $repositoryIds = if ($taskSnapshot.PSObject.Properties['repositoryIds']) { @($taskSnapshot.repositoryIds) } elseif ($taskSnapshot.PSObject.Properties['repositoryId']) { @([string]$taskSnapshot.repositoryId) } else { @() }
         $routeParameters = @{ Mode=[string]$taskSnapshot.mode; TaskSelector=[string]$taskSnapshot.selector; TaskId=$TaskId; RepositoryIds=@($repositoryIds); UserInstruction="Health Check routed this repair to '$routedAgentId'. Read $routingPath and the bounded evidence it references. Fix only the assigned scope, preserve completed agents and artifacts, and stop for user input when authority or facts are missing."; Resume=$true; TargetAgentId=$routedAgentId; ContinueChain=$true; ConfigPath=$ConfigPath; CodexHome=$CodexHome }
         if ($ExecutionRunId -and $WorkspaceLeaseId) {
