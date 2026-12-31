@@ -16,7 +16,7 @@ function Save-Ownership {
     Write-Utf8NoBomAtomic -Path $Path -Content (ConvertTo-Json -InputObject $Record -Depth 40 -Compress)
 }
 
-function Get-CurrentHostFailure {
+function Get-LatestActiveFailure {
     param($TaskRoot, $Task)
     $item = Get-ChildItem -LiteralPath $TaskRoot -File -Filter 'agent-failure-*.json' |
         Sort-Object Name -Descending | Select-Object -First 1
@@ -27,9 +27,17 @@ function Get-CurrentHostFailure {
         $failure.taskId -ne $Task.taskId -or $failure.agentId -in 'health_check','workflow_host' -or
         !$Task.agentStatuses.Contains($failure.agentId) -or $Task.agentStatuses[$failure.agentId].status -ne 'failed' -or
         $failure.disposition -ne 'active' -or $failure.failureSignature -notmatch '^[a-f0-9]{64}$') { return }
+    @{Path=$item.FullName; Failure=$failure}
+}
+
+function Get-CurrentHostFailure {
+    param($TaskRoot, $Task)
+    $current = Get-LatestActiveFailure $TaskRoot $Task
+    if (!$current) { return }
+    $failure = $current.Failure
     if ($failure['executionRunId'] -and $Task['executionRunId'] -and $failure.executionRunId -ne $Task.executionRunId) { return }
     if ($failure['executionAttemptId'] -and $Task['workflowAttemptId'] -and $failure.executionAttemptId -ne $Task.workflowAttemptId) { return }
-    @{Path=$item.FullName; Failure=$failure}
+    $current
 }
 
 function Invoke-StartupRecovery {

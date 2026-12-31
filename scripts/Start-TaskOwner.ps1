@@ -136,6 +136,11 @@ while ($true) {
                 $verification = Invoke-OwnerValidation $taskRoot $path $context
                 $task = Read-Ownership $native
             }
+            if ($job.action -eq 'resume' -and $agentId -eq 'orchestrator' -and $task.agentStatuses.orchestrator.status -eq 'failed') {
+                if (Resolve-RemoteCheckFailure $taskRoot $task $owner $context $launch.Config) {
+                    $task = Read-Ownership $native
+                }
+            }
             if ($job.action -in 'health','revalidate' -or ($job.action -eq 'resume' -and $task.agentStatuses[$agentId].status -eq 'failed')) {
                 $message = 'A failed role requires a validated Health Check repair.'
                 $next = 'Verify the latest failure and the host validation receipt before resuming'
@@ -179,7 +184,10 @@ while ($true) {
         $failure = $_.Exception.Message
         $location = [IO.Path]::GetFileName($_.InvocationInfo.ScriptName)
         $next = "$next. $location line $($_.InvocationInfo.ScriptLineNumber) ($($_.Exception.GetType().Name))"
-        if ($failure -in 'Integration required.','Fresh review required.' -and !$job['retried']) {
+        if ($_.Exception.Data['deliveryRemoteUnavailable']) {
+            $message = $failure
+            $next = 'Check access to the configured remote branch, then resume to repeat the check'
+        } elseif ($failure -in 'Integration required.','Fresh review required.' -and !$job['retried']) {
             $route = Get-Content -LiteralPath (Join-Path $taskRoot $settings.workflow.orchestration.routingArtifact) -Tail 1 | ConvertFrom-Json
             if ($settings.workflow.orchestration.executionModes.($route.executionMode).codeChangesAllowed) {
                 $retry=@{action='integrate';key=$job.key;target='developer';generation=$job.generation;retried=$true}

@@ -1,12 +1,19 @@
 # Only the workflow host assembles deliverables. No commands come from a chat.
 function Invoke-DeliveryGit {
     param($Directory, [string[]]$Arguments)
+    $PSNativeCommandUseErrorActionPreference = $false
     $output = @(& git -C $Directory @Arguments 2>&1)
+    if ($LASTEXITCODE -and $Arguments[0] -eq 'ls-remote') {
+        # Raw Git diagnostics may contain credentials or private URLs.
+        $failure = [InvalidOperationException]::new("Delivery check failed at git ls-remote (exit $LASTEXITCODE).")
+        $failure.Data['deliveryRemoteUnavailable'] = $true
+        throw $failure
+    }
     if ($LASTEXITCODE) { throw "Delivery check failed at git $($Arguments[0])." }
     $output
 }
 
-function Get-DeliveryPins {
+function Get-DeliveryBases {
     param($Context, $Settings)
     $baseRoot = Resolve-EcosystemPath -Value $Settings.workflow.workspaceScheduling.workspaceRoot -Config $Settings -CodexHome $Context.CodexHome
     $baseRoot = [IO.Path]::GetFullPath($baseRoot)
@@ -25,13 +32,71 @@ function Get-DeliveryPins {
         $remote = Invoke-DeliveryGit $directory @('ls-remote','--exit-code','--refs','origin',$ref)
         $base,$name = $remote -split "\s+"
         if ($name -cne $ref -or $base -notmatch '^(?:[a-f0-9]{40}|[a-f0-9]{64})$') { throw 'Missing base branch.' }
+        @{repository=$repo.id; directory=$directory; base=$base}
+    }
+}
+
+function Get-DeliveryPins {
+    param($Context, $Settings)
+    foreach ($resolved in Get-DeliveryBases $Context $Settings) {
+        $directory = $resolved.directory
+        $base = $resolved.base
         if (Invoke-DeliveryGit $directory @('status','--porcelain','--untracked-files=normal')) { throw 'Uncommitted workspace changes.' }
         $head = Invoke-DeliveryGit $directory @('rev-parse','HEAD')
         $tree = Invoke-DeliveryGit $directory @('rev-parse','HEAD^{tree}')
         & git -C $directory merge-base --is-ancestor $base $head 2>$null
         if ($LASTEXITCODE) { throw 'Integration required.' }
-        [ordered]@{repository=$repo.id;base=$base;head=$head;tree=$tree}
+        [ordered]@{repository=$resolved.repository;base=$base;head=$head;tree=$tree}
     }
+}
+
+function Resolve-RemoteCheckFailure {
+    param($Folder, $Document, $Owner, $Context, $Settings)
+    # Earlier hosts blamed a completed coordinator for a nested preflight.
+    # A subsequent diagnostic has its own run ID. Bind to the actual failure
+    # event on this revision, never to a message from the operator or a role.
+    $reason = 'Delivery check failed at git ls-remote.'
+    if ($Document.status -notin 'failed','interrupted' -or $Document['workflowProcessId'] -or
+        $Document.agentStatuses.orchestrator.status -ne 'failed' -or
+        $Document.agentStatuses.orchestrator.message -cne $reason -or
+        $Document.agentStatuses.health_check.status -ne 'completed' -or
+        ($Document.agentStatuses.Keys | Where-Object {
+            $_ -ne 'orchestrator' -and $Document.agentStatuses[$_].status -in 'running','failed','waiting'
+        })) { return $false }
+    $current = Get-LatestActiveFailure $Folder $Document
+    if (!$current) { return $false }
+    $failure = $current.Failure
+    if ($failure.agentId -ne 'orchestrator' -or $failure['executionAgentId'] -ne 'orchestrator' -or
+        $failure['summary'] -cne $reason -or !$failure['executionRunId'] -or !$failure['executionAttemptId']) { return $false }
+    try { $detail = $failure.diagnostic | ConvertFrom-Json -AsHashtable -ErrorAction Stop } catch { return $false }
+    if (!$detail -or [IO.Path]::GetFileName($detail['scriptName']) -ne 'VerifiedDelivery.ps1' -or
+        $detail['scriptStackTrace'] -notmatch 'Invoke-DeliveryGit\b' -or $detail['scriptStackTrace'] -notmatch 'Get-DeliveryPins\b' -or
+        $detail['scriptStackTrace'] -notmatch 'Continue-AgentChain\.ps1\b') { return $false }
+    $last = Read-ControlLedger $Folder | Where-Object {
+        $_.type -in 'task-reopened','agent-failure' -or ($_.type -eq 'agent-result' -and $_.actor -ne 'health_check')
+    } | Select-Object -Last 1
+    if (!$last -or $last.type -ne 'agent-failure' -or $last.actor -ne 'orchestrator' -or
+        $last.taskId -cne $Document.taskId -or $last.artifact -cne $current.Path -or
+        "execution-run:$($failure.executionRunId)" -notin $last.evidence -or
+        "execution-attempt:$($failure.executionAttemptId)" -notin $last.evidence) { return $false }
+
+    $snapshot = Get-Content -LiteralPath (Join-Path $Folder 'task.json') -Raw | ConvertFrom-Json
+    if ($snapshot.updatedAtUtc -ne $Document.updatedAtUtc -or $snapshot.revision -ne $Document.revision -or
+        (Get-OrchestrationView $Folder $Owner '').questions.Count) { return $false }
+    $bases = @(Get-DeliveryBases $Context $Settings)
+    if (!$bases.Count -or (Compare-Object @($Document.repositoryIds) @($bases.repository) -CaseSensitive)) {
+        throw 'Untrusted workspace.'
+    }
+    $latest = Get-LatestActiveFailure $Folder $Document
+    if (!$latest -or $latest.Path -cne $current.Path -or (Get-OrchestrationView $Folder $Owner '').questions.Count) {
+        throw 'Delivery checkpoint changed.'
+    }
+    $message = 'Remote branch check passed. Resume coordination and repeat all remaining delivery checks.'
+    $updated = & (Join-Path $PSScriptRoot 'Set-AgentTaskStatus.ps1') @Context -AgentId orchestrator -AgentStatus pending `
+        -ExpectedTaskState $snapshot -Stage delivery_remote_restored -Message $message
+    if ($updated.Status -eq 'task-changed') { throw 'Delivery checkpoint changed.' }
+    Write-ControlEvent $Context dispatch $message 'Check pending roles and current review evidence' orchestrator
+    return $true
 }
 
 function Get-DeliveryFingerprint {

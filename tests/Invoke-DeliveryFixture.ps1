@@ -88,3 +88,43 @@ $null=& $Control @Inputs -Request $result
 $zip=$final.artifacts | Where-Object { $_.uri.EndsWith('/delivery.zip') }
 [IO.File]::AppendAllText(([uri]$zip.uri).LocalPath,'tampered')
 Assert-TestDenied { & $Control @Inputs -Request $result }
+
+# Simulate a previous host which attributed a nested remote probe to the
+# coordinator. Only a real read of the configured ref can clear that failure.
+$owner = Read-Ownership (Get-OwnershipPath $Config.runtime.stateRoot plain)
+$summary = 'Delivery check failed at git ls-remote.'
+$diag = @{scriptName='VerifiedDelivery.ps1';scriptStackTrace='Invoke-DeliveryGit, Get-DeliveryPins, Continue-AgentChain.ps1'}
+$attempt = [guid]::NewGuid().ToString('N')
+$record = & "$Root/scripts/Write-AgentFailure.ps1" @context -AgentId orchestrator -Stage failed -Summary $summary `
+    -ExecutionRunId $runId -ExecutionAttemptId $attempt -Diagnostic ($diag | ConvertTo-Json -Compress)
+& "$Root/scripts/Set-AgentTaskStatus.ps1" @context -AgentId health_check -AgentStatus completed -Status interrupted -Stage targeted_agent_completed | Out-Null
+$doc = Read-Ownership (Join-Path $dir 'task.json')
+$original = Read-Ownership $record.FailurePath
+$invalid = Read-Ownership $record.FailurePath
+$invalid.executionAttemptId = [guid]::NewGuid().ToString('N')
+Save-Ownership $record.FailurePath $invalid
+if (Resolve-RemoteCheckFailure $dir $doc $owner $context $Config) { throw 'Mismatched attempt enabled resume.' }
+$invalid.executionAttemptId = $attempt
+$invalid.diagnostic = '{}'
+Save-Ownership $record.FailurePath $invalid
+if (Resolve-RemoteCheckFailure $dir $doc $owner $context $Config) { throw 'Missing stack enabled resume.' }
+Save-Ownership $record.FailurePath $original
+git -C $source branch -m unavailable
+try {
+    try {
+        $null = Resolve-RemoteCheckFailure $dir $doc $owner $context $Config
+        throw 'Missing remote ref did not block recovery.'
+    } catch {
+        if (!$_.Exception.Data['deliveryRemoteUnavailable'] -or
+            $_.Exception.Message -cne 'Delivery check failed at git ls-remote (exit 2).') { throw }
+    }
+    if ((Read-Ownership (Join-Path $dir 'task.json')).agentStatuses.orchestrator.status -ne 'failed') {
+        throw 'Failed remote probe changed coordinator state.'
+    }
+} finally { git -C $source branch -m main }
+if (!(Resolve-RemoteCheckFailure $dir $doc $owner $context $Config)) { throw 'Confirmed remote was not recovered.' }
+$after = Read-Ownership (Join-Path $dir 'task.json')
+if ($after.agentStatuses.orchestrator.status -ne 'pending' -or $after.agentStatuses.reviewer.status -ne 'completed' -or
+    (Resolve-RemoteCheckFailure $dir $after $owner $context $Config)) { throw 'Recovery replayed or lost completed work.' }
+Assert-DeliveryProof $dir 1 @(Get-DeliveryPins $context $Config)
+Assert-TestDenied { Assert-DeliveryProof $dir 2 $pins }

@@ -1024,6 +1024,16 @@ try {
 }
 catch {
     $workflowHostError = $_
+    # A delivery probe can fail in a nested continuation, after the calling
+    # role already finished. Let the owner repeat the probe on explicit resume.
+    if ($managedOwner -and $workflowHostError.Exception.Data['deliveryRemoteUnavailable']) {
+        if ($ownsWorkspaceLease) {
+            & $statusScript @controlContext -Status interrupted -Stage delivery_remote_unavailable -ClearProcessId `
+                -ExpectedExecutionRunId $heartbeatRunId -ExpectedWorkspaceLeaseId $heartbeatLeaseId `
+                -Message $workflowHostError.Exception.Message | Out-Null
+        }
+        throw
+    }
     if ($managedOwner -and $workflowHostError.Exception.Message -in 'Integration required.','Fresh review required.') { throw $workflowHostError }
     $workflowHostErrorPath = $null
     $workflowHostErrorEvidence = $null

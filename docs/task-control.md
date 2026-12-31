@@ -57,6 +57,8 @@ Replace fictional IDs with local scope only at runtime. Keep materials, old resu
 
 After acceptance, the conversation only discusses, relays, syncs and presents confirmed results. Forward omissions and requests for archives, screenshots, reports or further checks. Do not clone, inspect, test, edit, review, prepare files, publish or close the task in parallel. If a capability is missing, surface the recorded blocker and owner action.
 
+When a delivery check cannot read the remote branch, restore connectivity or access and use `resume`. A failed probe reports the Git exit code without logging raw diagnostics. On tasks where an earlier host attributed a nested probe failure to the coordinator, the owner verifies the latest failure and completed diagnosis, then reads every configured base ref again before resuming coordination. The normal integration, review and delivery checks still apply. A failed probe never authorizes a push.
+
 ## Responsibility and evidence
 
 | Stage | Owner and completion evidence |
