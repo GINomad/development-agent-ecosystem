@@ -77,6 +77,22 @@ if ($TaskId -eq 'wait' -and !(Test-Path (Join-Path $dir 'asked'))) {
     & "$PSScriptRoot/Open-AgentQuestion.ps1" @ctx @params | Out-Null
     return
 }
+if ($TaskId -in 'hold-work','hold-input' -and !(Test-Path (Join-Path $dir 'release'))) {
+    $deadline=[datetime]::UtcNow.AddSeconds(90)
+    while (!(Test-Path (Join-Path $dir 'release'))) {
+        if ([datetime]::UtcNow -gt $deadline) { throw 'Checkpoint was not released.' }
+        Start-Sleep -Milliseconds 100
+    }
+    return
+}
+if ($TaskId -eq 'hold-input') {
+    $incoming=& "$PSScriptRoot/Get-AgentCommentBatch.ps1" @ctx -AgentId orchestrator
+    if ($incoming.count -ne 1 -or $incoming.comments[0].text -ne 'Include a summary') { throw 'Saved input was lost.' }
+    & "$PSScriptRoot/Set-WorkflowInputRoute.ps1" @ctx -SourceEventId $incoming.comments[0].eventId -ExecutionMode research-only -TargetAgentIds requirements_analyst -Rationale 'Text only' | Out-Null
+    & "$PSScriptRoot/Publish-AgentOutcome.ps1" @ctx -AgentId orchestrator -Summary 'Summary requested' | Out-Null
+    $batch=& "$PSScriptRoot/Get-AgentCommentBatch.ps1" @ctx -AgentId requirements_analyst
+    & "$PSScriptRoot/Acknowledge-AgentCommentBatch.ps1" @ctx -AgentId requirements_analyst -EventIds $batch.eventIds | Out-Null
+}
 if ($TaskId -eq 'slow') { Start-Sleep -Seconds 2 }
 if ($TaskId -eq 'wait' -and $TargetAgentId -eq 'requirements_analyst') {
     $answers=& "$PSScriptRoot/Get-AgentCommentBatch.ps1" @ctx -AgentId requirements_analyst
@@ -271,6 +287,33 @@ if ((@(Get-Content $calls) -join ',') -ne 'orchestrator,health_check,validation,
 }
 $check.requestId='duplicate-check'
 Assert-TestDenied { Send-TestCommand $check }
+# Resume a stopped owner with and without a followup waiting at the role boundary.
+foreach ($id in 'hold-work','hold-input') {
+    $null=Send-TestCommand (New-TestJob $id)
+    $folder=Join-Path $config.runtime.stateRoot "tasks/$id"
+    $callsFile=Join-Path $folder 'calls'
+    $deadline=[datetime]::UtcNow.AddSeconds(60)
+    while (!(Test-Path $callsFile)) {
+        if ([datetime]::UtcNow -gt $deadline) { throw 'Role did not reach checkpoint.' }
+        Start-Sleep -Milliseconds 100
+    }
+    if ($id -eq 'hold-input') {
+        $null=Send-TestCommand @{taskId=$id;action='followup';version=1;requestId="input-$id";text='Include a summary'}
+    }
+    $null=Send-TestCommand @{taskId=$id;action='pause';version=1;requestId="pause-$id"}
+    New-Item -ItemType File -Path (Join-Path $folder 'release') | Out-Null
+    $saved=Wait-TestTask $id paused
+    $resume=@{taskId=$id;action='resume';version=$saved.version;requestId="resume-$id"}
+    $receipt=Send-TestCommand $resume
+    $replay=Send-TestCommand $resume
+    if ($receipt.status -ne 'queued' -or $receipt.version -ne ($saved.version+1) -or $replay.version -ne $receipt.version) {
+        throw 'Resume must queue the saved work once and return the same receipt on replay.'
+    }
+    $finished=Wait-TestTask $id completed
+    if ($finished.owner -ne 'ecosystem' -or (@(Get-Content $callsFile) -join ',') -ne 'orchestrator,orchestrator') {
+        throw 'Resume lost the original owner or dispatched duplicate work.'
+    }
+}
 $null=Send-TestCommand (New-TestJob slow)
 $null=Send-TestCommand @{taskId='slow';action='pause';version=1;requestId='pause-slow'}
 $paused=Wait-TestTask slow paused

@@ -209,7 +209,10 @@ function Invoke-OperatorCommand {
                     $record.pending = @($record.active) + @($record.pending)
                     $record.active = $null
                 }
-                if ($record.status -eq 'paused') { $record.version++ }
+                if ($record.status -eq 'paused') {
+                    $record.status = 'queued'
+                    $record.version++
+                }
                 $enqueue = !$record.pending.Count
             } elseif ($operation -eq 'package') {
                 if (!$command['formats'] -or @($command['formats'] | Where-Object { $_ -notin 'zip','patch','replit' }).Count) { throw 'Invalid delivery format.' }
