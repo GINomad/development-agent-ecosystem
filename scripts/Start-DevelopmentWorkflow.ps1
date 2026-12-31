@@ -1011,9 +1011,11 @@ try {
             $continuationStartedAtUtc=[DateTime]::UtcNow
             try {
                 $continuationInProgress = $true
-                & (Join-Path $PSScriptRoot 'Invoke-OrchestratorContinuation.ps1') -TaskId $TaskId -CompletedAgentId $executedAgentId -ExecutionRunId ([string]$workspaceLease.RunId) -WorkspaceLeaseId ([string]$workspaceLease.LeaseId) -ElevatedApproved:$ElevatedApproved -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
+                $continuationResult = & (Join-Path $PSScriptRoot 'Invoke-OrchestratorContinuation.ps1') -TaskId $TaskId -CompletedAgentId $executedAgentId -ExecutionRunId ([string]$workspaceLease.RunId) -WorkspaceLeaseId ([string]$workspaceLease.LeaseId) -ElevatedApproved:$ElevatedApproved -ConfigPath $ConfigPath -CodexHome $CodexHome
                 $continuationInProgress = $false
-                & (Join-Path $PSScriptRoot 'Write-WorkflowContinuationMetric.ps1') -TaskRoot $task.TaskRoot -TaskId $TaskId -AttemptId $roleAttemptId -RunId ([string]$workspaceLease.RunId) -AgentId $executedAgentId -Status succeeded -DurationMs ([int]([DateTime]::UtcNow-$continuationStartedAtUtc).TotalMilliseconds) | Out-Null
+                $continuationStatus = if ($continuationResult.Status -eq 'failed') { 'failed' } else { 'succeeded' }
+                & (Join-Path $PSScriptRoot 'Write-WorkflowContinuationMetric.ps1') -TaskRoot $task.TaskRoot -TaskId $TaskId -AttemptId $roleAttemptId -RunId ([string]$workspaceLease.RunId) -AgentId $executedAgentId -Status $continuationStatus -DurationMs ([int]([DateTime]::UtcNow-$continuationStartedAtUtc).TotalMilliseconds) | Out-Null
+                if ($managedOwner -and $continuationResult.Status -eq 'failed') { return $continuationResult }
             }
             catch {
                 & (Join-Path $PSScriptRoot 'Write-WorkflowContinuationMetric.ps1') -TaskRoot $task.TaskRoot -TaskId $TaskId -AttemptId $roleAttemptId -RunId ([string]$workspaceLease.RunId) -AgentId $executedAgentId -Status failed -DurationMs ([int]([DateTime]::UtcNow-$continuationStartedAtUtc).TotalMilliseconds) -ErrorClass $_.Exception.GetType().FullName | Out-Null

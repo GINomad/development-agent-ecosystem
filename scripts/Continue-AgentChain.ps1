@@ -230,14 +230,21 @@ function Get-NextPolicyAgent {
 }
 
 function Get-PendingCommentOwner {
-    param([Parameter(Mandatory)][string] $ExcludeAgentId)
+    param([Parameter(Mandatory)][string] $ExcludeAgentId, [switch] $IncludeOutOfSequence)
 
+    $pendingOwners = @()
     foreach ($candidate in @($config.workflow.orchestration.dispatchPriority)) {
         $candidateId = [string]$candidate
         if ($candidateId -in @($ExcludeAgentId, 'orchestrator')) { continue }
+        if (-not $IncludeOutOfSequence -and $candidateId -notin $agentSequence) { continue }
         $pendingInput = & (Join-Path $PSScriptRoot 'Get-AgentCommentBatch.ps1') -TaskId $TaskId -AgentId $candidateId -ConfigPath $ConfigPath -CodexHome $CodexHome
-        if ([int]$pendingInput.count -gt 0) { return $candidateId }
+        if ([int]$pendingInput.count -gt 0) { $pendingOwners += $candidateId }
     }
+    # Keep out-of-mode work as an Orchestrator handoff, but order delivery
+    # roles by their persisted dependencies, including completed roles with new input.
+    if ($IncludeOutOfSequence -and $pendingOwners.Count -and $pendingOwners[0] -notin $agentSequence) { return $pendingOwners[0] }
+    foreach ($candidate in $agentSequence) { if ([string]$candidate -in $pendingOwners) { return [string]$candidate } }
+    if ($IncludeOutOfSequence -and $pendingOwners.Count) { return $pendingOwners[0] }
     return $null
 }
 
@@ -311,11 +318,7 @@ for ($step = 1; $step -le [int]$chainConfig.maxChainSteps; $step++) {
                 $nextAgentId = 'health_check'
                 break
             }
-            foreach ($candidate in @($config.workflow.orchestration.dispatchPriority)) {
-                if ([string]$candidate -notin $agentSequence) { continue }
-                $pendingInput = & (Join-Path $PSScriptRoot 'Get-AgentCommentBatch.ps1') -TaskId $TaskId -AgentId ([string]$candidate) -ConfigPath $ConfigPath -CodexHome $CodexHome
-                if ([int]$pendingInput.count -gt 0) { $nextAgentId = [string]$candidate; break }
-            }
+            $nextAgentId = Get-PendingCommentOwner -ExcludeAgentId 'health_check'
             if (-not $nextAgentId -and [bool]$executionPolicy.ContinueAutomatically -and [string]$task.status -notin @($chainConfig.stopStatuses)) {
                 foreach ($candidate in $agentSequence) {
                     if ([string]$candidate -in @('orchestrator','health_check')) { continue }
@@ -460,7 +463,7 @@ for ($step = 1; $step -le [int]$chainConfig.maxChainSteps; $step++) {
                 $nextAgentId = 'orchestrator'
                 break
             }
-            $pendingCommentOwner = Get-PendingCommentOwner -ExcludeAgentId 'health_check'
+            $pendingCommentOwner = Get-PendingCommentOwner -ExcludeAgentId 'health_check' -IncludeOutOfSequence
             if ($pendingCommentOwner) {
                 # An explicit manual closure is an already-authorized terminal
                 # knowledge-only transition. Other out-of-mode input still
@@ -501,6 +504,7 @@ for ($step = 1; $step -le [int]$chainConfig.maxChainSteps; $step++) {
         return [pscustomobject]@{
             Status = 'failed'
             Reason = "Target agent '$nextAgentId' is already failed and has handed evidence to Health Check."
+            NextAgentId = $nextAgentId
             StartedAgents = @($started)
         }
     }

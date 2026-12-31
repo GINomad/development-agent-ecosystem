@@ -97,6 +97,7 @@ while ($true) {
     $agentId = $job.target
     $message = "Unable to run $agentId. Existing work retained."
     $next = 'Check configured access, agent availability and diagnostics, then resume'
+    $continuationFailure = @()
     try {
         $launch = & (Join-Path $PSScriptRoot 'Resolve-TaskLaunchConfig.ps1') -TaskId $TaskId -HostConfigPath $ConfigPath -CodexHome $CodexHome
         $task = Read-Ownership $native
@@ -159,7 +160,8 @@ while ($true) {
                 & (Join-Path $PSScriptRoot 'Start-HealthTargetedResume.ps1') @context @proof | Out-Null
             } else {
                 Write-ControlEvent $context dispatch "Assigning $agentId" 'Inspect outcome and outstanding gates' $agentId
-                & (Join-Path $PSScriptRoot 'Start-DevelopmentWorkflow.ps1') @run | Out-Null
+                $workflowOutput = @(& (Join-Path $PSScriptRoot 'Start-DevelopmentWorkflow.ps1') @run)
+                $continuationFailure = @($workflowOutput | Where-Object { $_.PSObject.Properties['NextAgentId'] -and $_.PSObject.Properties['Reason'] -and $_.Status -eq 'failed' } | Select-Object -Last 1)
             }
         }
         $task = Read-Ownership $native
@@ -177,8 +179,13 @@ while ($true) {
             $files = @(Get-OwnerResult $owner $task $launch.Config)
             $status='completed'; $message='All selected stages and delivery checks passed'; $next='Return verified results'
         } else {
-            $message="Workflow stopped at $($task.currentStage)"
-            $next='Resolve the recorded gate before continuing'
+            if ($continuationFailure.Count) {
+                $message = [string]$continuationFailure[0].Reason
+                $next = "Resolve the failed gate for $([string]$continuationFailure[0].NextAgentId) before continuing"
+            } else {
+                $message="Workflow stopped at $($task.currentStage)"
+                $next='Resolve the recorded gate before continuing'
+            }
         }
     } catch {
         $failure = $_.Exception.Message
