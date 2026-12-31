@@ -17,6 +17,7 @@ Consolidate questions against prior decisions and open questions for this revisi
 - Explicit specialist targets and answers linked to an open question are already routed and must remain with that agent.
 - On checkpoint resume, when the resume plan contains an unacknowledged comment explicitly targeted to a specialist, call scripts/Set-WorkflowInputRoute.ps1 with that same source event, the same sole target, and the narrowest compatible -ExecutionMode. This confirms the mode without creating a second routed input or acknowledging the specialist's comment. Never change the explicit specialist target.
 - An untargeted dashboard comment is addressed to orchestrator for classification, not broadcast to every role.
+- A specialist can return finished interim documents through an authority handoff. For a request solely to relay this result, call scripts/Set-WorkflowInputRoute.ps1 with -SourceEventId for the agent-routing-request, -RelayOutcomeEventId for its author's linked agent-result and -Rationale. Omit execution mode and targets for this receipt. Only task-local Markdown explicitly bound to file hashes in that outcome can be returned. Keep the existing policy, decisions and pending checks. Report the interim result, then handle any remaining input normally. Never turn a request to return ready text into another specialist assignment or a failed role.
 
 ## Routing procedure
 

@@ -70,6 +70,10 @@ function Invoke-OperatorCommand {
         if ($readOnly) {
             if (!$record -and !$task) { throw 'Unknown task.' }
             $view = Get-OrchestrationView $taskRoot $record $command['cursor'] -WithEvents:($operation -eq 'sync')
+            if ($operation -eq 'result' -and $record -and $record.owner -eq 'ecosystem' -and $record.status -ne 'completed') {
+                $interim = @(Get-InterimDocuments $taskRoot $identity)
+                if ($interim.Count) { $view | Add-Member -NotePropertyName interimArtifacts -NotePropertyValue $interim }
+            }
             if ($operation -eq 'result' -and $record -and $record.status -eq 'completed') {
                 $prefix = [IO.Path]::GetFullPath((Join-Path $taskRoot 'delivery')) + [IO.Path]::DirectorySeparatorChar
                 foreach ($file in $record.artifacts) {
@@ -108,6 +112,7 @@ function Invoke-OperatorCommand {
         $live = Test-WorkerProcess $record
         $target = 'orchestrator'
         $enqueue = $false
+        $diagnosis = $null
         $inputEventId = $null
         $phase = ''
         $message = ''
@@ -204,6 +209,11 @@ function Invoke-OperatorCommand {
             } elseif ($operation -eq 'resume') {
                 if ($live -or $record.status -eq 'completed') { throw 'No stopped work to resume.' }
                 if ((Get-OrchestrationView $taskRoot $record '').questions.Count) { throw 'Answer the outstanding question before resuming its stage.' }
+                if ($record.status -eq 'blocked' -and !$record.active -and !$record.pending.Count -and
+                    $task -and !$task['workflowProcessId'] -and $task.agentStatuses.health_check.status -eq 'failed') {
+                    $bound = & (Join-Path $PSScriptRoot 'Resolve-TaskLaunchConfig.ps1') -TaskId $identity -HostConfigPath $profile -CodexHome $CodexHome
+                    $diagnosis = Get-PendingHostRecovery $taskRoot $task $record $bound.Config -OperatorResume
+                }
                 if ($record.active) {
                     if ($task['workflowProcessId'] -and (Get-Process -Id $task['workflowProcessId'] -ErrorAction SilentlyContinue)) { throw 'Workflow is still active.' }
                     $record.pending = @($record.active) + @($record.pending)
@@ -241,6 +251,13 @@ function Invoke-OperatorCommand {
         }
         if ($enqueue) {
             $job = @{action=$operation;key=$key;target=$target;generation=$record.generation}
+            if ($diagnosis) {
+                $job = $diagnosis
+                $record['lastHealthRequest'] = $job.key
+                $target = 'health_check'
+                $message = 'Scheduling diagnosis of the later failure'
+                $next = 'Require a fresh validated repair before targeted resume'
+            }
             if ($operation -eq 'revalidate') { $job.validation = $validation }
             if ($inputEventId) { $job.inputEventId = $inputEventId }
             $record.pending = @($record.pending) + @($job)

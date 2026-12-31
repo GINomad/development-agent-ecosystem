@@ -3,6 +3,7 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9._-]+$')][string] $TaskId,
     [Parameter(Mandatory)][ValidatePattern('^[a-fA-F0-9]{32}$')][string] $SourceEventId,
     [string[]] $TargetAgentIds = @(),
+    [ValidatePattern('^[a-fA-F0-9]{32}$')][string] $RelayOutcomeEventId,
     [Parameter(Mandatory)][ValidateLength(1,2000)][string] $Rationale,
     [ValidateSet('high','medium','low')][string] $Confidence = 'medium',
     [ValidateSet('task-intake','workflow-comment')][string] $InputKind = 'workflow-comment',
@@ -19,6 +20,33 @@ $config = Get-EcosystemConfig -ConfigPath $ConfigPath -CodexHome $CodexHome
 $policy = $config.workflow.orchestration
 if (-not [bool]$policy.enabled) { throw 'Workflow orchestration is disabled.' }
 $orchestratorId = [string]$policy.agentId
+if ($RelayOutcomeEventId) {
+    if ($InputKind -ne 'workflow-comment' -or $TargetAgentIds.Count -or $RequiresUserInput -or
+        $PSBoundParameters.ContainsKey('ExecutionMode')) { throw 'Relay cannot select an execution policy, ask a question or dispatch work.' }
+    . (Join-Path $PSScriptRoot 'TaskOwnership.ps1')
+    $folder = Join-Path (Get-EcosystemStateRoot -Config $config -CodexHome $CodexHome) "tasks/$TaskId"
+    $context = @{TaskId=$TaskId;ConfigPath=$ConfigPath;CodexHome=$CodexHome}
+    return Invoke-EcosystemFileLock -LockPath (Join-Path $folder 'interim-relay.lock') -Action {
+        $ledger = Join-Path $folder 'task-ledger.jsonl'
+        $lines = Invoke-EcosystemFileLock -LockPath "$ledger.append.lock" -Action { [IO.File]::ReadAllLines($ledger) }
+        $history = @($lines | Where-Object { $_ } | ForEach-Object { $_ | ConvertFrom-Json })
+        $receipt = Get-InterimRelayEvidence $folder $TaskId $history $SourceEventId $RelayOutcomeEventId
+        $decision = $receipt.decision
+        $status = 'already-relayed'
+        if (!$decision) {
+            $routingId = [guid]::NewGuid().ToString('N')
+            $evidence = @($SourceEventId,"routing:$routingId","interim-outcome:$RelayOutcomeEventId")
+            $decision = & (Join-Path $PSScriptRoot 'Add-TaskEvent.ps1') @context -Actor $orchestratorId -Type routing-decision -Summary $Rationale.Trim() -Evidence $evidence
+            $status = 'relayed'
+        }
+        # A retry after an interrupted acknowledgement reuses the durable decision.
+        if (!$receipt.acknowledged) {
+            & (Join-Path $PSScriptRoot 'Acknowledge-AgentCommentBatch.ps1') @context -AgentId $orchestratorId -EventIds @($SourceEventId) | Out-Null
+            & (Join-Path $PSScriptRoot 'Add-TaskEvent.ps1') @context -Actor $orchestratorId -Type workflow-status -Summary 'Interim documents available through result' -Evidence @('phase:checking','next:Continue outstanding checks and preserve delivery gates') | Out-Null
+        }
+        [pscustomobject]@{Status=$status;TaskId=$TaskId;DecisionEventId=$decision.eventId;InterimArtifacts=$receipt.files}
+    }
+}
 $executionModeProperty = $policy.executionModes.PSObject.Properties[$ExecutionMode]
 if (-not $executionModeProperty) { throw "Execution mode '$ExecutionMode' is not configured." }
 $executionModeDefinition = $executionModeProperty.Value

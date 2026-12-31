@@ -748,6 +748,10 @@ $routingRoot = Join-Path $OutputRoot 'workflow-routing'
 & (Join-Path $root 'tests/Test-OwnershipContention.ps1') -OutputRoot $OutputRoot | Out-Null
 Add-Check -Name 'ownership-contention' -Detail 'Optional state stays optional, locked state retries and corrupt state fails closed.'
 & (Join-Path $root 'tests/Test-HealthRouting.ps1') -OutputRoot (Join-Path $OutputRoot 'health-routing') | Out-Null
+if ($PSVersionTable.PSVersion.Major -ge 7) {
+    & (Join-Path $root 'tests/Test-InterimRelay.ps1') -OutputRoot (Join-Path $OutputRoot 'interim-relay') | Out-Null
+    Add-Check -Name 'interim-document-relay' -Detail 'Linked handoff, idempotent acknowledgement, document integrity and delivery isolation'
+}
 & (Join-Path $root 'tests/Test-StartupRecovery.ps1') -OutputRoot $OutputRoot | Out-Null
 Add-Check -Name 'startup-recovery' -Detail 'Pre-dispatch failures trigger one host-only repair without changing product roles.'
 Add-Check -Name 'isolated-health-routing' -Detail 'Maintenance preserves product routes and statuses, rejects product targets and dispatches once.'

@@ -95,20 +95,37 @@ function Get-OwnerHealthRetry {
 }
 
 function Get-PendingHostRecovery {
-    param($TaskRoot, $Task, $Owner, $Config)
+    param($TaskRoot, $Task, $Owner, $Config, [switch]$OperatorResume)
     if ($Owner.owner -ne 'ecosystem' -or $Owner.status -ne 'blocked' -or $Owner.active -or
         $Owner.pending.Count -or (Test-WorkerProcess $Owner) -or !$Config.health.enabled -or
         !$Config.health.automaticRecovery.enabled -or $Task.status -in 'completed','running','queued','held','waiting_for_input','review_pending' -or
-        $Task.agentStatuses.health_check.status -in 'running','failed','waiting') { return }
+        $Task.agentStatuses.health_check.status -in 'running','waiting') { return }
     $current = Get-CurrentHostFailure $TaskRoot $Task
     if (!$current -or $current.Failure.agentId -notin $Config.health.automaticRecovery.targetedResume.allowedAgentIds) { return }
     $key = 'health-' + $current.Failure.failureSignature
     if ($Owner['lastHealthRequest'] -eq $key) { return }
     $attempts = Join-Path $TaskRoot 'health-recovery-attempts.jsonl'
+    $previous = $last = $null
     if (Test-Path -LiteralPath $attempts) {
         foreach ($line in [IO.File]::ReadLines($attempts)) {
-            if ($line -and ($line | ConvertFrom-Json).failureSignature -eq $current.Failure.failureSignature) { return }
+            if (!$line.Trim()) { continue }
+            $previous = $last
+            $last = $line | ConvertFrom-Json
+            if ($last.failureSignature -eq $current.Failure.failureSignature) { return }
         }
+    }
+    if ($Task.agentStatuses.health_check.status -eq 'failed') {
+        # A previous diagnosis can fail independently of a later incident.
+        # Only an explicit resume can request a first diagnosis of the new one.
+        if (!$OperatorResume -or !$previous -or !$last -or
+            $previous.type -ne 'recovery-started' -or $last.type -ne 'recovery-failed' -or
+            !$last.attemptId -or $last.attemptId -ne $previous.attemptId -or
+            $last.failureSignature -notmatch '^[a-f0-9]{64}$' -or $last.failureSignature -ne $previous.failureSignature -or
+            $previous.taskRevision -ne $Task.revision -or !$Task.agentStatuses.health_check.updatedAtUtc -or
+            !$current.Failure.occurredAtUtc -or !$last.timestampUtc -or !$previous.timestampUtc -or
+            [datetimeoffset]$previous.timestampUtc -gt [datetimeoffset]$last.timestampUtc -or
+            [datetimeoffset]$last.timestampUtc -gt [datetimeoffset]$Task.agentStatuses.health_check.updatedAtUtc -or
+            [datetimeoffset]$Task.agentStatuses.health_check.updatedAtUtc -ge [datetimeoffset]$current.Failure.occurredAtUtc) { return }
     }
     if ((Get-OrchestrationView $TaskRoot $Owner '').questions.Count) { return }
     @{action='health';key=$key;target=$current.Failure.agentId;generation=$Owner.generation}
@@ -143,7 +160,7 @@ function Test-WorkerProcess {
 }
 
 function Read-ControlLedger {
-    param($TaskRoot, [switch]$IncludeAcknowledgements, [switch]$IncludeUserComments)
+    param($TaskRoot, [switch]$IncludeAcknowledgements, [switch]$IncludeUserComments, [switch]$IncludeHandoffs)
     $ledger = Join-Path $TaskRoot 'task-ledger.jsonl'
     if (Test-Path -LiteralPath $ledger) {
         $lines = Invoke-EcosystemFileLock -LockPath ($ledger + '.append.lock') -Action {
@@ -152,6 +169,7 @@ function Read-ControlLedger {
         foreach ($line in $lines) {
             if ($line -and ($line -match '"(task-reopened|workflow-status|routing-decision|agent-result|agent-failure|question-opened|question-resolved)"' -or
                 ($IncludeAcknowledgements -and $line -match '"user-comment-acknowledged"') -or
+                ($IncludeHandoffs -and $line -match '"agent-routing-request"') -or
                 ($IncludeUserComments -and $line -match '"user-comment"'))) {
                 $line | ConvertFrom-Json -AsHashtable
             }
@@ -202,6 +220,78 @@ function Assert-IntegrationPreflight {
     }
 }
 
+# A relay references an existing agent outcome. It never replaces the execution
+# policy, grants delivery permission or supplies a path on behalf of the caller.
+function Get-InterimRelayEvidence {
+    param($Folder, $TaskId, $History, $SourceId, $OutcomeId)
+    $source = $outcome = $decision = $null
+    $acknowledged = $false
+    foreach ($event in $History) {
+        if ($event.taskId -cne $TaskId) { continue }
+        if ($event.type -eq 'task-reopened') {
+            $source = $outcome = $decision = $null
+            $acknowledged = $false
+        } elseif ($event.eventId -eq $SourceId -and $event.type -eq 'agent-routing-request' -and
+            $event.targetAgentId -eq 'orchestrator' -and $event.actor -notin 'orchestrator','user' -and
+            "authority-handoff:$($event.actor)" -in $event.evidence) {
+            $source = $event
+        } elseif ($source -and $event.type -eq 'agent-result' -and $event.actor -eq $source.actor) {
+            # Never revive an older result after its author publishes a replacement.
+            $outcome = $null
+            if ($event.eventId -eq $OutcomeId -and "authority-handoff:$SourceId" -in $event.evidence -and
+                "agent:$($source.actor)" -in $event.evidence) { $outcome = $event }
+        } elseif ($source -and $event.actor -eq 'orchestrator' -and $SourceId -in $event.evidence) {
+            if ($event.type -eq 'routing-decision' -and ($event.evidence -like 'routing:*')) {
+                if (!$outcome -or "interim-outcome:$OutcomeId" -notin $event.evidence) { throw 'Input already routed elsewhere.' }
+                $decision = $event
+            }
+            if ($event.type -eq 'user-comment-acknowledged') {
+                if (!$decision) { throw 'Input already acknowledged outside this relay.' }
+                $acknowledged = $true
+            }
+        }
+    }
+    if (!$outcome) { throw 'Relay requires the linked specialist outcome from the current revision.' }
+    $files = [ordered]@{}
+    foreach ($item in $outcome.evidence) {
+        if ($item -match '^sha256:([a-f0-9]{64}) ([a-z0-9][a-z0-9_.-]*\.md)$') {
+            $hash,$name = $Matches[1],$Matches[2]
+        } elseif ($item -match '^sha256:([a-z0-9][a-z0-9_.-]*\.md)=([a-f0-9]{64})$') {
+            $name,$hash = $Matches[1],$Matches[2]
+        } else { continue }
+        $file = [IO.Path]::GetFullPath((Join-Path $Folder $name))
+        if ($file -notin @($outcome.artifact) + @($outcome.evidence) -or
+            ($files.Contains($name) -and $files[$name].sha256 -ne $hash) -or
+            (Get-Item -LiteralPath $Folder -Force).Attributes -band [IO.FileAttributes]::ReparsePoint -or
+            !(Test-Path -LiteralPath $file -PathType Leaf) -or
+            (Get-Item -LiteralPath $file -Force).Attributes -band [IO.FileAttributes]::ReparsePoint -or
+            (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $hash) {
+            throw 'Interim document integrity check failed.'
+        }
+        $files[$name] = @{uri=([uri]$file).AbsoluteUri;sha256=$hash;agent=$source.actor;outcomeEventId=$OutcomeId}
+    }
+    if (!$files.Count) { throw 'No verified task-local Markdown documents to relay.' }
+    @{files=@($files.Values);decision=$decision;acknowledged=$acknowledged}
+}
+
+function Get-InterimDocuments {
+    param($Folder, $TaskId)
+    $history = @(Read-ControlLedger $Folder -IncludeAcknowledgements -IncludeHandoffs)
+    $latest = $null
+    foreach ($event in $history) {
+        if ($event.type -eq 'task-reopened') { $latest = $null }
+        if ($event.type -eq 'routing-decision' -and $event.actor -eq 'orchestrator' -and
+            $event.evidence.Count -eq 3 -and $event.evidence[2] -match '^interim-outcome:([a-f0-9]{32})$') {
+            $latest = $event
+            $outcomeId = $Matches[1]
+        }
+    }
+    if ($latest) {
+        $receipt = Get-InterimRelayEvidence $Folder $TaskId $history $latest.evidence[0] $outcomeId
+        if ($receipt.acknowledged) { $receipt.files }
+    }
+}
+
 function Get-ManagedRoleInput {
     param($Owner, [string]$AgentId, $Batch)
     $notes = [Collections.Generic.List[string]]::new()
@@ -216,6 +306,7 @@ function Get-ManagedRoleInput {
         $notes.Add((ConvertTo-Json -InputObject $current -Compress -Depth 8))
         if ($AgentId -eq 'orchestrator') {
             $notes.Add('For each pending operator followup, use its own eventId as SourceEventId with Set-WorkflowInputRoute.ps1 -InputKind workflow-comment and the narrowest permitted execution mode. The orchestrator address is an inbox for classification. Do not replay task intake or acknowledge an unrouted followup. Recheck the batch before publication.')
+            $notes.Add('For a specialist handoff solely returning finished interim Markdown, use Set-WorkflowInputRoute.ps1 -SourceEventId <handoff> -RelayOutcomeEventId <linked agent-result> -Rationale <reason> with no targets. Preserve delivery gates and route remaining substantive inputs normally. Do not reassign the text or fail the role just to relay it.')
         }
     } elseif ($AgentId -eq 'orchestrator' -and $Owner.active.action -in 'start','switch') {
         $notes.Add('Use the current handoff goal. The checkpoint describes earlier work.')
