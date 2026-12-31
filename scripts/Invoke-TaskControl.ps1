@@ -191,7 +191,7 @@ function Invoke-OperatorCommand {
             if (!$live -and $record.active -and $operation -ne 'resume') { throw 'Interrupted worker. Resume at the recorded checkpoint.' }
             if ($operation -eq 'revalidate') {
                 if ($live -or $record.status -ne 'blocked' -or $record.active -or $record.pending.Count -or
-                    $command['decision'] -cne 'validate-installed-repair' -or
+                    $command['decision'] -cnotin 'validate-installed-repair','automatic-installed-repair' -or
                     (Get-OrchestrationView $taskRoot $record '').questions.Count) { throw 'Expected an explicit decision for a stopped task.' }
                 . (Join-Path $PSScriptRoot 'OwnerHealthValidation.ps1')
                 $bound = & (Join-Path $PSScriptRoot 'Resolve-TaskLaunchConfig.ps1') -TaskId $identity -HostConfigPath $profile -CodexHome $CodexHome
@@ -202,7 +202,7 @@ function Invoke-OperatorCommand {
                     throw 'That validation has already been requested.'
                 }
                 $record['lastValidationAttempt'] = $command.attemptId
-                $validation = @{attemptId=$command.attemptId;failureSignature=$command.failureSignature
+                $validation = @{decision=$command.decision;attemptId=$command.attemptId;failureSignature=$command.failureSignature
                     taskRevision=$command.taskRevision;sourceRevision=$command.sourceRevision;evidenceHash=$candidate.evidenceHash}
                 $target = $candidate.agent
                 $enqueue = $true
@@ -248,6 +248,10 @@ function Invoke-OperatorCommand {
                 $enqueue = $true
             }
             $phase='queued'; $message='Operator instruction recorded'; $next='Continue at the next safe checkpoint'
+            if ($operation -eq 'revalidate' -and $command.decision -ceq 'automatic-installed-repair') {
+                $message='Automatic revalidation scheduled'
+                $next='Check the installed repair before resuming'
+            }
         }
         if ($enqueue) {
             $job = @{action=$operation;key=$key;target=$target;generation=$record.generation}

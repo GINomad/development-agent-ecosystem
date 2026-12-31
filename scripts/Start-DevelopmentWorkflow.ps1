@@ -476,6 +476,10 @@ if ($managedOwner) {
     if ($codeRoute -and $executedAgentId -in 'reviewer','review_verifier','pipeline_monitor','knowledge_keeper') {
         $rolePins = @(Get-DeliveryPins $controlContext $config)
         $pinBefore = Get-DeliveryFingerprint $rolePins
+        if ($executedAgentId -in 'reviewer','review_verifier') {
+            $pinJson = ConvertTo-Json -InputObject $rolePins -Compress -Depth 5
+            $handoffNote += "`nRequired review scope from the trusted host (repository, current base, HEAD and tree): $pinJson`nReview exactly each current base..HEAD range. The clone manifest baseSha is historical, not the current review base. If the base advances, a fresh review is required.`n"
+        }
         if ($executedAgentId -in 'pipeline_monitor','knowledge_keeper') {
             Assert-DeliveryProof $task.TaskRoot $managedOwner.active.generation $rolePins
         }

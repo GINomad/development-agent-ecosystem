@@ -815,6 +815,10 @@
             "enabled": {
               "type": "boolean"
             },
+            "revalidateInstalledRepair": {
+              "type": "boolean",
+              "default": true
+            },
             "allowEcosystemSourceChanges": {
               "const": true
             },

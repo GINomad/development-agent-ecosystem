@@ -9,6 +9,7 @@ $run=Join-Path $OutputRoot ('owner-'+[guid]::NewGuid().ToString('N').Substring(0
 $path=Join-Path $run 'instance.json'
 $homePath=Join-Path $run 'profile'
 $config=Get-Content (Join-Path $root 'config/agents.json') -Raw|ConvertFrom-Json
+if ($config.health.automaticRecovery.revalidateInstalledRepair -ne $true) { throw 'New profiles must revalidate by default.' }
 $config.runtime.stateRoot=Join-Path $run 'state'
 if($config.workflow.workspaceScheduling.maxActiveTasks -ne 5 -or $config.knowledge.storageMode -ne 'obsidian'){throw 'Unexpected setup defaults.'}
 $config.knowledge.storageMode='folders'
@@ -63,6 +64,11 @@ if ($TaskId -eq 'crash' -and !(Test-Path (Join-Path $dir 'crashed'))) {
     [Environment]::Exit(17)
 }
 if ($TaskId -eq 'missing') { throw 'No agent available.' }
+if ($TaskId -eq 'host-publication' -and !(Test-Path (Join-Path $dir 'health-validation-pending.json'))) {
+    '{"executionMode":"research-only","sourceEventId":"initial"}' | Set-Content (Join-Path $dir 'workflow-routing.jsonl')
+    & "$PSScriptRoot/Set-AgentTaskStatus.ps1" @ctx -AgentId orchestrator -AgentStatus completed -Status interrupted -Stage health_recovery -Message 'Awaiting validation' | Out-Null
+    return
+}
 if ($TaskId -eq 'host-repair') {
     @{taskId=$TaskId;agentId='orchestrator';failureSignature=('e' * 64);disposition='active';occurredAtUtc=[datetime]::UtcNow} |
         ConvertTo-Json | Set-Content (Join-Path $dir 'agent-failure-example.json')
@@ -153,7 +159,9 @@ Add-Content (Join-Path $dir 'calls') 'health_check'
 [IO.File]::WriteAllText((Join-Path $fixture 'Get-EcosystemSourceFingerprint.ps1'),'[pscustomobject]@{Dirty=$false;Revision=("a" * 40);Fingerprint=("c"*64)}')
 $validationMock=@'
 param($ConfigPath,$CodexHome)
-$logs=Join-Path (Get-Content $ConfigPath -Raw|ConvertFrom-Json).runtime.stateRoot 'tasks/host-repair/calls'
+$state=(Get-Content $ConfigPath -Raw|ConvertFrom-Json).runtime.stateRoot
+$logs=Join-Path $state 'tasks/host-repair/calls'
+if (Test-Path (Join-Path $state 'tasks/host-publication/health-validation-pending.json')) { $logs=Join-Path $state 'tasks/host-publication/calls' }
 Add-Content $logs 'validation'
 [pscustomobject]@{Passed=$true;Checks=@([pscustomobject]@{Status='passed'})}
 '@
@@ -287,6 +295,72 @@ if ((@(Get-Content $calls) -join ',') -ne 'orchestrator,health_check,validation,
 }
 $check.requestId='duplicate-check'
 Assert-TestDenied { Send-TestCommand $check }
+
+# The publishing host has no failed specialist. Only the matching wrapper and
+# the immediately preceding, hash-bound diagnosis can authorize validation.
+$null=Send-TestCommand (New-TestJob host-publication)
+$blocked=Wait-TestTask host-publication blocked
+$folder=Join-Path $config.runtime.stateRoot 'tasks/host-publication'
+$reason='The validated repair does not fast-forward the current remote base branch.'
+$null=& (Join-Path $fixture 'Set-AgentTaskStatus.ps1') @inputs -TaskId host-publication -AgentId health_check -AgentStatus failed -Message $reason
+$retry=$check.Clone()
+$retry.taskId='host-publication'
+$retry.requestId='verify-host-fix'
+$retry.version=$blocked.version
+$diagnosisFile=Join-Path $folder 'health-check-result.json'
+@{taskId=$retry.taskId;affectedAgent='workflow_host';repairOwner='ecosystem_recovery';status='diagnosed'
+  requiresUserInput=$false;routeAgentId=$null;failureSignature=('f'*64)} | ConvertTo-Json | Set-Content $diagnosisFile
+$identity=@{taskId=$retry.taskId;executionRunId='example-run';executionAttemptId='example-attempt';occurredAtUtc=$time}
+$failure=$identity + @{agentId='workflow_host';stage='health_diagnosis_recovery';failureSignature=$retry.failureSignature
+    disposition='active';evidence=@("health-diagnosis-sha256:$((Get-FileHash $diagnosisFile).Hash)",('health-diagnosis-signature:'+('f'*64)))}
+$failure | ConvertTo-Json | Set-Content (Join-Path $folder 'agent-failure-01.json')
+$wrapper=$identity + @{agentId='health_check';stage='failed';summary=$reason;disposition='stale-superseded'}
+$wrapperPath=Join-Path $folder 'agent-failure-02.json'
+$wrapper | ConvertTo-Json | Set-Content $wrapperPath
+Copy-Item $pending, (Join-Path $failedFolder 'health-validation-pending.json') -Destination $folder
+function Write-PublicationAttempts($ErrorText) {
+    ($base + @{type='recovery-started'}),($base + @{type='recovery-failed';error=$ErrorText}) |
+        ForEach-Object { $_ | ConvertTo-Json -Compress } | Set-Content (Join-Path $folder 'health-recovery-attempts.jsonl')
+}
+Write-PublicationAttempts 'Another failure'
+Assert-TestDenied { Send-TestCommand $retry }
+Write-PublicationAttempts $reason
+foreach ($key in 'taskId','executionRunId','executionAttemptId','disposition','agentId','summary') {
+    $wrong=$wrapper.Clone()
+    $wrong[$key]='different'
+    $wrong | ConvertTo-Json | Set-Content $wrapperPath
+    Assert-TestDenied { Send-TestCommand $retry }
+}
+$wrapper | ConvertTo-Json | Set-Content $wrapperPath
+$original=[IO.File]::ReadAllBytes($diagnosisFile)
+Add-Content $diagnosisFile ' '
+Assert-TestDenied { Send-TestCommand $retry }
+[IO.File]::WriteAllBytes($diagnosisFile,$original)
+# Exercise the same recovery entry point used by the worker and the continuation scan.
+function Request-TestRevalidation {
+    Import-Module (Join-Path $fixture 'AgentEcosystem.psm1') -Force
+    . (Join-Path $fixture 'TaskOwnership.ps1')
+    Request-HostRecovery $config.runtime.stateRoot 'host-publication' $path $homePath -ValidationOnly
+}
+$checkpoint=Join-Path $folder 'health-validation-pending.json'
+($base + @{resultHash=$hash;fingerprint=('d'*64)}) | ConvertTo-Json | Set-Content $checkpoint
+if (Request-TestRevalidation) { throw 'Automatic validation accepted a different source tree.' }
+($base + @{resultHash=$hash;fingerprint=('c'*64)}) | ConvertTo-Json | Set-Content $checkpoint
+$sample.health.automaticRecovery.revalidateInstalledRepair=$false
+[IO.File]::WriteAllText($path,($sample|ConvertTo-Json -Depth 100))
+if (Request-TestRevalidation) { throw 'Automatic validation ignored the opt-out.' }
+$sample.health.automaticRecovery.PSObject.Properties.Remove('revalidateInstalledRepair')
+[IO.File]::WriteAllText($path,($sample|ConvertTo-Json -Depth 100))
+if (!(Request-TestRevalidation)) { throw 'Older profile did not schedule automatic validation.' }
+if (Request-TestRevalidation) { throw 'Scheduler repeated an active validation.' }
+$null=Wait-TestTask host-publication completed 90
+$proof=Get-Content (Join-Path $folder ("health-validation-"+$retry.attemptId+".json")) -Raw | ConvertFrom-Json
+if (!$proof.automatic -or $proof.status -ne 'repaired' -or $proof.checksPassed -ne 1) { throw 'Missing automatic validation receipt.' }
+Assert-TestDenied { Send-TestCommand $retry }
+if ((@(Get-Content (Join-Path $folder 'calls')) -join ',') -ne 'orchestrator,validation,orchestrator' -or
+    (Get-FileHash (Join-Path $folder 'health-recovery-result.json')).Hash -ne $hash) {
+    throw 'Host revalidation dispatched a specialist, repeated validation or replaced evidence.'
+}
 # Resume a stopped owner with and without a followup waiting at the role boundary.
 foreach ($id in 'hold-work','hold-input') {
     $null=Send-TestCommand (New-TestJob $id)

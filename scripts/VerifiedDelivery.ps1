@@ -116,6 +116,26 @@ function Save-RoleVerification {
         $_.actor -eq $Role -and $_.type -eq 'agent-result' -and "execution-attempt:$Attempt" -in $_.evidence
     } | Select-Object -Last 1
     if (!$outcome) { throw 'Missing current role outcome.' }
+    $reviewPath = Join-Path $TaskRoot 'review-result.json'
+    $source = Read-Ownership $reviewPath
+    foreach ($pin in $Pins) {
+        $scope = @($source.reviewScope.repositories | Where-Object repositoryId -eq $pin.repository)
+        if ($scope.Count -ne 1 -or ($scope[0].baseRevision -replace '^git:','') -ne $pin.base -or
+            ($scope[0].targetRevision -replace '^git:','') -ne $pin.head) {
+            throw 'Fresh review required for the current base and HEAD.'
+        }
+    }
+    if ($Role -eq 'review_verifier') {
+        $reviewProof = Read-Ownership (Join-Path $TaskRoot 'verified-reviewer.json')
+        $checked = Read-Ownership $artifact
+        $reviewHash = (Get-FileHash -LiteralPath $reviewPath).Hash
+        if (!$reviewProof -or $reviewProof.generation -ne $Generation -or $reviewProof.fingerprint -ne $stamp -or
+            $reviewProof.attempt -eq $Attempt -or $reviewProof.eventId -eq $outcome.eventId -or
+            $reviewProof.sha256 -ne $reviewHash -or $checked.reviewArtifactSha256 -ne $reviewHash -or
+            $checked.verificationStatus -ne 'passed' -or $source.reviewedRevision -ne $checked.reviewedRevision) {
+            throw 'Fresh independent verification of the current review is required.'
+        }
+    }
     $proof = @{fingerprint=$stamp;generation=$Generation;attempt=$Attempt;eventId=$outcome.eventId;sha256=(Get-FileHash -LiteralPath $artifact).Hash}
     Save-Ownership (Join-Path $TaskRoot "verified-$Role.json") $proof
 }

@@ -138,7 +138,10 @@ while ($true) {
                 $message = 'Host verification did not complete. Existing work retained.'
                 $next = 'Inspect the validation receipt and current host revision'
                 . (Join-Path $PSScriptRoot 'OwnerHealthValidation.ps1')
-                Write-ControlEvent $context dispatch 'Validating the installed repair at operator request' 'Run the full suite before targeted resume' health_check
+                $notice = if ($job.validation['decision'] -ceq 'automatic-installed-repair') {
+                    'Automatically validating the installed repair'
+                } else { 'Validating the installed repair at operator request' }
+                Write-ControlEvent $context dispatch $notice 'Run the full suite before targeted resume' health_check
                 $verification = Invoke-OwnerValidation $taskRoot $path $context
                 $task = Read-Ownership $native
             }
@@ -147,7 +150,25 @@ while ($true) {
                     $task = Read-Ownership $native
                 }
             }
-            if ($job.action -in 'health','revalidate' -or ($job.action -eq 'resume' -and $task.agentStatuses[$agentId].status -eq 'failed')) {
+            # A validated host-only repair goes back through normal coordination.
+            # It cannot authorize a targeted retry of Health Check or a product role.
+            $hostRepair = $job.action -eq 'revalidate' -and $agentId -eq 'health_check'
+            if ($hostRepair) {
+                $source = & (Join-Path $PSScriptRoot 'Get-EcosystemSourceFingerprint.ps1')
+                if ($source.Dirty -or $source.Revision -ne $job.validation.sourceRevision -or
+                    $task.agentStatuses.health_check.status -ne 'completed' -or
+                    $task.agentStatuses.orchestrator.status -ne 'completed') { throw 'Revalidation was superseded.' }
+                Write-ControlEvent $context checking 'Host repair verified' 'Check current delivery evidence before continuing' health_check
+                $route = Get-Content -LiteralPath (Join-Path $taskRoot $launch.Config.workflow.orchestration.routingArtifact) -Tail 1 | ConvertFrom-Json
+                if ($launch.Config.workflow.orchestration.executionModes.($route.executionMode).codeChangesAllowed -and
+                    $task.agentStatuses.review_verifier.status -eq 'completed') {
+                    $pins = @(Get-DeliveryPins $context $launch.Config)
+                    Assert-DeliveryProof $taskRoot $job.generation $pins
+                }
+                $agentId = $run.TargetAgentId = 'orchestrator'
+            }
+            if ($job.action -eq 'health' -or ($job.action -eq 'revalidate' -and !$hostRepair) -or
+                ($job.action -eq 'resume' -and $task.agentStatuses[$agentId].status -eq 'failed')) {
                 $message = 'A failed role requires a validated Health Check repair.'
                 $next = 'Verify the latest failure and the host validation receipt before resuming'
                 $source = & (Join-Path $PSScriptRoot 'Get-EcosystemSourceFingerprint.ps1')
@@ -232,8 +253,8 @@ while ($true) {
         return [bool]$state.pending.Count
     }
     if (!$again) {
-        if ($status -eq 'blocked' -and $job.action -notin 'health','revalidate') {
-            Request-HostRecovery $root $TaskId $ConfigPath $CodexHome | Out-Null
+        if ($status -eq 'blocked' -and $job.action -ne 'revalidate') {
+            Request-HostRecovery $root $TaskId $ConfigPath $CodexHome -ValidationOnly:($job.action -eq 'health') | Out-Null
         }
         break
     }

@@ -413,6 +413,7 @@
     },
     "automaticRecovery": {
       "enabled": true,
+      "revalidateInstalledRepair": true,
       "allowEcosystemSourceChanges": true,
       "preserveDirtyWorktreeChanges": true,
       "commitVerifiedRepairs": true,

@@ -1,4 +1,68 @@
-# Host-only validation of a failed test run. This never launches a repair model.
+# A host diagnosis has no failed product role to retry. Publication can fail
+# after the tests pass if another commit reaches the remote branch first.
+function Get-HostPublicationFailure {
+    param($Folder, $Document, $End)
+    $reason = 'The validated repair does not fast-forward the current remote base branch.'
+    if (!$End.PSObject.Properties['error'] -or $End.error -cne $reason -or $Document.status -notin 'failed','interrupted' -or
+        $Document.agentStatuses.health_check.message -cne $reason -or
+        $Document.agentStatuses.orchestrator.status -ne 'completed' -or
+        @($Document.agentStatuses.Keys | Where-Object {
+            $_ -ne 'health_check' -and $Document.agentStatuses[$_].status -in 'failed','waiting','running'
+        }).Count) { return }
+
+    # Only the matching superseded wrapper may follow this exact diagnosis.
+    # Do not search past newer failures or revive an unrelated role attempt.
+    $files = @(Get-ChildItem -LiteralPath $Folder -File -Filter 'agent-failure-*.json' |
+        Sort-Object Name -Descending | Select-Object -First 2)
+    $diagnosisPath = Join-Path $Folder 'health-check-result.json'
+    if ($files.Count -ne 2) { return }
+    foreach ($path in $files[0].FullName, $files[1].FullName, $diagnosisPath) {
+        if (!(Test-Path -LiteralPath $path -PathType Leaf) -or
+            (Get-Item -LiteralPath $path).Attributes -band [IO.FileAttributes]::ReparsePoint) { return }
+    }
+    $wrapper = Read-Ownership $files[0].FullName
+    $failure = Read-Ownership $files[1].FullName
+    $diagnosis = Read-Ownership $diagnosisPath
+    if ($wrapper.taskId -cne $Document.taskId -or $wrapper.agentId -ne 'health_check' -or
+        $wrapper.stage -ne 'failed' -or $wrapper.disposition -ne 'stale-superseded' -or
+        $wrapper.summary -cne $reason -or [datetimeoffset]$wrapper.occurredAtUtc -lt [datetimeoffset]$End.timestampUtc -or
+        $failure.taskId -cne $Document.taskId -or $failure.agentId -ne 'workflow_host' -or
+        $failure.stage -ne 'health_diagnosis_recovery' -or $failure.disposition -ne 'active' -or
+        !$failure.executionRunId -or $failure.executionRunId -cne $wrapper.executionRunId -or
+        !$failure.executionAttemptId -or $failure.executionAttemptId -cne $wrapper.executionAttemptId -or
+        $diagnosis.taskId -cne $Document.taskId -or $diagnosis.status -ne 'diagnosed' -or
+        $diagnosis.affectedAgent -ne 'workflow_host' -or $diagnosis.repairOwner -ne 'ecosystem_recovery' -or
+        $diagnosis.requiresUserInput -ne $false -or $diagnosis.routeAgentId -or
+        "health-diagnosis-sha256:$(Get-EcosystemFileSha256 -Path $diagnosisPath)" -notin $failure.evidence -or
+        "health-diagnosis-signature:$($diagnosis.failureSignature)" -notin $failure.evidence) { return }
+    @{Failure=$failure; Path=$files[1].FullName; ExtraEvidence=@($files[0].FullName,$diagnosisPath)}
+}
+
+# The scheduler prepares a normal command. Admission under the owner lock
+# checks the task again and reserves the same attempt as a manual request.
+function Get-AutomaticValidationRequest {
+    param($Folder, $Document, $Owner, $Config)
+    $policy = $Config.health.automaticRecovery
+    if (!$Config.health.enabled -or !$policy.enabled -or !$policy.revalidateInstalledRepair -or
+        !$policy.targetedResume.enabled -or !$policy.targetedResume.requireSuccessfulRepair -or
+        $Document.agentStatuses.health_check.status -ne 'failed' -or
+        $Document.status -notin 'failed','interrupted' -or
+        (Get-OrchestrationView $Folder $Owner '').questions.Count) { return }
+    $path = Join-Path $Folder 'health-validation-pending.json'
+    if (!(Test-Path -LiteralPath $path -PathType Leaf) -or
+        (Get-Item -LiteralPath $path).Attributes -band [IO.FileAttributes]::ReparsePoint) { return }
+    $pending = Read-Ownership $path
+    $id = $pending.attemptId
+    if ($id -cnotmatch '^[a-f0-9]{32}$' -or $Owner['lastValidationAttempt'] -eq $id -or
+        (Test-Path -LiteralPath (Join-Path $Folder "health-validation-$id.json"))) { return }
+    $source = & (Join-Path $PSScriptRoot 'Get-EcosystemSourceFingerprint.ps1')
+    if ($source.Dirty -or $source.Fingerprint -cne $pending['fingerprint']) { return }
+    @{action='revalidate'; decision='automatic-installed-repair'; taskId=$Document.taskId
+      version=$Owner.version; requestId="auto-revalidate-$id"; attemptId=$id
+      taskRevision=$Document.revision; failureSignature=$pending.failureSignature; sourceRevision=$source.Revision}
+}
+
+# Host-only validation of an installed repair. This never launches a repair model.
 function Get-ValidationCandidate {
     param($Folder, $Document, $Request, $Config, $ClientHome)
     $policy = $Config.health.automaticRecovery
@@ -31,9 +95,6 @@ function Get-ValidationCandidate {
         ($coordinator -and @($coordinator.leases | Where-Object taskId -eq $Document.taskId).Count)) {
         throw 'Unconfirmed workspace release.'
     }
-    $current = Get-CurrentHostFailure $Folder $Document
-    if (!$current -or $current.Failure.failureSignature -cne $signature -or
-        $current.Failure.agentId -notin $Policy.targetedResume.allowedAgentIds) { throw 'Failure changed.' }
     $log = Join-Path $Folder 'health-recovery-attempts.jsonl'
     $result = Join-Path $Folder 'health-recovery-result.json'
     $checkpoint = Join-Path $Folder 'health-validation-pending.json'
@@ -45,6 +106,18 @@ function Get-ValidationCandidate {
         ForEach-Object { $_ | ConvertFrom-Json -ErrorAction Stop })
     if ($history.Count -lt 2) { throw 'No failed validation.' }
     $start, $end = $history[-2,-1]
+    $current = Get-CurrentHostFailure $Folder $Document
+    $extra = @()
+    if ($current) {
+        $agent = $current.Failure.agentId
+        if ($agent -notin $Policy.targetedResume.allowedAgentIds) { throw 'Failure changed.' }
+    } else {
+        $current = Get-HostPublicationFailure $Folder $Document $end
+        if (!$current) { throw 'Failure changed.' }
+        $agent = 'health_check'
+        $extra = $current.ExtraEvidence
+    }
+    if ($current.Failure.failureSignature -cne $signature) { throw 'Failure changed.' }
     $pending = Read-Ownership $checkpoint
     $candidate = Read-Ownership $result
     if ($start.type -ne 'recovery-started' -or $end.type -ne 'recovery-failed' -or
@@ -60,8 +133,13 @@ function Get-ValidationCandidate {
         $candidate.routeAgentId -or !$candidate.validation.Count) { throw 'No matching failed host validation.' }
     $source = & (Join-Path $PSScriptRoot 'Get-EcosystemSourceFingerprint.ps1')
     if ($source.Dirty -or $source.Revision -cne $Request.sourceRevision) { throw 'Expected a clean, pinned ecosystem revision.' }
-    @{agent=$current.Failure.agentId; failurePath=$current.Path; fingerprint=$source.Fingerprint
-      evidenceHash=(@($log,$result,$checkpoint,$current.Path,(Join-Path $Folder 'task.json')) | ForEach-Object { Get-EcosystemFileSha256 -Path $_ }) -join ':'}
+    if ($Request['decision'] -ceq 'automatic-installed-repair' -and
+        (!$policy.revalidateInstalledRepair -or $source.Fingerprint -cne $pending['fingerprint'])) {
+        throw 'Automatic validation requires the exact installed repair.'
+    }
+    $evidence = @($log,$result,$checkpoint,$current.Path,(Join-Path $Folder 'task.json')) + $extra
+    @{agent=$agent; failurePath=$current.Path; fingerprint=$source.Fingerprint
+      evidenceHash=($evidence | ForEach-Object { Get-EcosystemFileSha256 -Path $_ }) -join ':'}
 }
 
 function Invoke-OwnerValidation {
@@ -95,6 +173,7 @@ function Invoke-OwnerValidation {
     $path = Join-Path $Folder ("health-validation-" + $request.attemptId + '.json')
     $receipt = [ordered]@{taskId=$state.taskId;requestId=$active.key;taskRevision=$request.taskRevision
         agentId=$before.agent;failureSignature=$request.failureSignature;attemptId=$request.attemptId
+        automatic=($request['decision'] -ceq 'automatic-installed-repair')
         commit=$request.sourceRevision;fingerprint=$before.fingerprint;status='running';startedAtUtc=[datetime]::UtcNow.ToString('o')}
     $stream = [IO.File]::Open($path, 'CreateNew', 'Write', 'None')
     try {

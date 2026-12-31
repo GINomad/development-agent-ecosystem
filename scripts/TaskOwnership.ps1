@@ -143,24 +143,32 @@ function Get-PendingHostRecovery {
 }
 
 function Request-HostRecovery {
-    param($StateRoot, $Id, $Profile, $ClientHome)
+    param($StateRoot, $Id, $Profile, $ClientHome, [switch]$ValidationOnly)
     $ownerPath = Get-OwnershipPath $StateRoot $Id
     $folder = Join-Path $StateRoot "tasks/$Id"
-    Invoke-EcosystemFileLock -LockPath "$ownerPath.lock" -Action {
+    $request = Invoke-EcosystemFileLock -LockPath "$ownerPath.lock" -Action {
         $record = Read-Ownership $ownerPath
         if (!$record -or $record.owner -ne 'ecosystem' -or $record.status -ne 'blocked' -or
             $record.taskId -cne $Id -or $record.workerPid -or $record.active -or $record.pending.Count) { return }
         $document = Read-Ownership (Join-Path $folder 'task.json')
         if (!$document -or $document.taskId -cne $Id -or $document['workflowProcessId']) { return }
         $bound = & (Join-Path $PSScriptRoot 'Resolve-TaskLaunchConfig.ps1') -TaskId $Id -HostConfigPath $Profile -CodexHome $ClientHome
-        $job = Get-PendingHostRecovery $folder $document $record $bound.Config
-        if (!$job) { return }
+        $job = if (!$ValidationOnly) { Get-PendingHostRecovery $folder $document $record $bound.Config }
+        if (!$job) {
+            if ($document.agentStatuses.health_check.status -ne 'failed') { return }
+            . (Join-Path $PSScriptRoot 'OwnerHealthValidation.ps1')
+            return Get-AutomaticValidationRequest $folder $document $record $bound.Config
+        }
         $record['lastHealthRequest'] = $job.key
         $record.pending = @($job)
         $record.status = 'queued'
         Start-OwnershipWorker $record $ownerPath $Profile $ClientHome
         return $true
     }
+    if ($request -isnot [Collections.IDictionary]) { return $request }
+    # Release the lock before invoking the regular, idempotent admission path.
+    $reply = & (Join-Path $PSScriptRoot 'Invoke-TaskControl.ps1') -ConfigPath $Profile -CodexHome $ClientHome -Request $request
+    return $reply.accepted
 }
 
 function Test-WorkerProcess {
