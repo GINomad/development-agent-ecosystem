@@ -69,7 +69,7 @@ if ($TaskId -eq 'host-publication' -and !(Test-Path (Join-Path $dir 'health-vali
     & "$PSScriptRoot/Set-AgentTaskStatus.ps1" @ctx -AgentId orchestrator -AgentStatus completed -Status interrupted -Stage health_recovery -Message 'Awaiting validation' | Out-Null
     return
 }
-if ($TaskId -eq 'host-repair') {
+if ($TaskId -in 'host-repair','host-upgrade') {
     @{taskId=$TaskId;agentId='orchestrator';failureSignature=('e' * 64);disposition='active';occurredAtUtc=[datetime]::UtcNow} |
         ConvertTo-Json | Set-Content (Join-Path $dir 'agent-failure-example.json')
     & "$PSScriptRoot/Set-AgentTaskStatus.ps1" @ctx -AgentId orchestrator -AgentStatus failed -Status interrupted -Stage routing -Message 'Synthetic failure' | Out-Null
@@ -149,7 +149,7 @@ if (!(Test-Path (Join-Path $dir 'workflow-routing.jsonl'))) {
 [IO.File]::WriteAllText((Join-Path $fixture 'Start-DevelopmentWorkflow.ps1'),$mock)
 $healthMock = @'
 param($TaskId,$ConfigPath,$CodexHome,$FailurePath,[switch]$SuppressExternalDelivery,[switch]$SuppressTargetedResume)
-if (!$SuppressExternalDelivery -or !$SuppressTargetedResume -or $TaskId -ne 'host-repair') { throw 'Unsafe recovery.' }
+if (!$SuppressExternalDelivery -or !$SuppressTargetedResume -or $TaskId -notin 'host-repair','host-upgrade') { throw 'Unsafe recovery.' }
 $dir = Split-Path -Parent $FailurePath
 Add-Content (Join-Path $dir 'calls') 'health_check'
 # A diagnosis without a host validation receipt must not resume product work.
@@ -161,6 +161,13 @@ $validationMock=@'
 param($ConfigPath,$CodexHome)
 $state=(Get-Content $ConfigPath -Raw|ConvertFrom-Json).runtime.stateRoot
 $logs=Join-Path $state 'tasks/host-repair/calls'
+if (Test-Path (Join-Path $state 'tasks/host-upgrade/health-validation-pending.json')) {
+    $logs=Join-Path $state 'tasks/host-upgrade/calls'
+    if (!(Test-Path (Join-Path $PSScriptRoot 'upgrade'))) {
+        Set-Content (Join-Path $PSScriptRoot 'upgrade') 'new host'
+        [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'Get-EcosystemSourceFingerprint.ps1'),'[pscustomobject]@{Dirty=$false;Revision=("f" * 40);Fingerprint=("b"*64)}')
+    }
+}
 if (Test-Path (Join-Path $state 'tasks/host-publication/health-validation-pending.json')) { $logs=Join-Path $state 'tasks/host-publication/calls' }
 Add-Content $logs 'validation'
 [pscustomobject]@{Passed=$true;Checks=@([pscustomobject]@{Status='passed'})}
@@ -295,6 +302,53 @@ if ((@(Get-Content $calls) -join ',') -ne 'orchestrator,health_check,validation,
 }
 $check.requestId='duplicate-check'
 Assert-TestDenied { Send-TestCommand $check }
+
+# The installation changes during a full check. An explicit check can
+# validate the new code once without overwriting the first receipt.
+$null=Send-TestCommand (New-TestJob host-upgrade)
+$until=[datetime]::UtcNow.AddSeconds(90)
+do {
+    Start-Sleep -Milliseconds 250
+    $upgradeState=(Send-TestCommand @{taskId='host-upgrade';action='status'}).orchestration
+    if ($upgradeState.status -eq 'blocked' -and $upgradeState.action -like 'A failed role requires*') { break }
+} while ([datetime]::UtcNow -lt $until)
+if ($upgradeState.action -notlike 'A failed role requires*') { throw 'Expected a failed diagnosis.' }
+$shift=Join-Path $config.runtime.stateRoot 'tasks/host-upgrade'
+$null=& (Join-Path $fixture 'Set-AgentTaskStatus.ps1') @inputs -TaskId host-upgrade -AgentId health_check -AgentStatus failed -Message 'Synthetic host validation error'
+Copy-Item $pending, (Join-Path $failedFolder 'health-validation-pending.json') -Destination $shift
+$pair=$base.Clone()
+$pair.timestampUtc=[datetime]::UtcNow
+($pair + @{type='recovery-started'}),($pair + @{type='recovery-failed'}) |
+    ForEach-Object { $_ | ConvertTo-Json -Compress } | Set-Content (Join-Path $shift 'health-recovery-attempts.jsonl')
+$first=$check.Clone()
+$first.taskId='host-upgrade'
+$first.version=$upgradeState.version
+$first.requestId='check-before-upgrade'
+$null=Send-TestCommand $first
+$null=Wait-TestTask host-upgrade blocked 90
+$oldPath=Join-Path $shift ("health-validation-"+$first.attemptId+".json")
+$oldHash=(Get-FileHash $oldPath).Hash
+if ((Get-Content $oldPath -Raw|ConvertFrom-Json).status -ne 'failed') { throw 'Mixed versions authorized a restart.' }
+$updated=$first.Clone()
+$updated.requestId='check-new-version'
+$updated.sourceRevision='f'*40
+Assert-TestDenied { Send-TestCommand $updated }
+$updated.decision='validate-updated-repair'
+$updated.previousRevision='d'*40
+Assert-TestDenied { Send-TestCommand $updated }
+$updated.previousRevision=$first.sourceRevision
+$null=Send-TestCommand $updated
+$null=Send-TestCommand $updated
+$null=Wait-TestTask host-upgrade blocked 90
+$newProof=Get-Content (Join-Path $shift ("health-validation-"+$first.attemptId+"-updated.json")) -Raw | ConvertFrom-Json
+if ($newProof.status -ne 'repaired' -or $newProof.previousRevision -ne $first.sourceRevision -or
+    $newProof.commit -ne $updated.sourceRevision -or (Get-FileHash $oldPath).Hash -ne $oldHash -or
+    (@(Get-Content (Join-Path $shift 'calls')) -join ',') -ne 'orchestrator,health_check,validation,validation,targeted') {
+    throw 'Updated host proof was not independently verified.'
+}
+$updated.requestId='duplicate-upgrade'
+Assert-TestDenied { Send-TestCommand $updated }
+[IO.File]::WriteAllText((Join-Path $fixture 'Get-EcosystemSourceFingerprint.ps1'),'[pscustomobject]@{Dirty=$false;Revision=("a" * 40);Fingerprint=("c"*64)}')
 
 # The publishing host has no failed specialist. Only the matching wrapper and
 # the immediately preceding, hash-bound diagnosis can authorize validation.

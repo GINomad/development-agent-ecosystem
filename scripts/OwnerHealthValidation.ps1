@@ -137,8 +137,30 @@ function Get-ValidationCandidate {
         (!$policy.revalidateInstalledRepair -or $source.Fingerprint -cne $pending['fingerprint'])) {
         throw 'Automatic validation requires the exact installed repair.'
     }
+    # A host upgrade can supersede an in-flight check. Keep its failure
+    # intact and bind any explicit check of the new code to that receipt.
+    $receiptName = "health-validation-$id.json"
+    $priorRequest = $null
+    if ($Request['decision'] -ceq 'validate-updated-repair') {
+        $priorPath = Join-Path $Folder $receiptName
+        if (!(Test-Path -LiteralPath $priorPath -PathType Leaf) -or
+            (Get-Item -LiteralPath $priorPath).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Missing prior validation.' }
+        $prior = Read-Ownership $priorPath
+        if ($prior.status -cne 'failed' -or $prior.taskId -cne $Document.taskId -or
+            $prior.taskRevision -ne $Document.revision -or $prior.agentId -cne $agent -or
+            $prior.failureSignature -cne $signature -or $prior.attemptId -cne $id -or !$prior.requestId -or
+            !$prior.startedAtUtc -or !$prior.completedAtUtc -or
+            [datetimeoffset]$prior.startedAtUtc -lt [datetimeoffset]$end.timestampUtc -or
+            [datetimeoffset]$prior.completedAtUtc -lt [datetimeoffset]$prior.startedAtUtc -or
+            $prior.commit -cnotmatch '^[a-f0-9]{40}$' -or $prior.commit -cne $Request['previousRevision'] -or
+            $prior.commit -eq $source.Revision -or $prior.fingerprint -cnotmatch '^[a-f0-9]{64}$' -or
+            $prior.fingerprint -eq $source.Fingerprint) { throw 'Expected a failed check of a different host version.' }
+        $extra += $priorPath
+        $priorRequest = $prior.requestId
+        $receiptName = "health-validation-$id-updated.json"
+    }
     $evidence = @($log,$result,$checkpoint,$current.Path,(Join-Path $Folder 'task.json')) + $extra
-    @{agent=$agent; failurePath=$current.Path; fingerprint=$source.Fingerprint
+    @{agent=$agent; failurePath=$current.Path; fingerprint=$source.Fingerprint;receiptName=$receiptName;priorRequest=$priorRequest
       evidenceHash=($evidence | ForEach-Object { Get-EcosystemFileSha256 -Path $_ }) -join ':'}
 }
 
@@ -170,11 +192,12 @@ function Invoke-OwnerValidation {
     if ($before.agent -ne $active.target -or $before.evidenceHash -ne $request.evidenceHash) { throw 'Validation evidence changed.' }
 
     # Reserve once, including across worker crashes and repeated operator requests.
-    $path = Join-Path $Folder ("health-validation-" + $request.attemptId + '.json')
+    $path = Join-Path $Folder $before.receiptName
     $receipt = [ordered]@{taskId=$state.taskId;requestId=$active.key;taskRevision=$request.taskRevision
         agentId=$before.agent;failureSignature=$request.failureSignature;attemptId=$request.attemptId
         automatic=($request['decision'] -ceq 'automatic-installed-repair')
         commit=$request.sourceRevision;fingerprint=$before.fingerprint;status='running';startedAtUtc=[datetime]::UtcNow.ToString('o')}
+    if ($before.priorRequest) { $receipt['previousRevision'] = $request.previousRevision }
     $stream = [IO.File]::Open($path, 'CreateNew', 'Write', 'None')
     try {
         $bytes = [Text.Encoding]::UTF8.GetBytes(($receipt | ConvertTo-Json -Compress))

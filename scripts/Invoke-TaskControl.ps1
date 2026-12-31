@@ -191,19 +191,27 @@ function Invoke-OperatorCommand {
             if (!$live -and $record.active -and $operation -ne 'resume') { throw 'Interrupted worker. Resume at the recorded checkpoint.' }
             if ($operation -eq 'revalidate') {
                 if ($live -or $record.status -ne 'blocked' -or $record.active -or $record.pending.Count -or
-                    $command['decision'] -cnotin 'validate-installed-repair','automatic-installed-repair' -or
+                    $command['decision'] -cnotin 'validate-installed-repair','automatic-installed-repair','validate-updated-repair' -or
                     (Get-OrchestrationView $taskRoot $record '').questions.Count) { throw 'Expected an explicit decision for a stopped task.' }
                 . (Join-Path $PSScriptRoot 'OwnerHealthValidation.ps1')
                 $bound = & (Join-Path $PSScriptRoot 'Resolve-TaskLaunchConfig.ps1') -TaskId $identity -HostConfigPath $profile -CodexHome $CodexHome
                 if (!$bound.Config.health.enabled) { throw 'Health checks are disabled.' }
                 $candidate = Get-ValidationCandidate $taskRoot $task $command $bound.Config $CodexHome
-                if ($record['lastValidationAttempt'] -eq $command.attemptId -or
-                    (Test-Path -LiteralPath (Join-Path $taskRoot ("health-validation-" + $command.attemptId + '.json')))) {
+                $reservation = 'lastValidationAttempt'
+                if ($candidate.priorRequest) {
+                    if ($record['lastValidationAttempt'] -cne $command.attemptId -or
+                        !$record.receipts.Contains($candidate.priorRequest) -or
+                        $record.receipts[$candidate.priorRequest].reply.version -ne $record.version) { throw 'Previous host check is not current.' }
+                    $reservation = 'lastUpdatedValidationAttempt'
+                }
+                if ($record[$reservation] -eq $command.attemptId -or
+                    (Test-Path -LiteralPath (Join-Path $taskRoot $candidate.receiptName))) {
                     throw 'That validation has already been requested.'
                 }
-                $record['lastValidationAttempt'] = $command.attemptId
+                $record[$reservation] = $command.attemptId
                 $validation = @{decision=$command.decision;attemptId=$command.attemptId;failureSignature=$command.failureSignature
                     taskRevision=$command.taskRevision;sourceRevision=$command.sourceRevision;evidenceHash=$candidate.evidenceHash}
+                if ($candidate.priorRequest) { $validation.previousRevision = $command.previousRevision }
                 $target = $candidate.agent
                 $enqueue = $true
             } elseif ($operation -eq 'resume') {

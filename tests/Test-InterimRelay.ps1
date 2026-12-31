@@ -1,8 +1,14 @@
-param([Parameter(Mandatory)][string]$OutputRoot)
+param([string]$OutputRoot)
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $scripts=Join-Path $root 'scripts'
+if ($OutputRoot) { $OutputRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputRoot) }
+if (!$OutputRoot -or $OutputRoot.TrimEnd('\','/') -eq $root -or
+    $OutputRoot.StartsWith(($root+[IO.Path]::DirectorySeparatorChar),[StringComparison]::OrdinalIgnoreCase)) {
+    # Focused checks also run before the host fingerprints its source tree.
+    $OutputRoot = & "$scripts/New-HealthValidationOutputRoot.ps1"
+}
 Import-Module "$scripts/AgentEcosystem.psm1" -Force
 . "$scripts/TaskOwnership.ps1"
 $dir=Join-Path $OutputRoot ([guid]::NewGuid().ToString('N'))
