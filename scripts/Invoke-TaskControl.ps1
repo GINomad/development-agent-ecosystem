@@ -253,6 +253,7 @@ function Invoke-OperatorCommand {
             $job = @{action=$operation;key=$key;target=$target;generation=$record.generation}
             if ($diagnosis) {
                 $job = $diagnosis
+                if ($record['lastHealthRequest'] -eq $job.key) { $record['lastReclassifiedRequest'] = $job.key }
                 $record['lastHealthRequest'] = $job.key
                 $target = 'health_check'
                 $message = 'Scheduling diagnosis of the later failure'

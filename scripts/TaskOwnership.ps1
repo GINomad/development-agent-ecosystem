@@ -103,11 +103,22 @@ function Get-PendingHostRecovery {
     $current = Get-CurrentHostFailure $TaskRoot $Task
     if (!$current -or $current.Failure.agentId -notin $Config.health.automaticRecovery.targetedResume.allowedAgentIds) { return }
     $key = 'health-' + $current.Failure.failureSignature
-    if ($Owner['lastHealthRequest'] -eq $key) { return }
+    if ($Owner['lastHealthRequest'] -eq $key) {
+        # Older hosts marked this local routing error as external before
+        # starting a diagnosis. Allow one explicit reclassification only.
+        $failure = $current.Failure
+        if (!$OperatorResume -or $Owner['lastReclassifiedRequest'] -eq $key -or
+            $failure.agentId -ne 'orchestrator' -or $failure['stage'] -ne 'relay_routing' -or
+            $failure['summary'] -notmatch '\bunauthorized\s+specialist\s+target\b') { return }
+        $detail = @($failure.summary, $failure['diagnostic'], $failure['failureCanonical']) -join ' '
+        if ((& (Join-Path $PSScriptRoot 'Get-ProviderFailureClassification.ps1') -Diagnostic $detail).IsExternal) { return }
+    }
     $attempts = Join-Path $TaskRoot 'health-recovery-attempts.jsonl'
     $previous = $last = $null
     if (Test-Path -LiteralPath $attempts) {
-        foreach ($line in [IO.File]::ReadLines($attempts)) {
+        # A match returns early. Close the file before selecting a record
+        # so the recovery worker can append its next receipt on Windows.
+        foreach ($line in [IO.File]::ReadAllLines($attempts)) {
             if (!$line.Trim()) { continue }
             $previous = $last
             $last = $line | ConvertFrom-Json

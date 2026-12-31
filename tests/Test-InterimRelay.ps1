@@ -83,6 +83,30 @@ $job=Get-PendingHostRecovery $folder $doc $owner $config -OperatorResume
 if (!$job -or $job.action -ne 'health' -or $job.key -ne "health-$($failure.failureSignature)") { throw 'Missing first diagnosis of the new incident.' }
 $owner.lastHealthRequest=$job.key
 if (Get-PendingHostRecovery $folder $doc $owner $config -OperatorResume) { throw 'Duplicate recovery.' }
+$failure.stage='relay_routing'
+$failure.summary='Relay-only follow-up cannot be routed without an unauthorized specialist target.'
+$classifier=Join-Path $root 'scripts/Get-ProviderFailureClassification.ps1'
+if ((& $classifier -Diagnostic $failure.summary).IsExternal) { throw 'Local routing was mistaken for authentication.' }
+foreach ($errorText in 'Unauthorized','HTTP 401 Unauthorized','OAuth session expired','{"type":"error","error":{"code":"authentication_error","message":"unauthorized specialist target"}}') {
+    if ((& $classifier -Diagnostic $errorText).Category -ne 'provider-authentication') { throw 'Lost provider authentication failure.' }
+}
+$failure.diagnostic='HTTP 401 Unauthorized'
+$incident=Join-Path $folder 'agent-failure-sample.json'
+Save-Ownership $incident $failure
+if (Get-PendingHostRecovery $folder $doc $owner $config -OperatorResume) { throw 'Mixed provider error ignored.' }
+$failure.diagnostic=''
+Save-Ownership $incident $failure
+if (Get-PendingHostRecovery $folder $doc $owner $config) { throw 'Reclassified automatically.' }
+$first=Get-PendingHostRecovery $folder $doc $owner $config -OperatorResume
+if (!$first -or $first.key -ne $job.key -or $first.action -ne 'health') { throw 'Skipped first diagnosis after reclassification.' }
+$owner.lastReclassifiedRequest=$first.key
+if (Get-PendingHostRecovery $folder $doc $owner $config -OperatorResume) { throw 'Reclassified twice.' }
+$owner.lastReclassifiedRequest=''
+$start.failureSignature=$end.failureSignature=$failure.failureSignature
+Write-SampleAttempts
+if (Get-PendingHostRecovery $folder $doc $owner $config -OperatorResume) { throw 'Reclassified a recorded attempt.' }
+$start.failureSignature=$end.failureSignature=('b'*64)
+Write-SampleAttempts
 $owner.lastHealthRequest=''
 $doc.agentStatuses.health_check.updatedAtUtc=$now.AddMinutes(1)
 if (Get-PendingHostRecovery $folder $doc $owner $config -OperatorResume) { throw 'Stale failure selected.' }

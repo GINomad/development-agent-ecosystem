@@ -126,7 +126,12 @@ while ($true) {
                     !$launch.Config.health.enabled -or !$launch.Config.health.automaticRecovery.enabled -or
                     (Get-OrchestrationView $taskRoot $owner '').questions.Count) { throw 'Health request changed.' }
                 Write-ControlEvent $context dispatch 'Starting independent Health Check' 'Validate the repair before any retry' health_check
-                & (Join-Path $PSScriptRoot 'Start-AgentHealthRecovery.ps1') -TaskId $TaskId -FailurePath $current.Path -ConfigPath $launch.ConfigPath -CodexHome $CodexHome -SuppressExternalDelivery -SuppressTargetedResume | Out-Null
+                $diagnosis = @(& (Join-Path $PSScriptRoot 'Start-AgentHealthRecovery.ps1') -TaskId $TaskId -FailurePath $current.Path -ConfigPath $launch.ConfigPath -CodexHome $CodexHome -SuppressExternalDelivery -SuppressTargetedResume)
+                if ($diagnosis.Count -and $diagnosis[-1].PSObject.Properties['Status'] -and $diagnosis[-1].Status -eq 'external-dependency') {
+                    $message = 'Health Check skipped because of an external provider failure.'
+                    $next = 'Resolve the provider issue before requesting another run'
+                    throw $message
+                }
                 $task = Read-Ownership $native
             }
             if ($job.action -eq 'revalidate') {
