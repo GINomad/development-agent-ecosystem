@@ -179,6 +179,11 @@ while ($true) {
                         $task.agentStatuses[$agentId].status -ne 'failed') { throw 'Revalidation was superseded.' }
                 } else {
                     $proof = Get-OwnerHealthRetry $taskRoot $task $agentId $source.Revision
+                    if (!$proof -and !$source.Dirty -and $agentId -eq 'orchestrator' -and
+                        $job.action -in 'resume','health' -and $task.currentStage -in 'health_recovery','health_repair_routed') {
+                        . (Join-Path $PSScriptRoot 'CatalogRecovery.ps1')
+                        $proof = Confirm-CatalogRecovery $taskRoot $task $path $context $launch.Config $source.Revision
+                    }
                 }
                 if ($source.Dirty -or !$proof -or !$launch.Config.health.enabled -or
                     !$launch.Config.health.automaticRecovery.enabled) { throw $message }

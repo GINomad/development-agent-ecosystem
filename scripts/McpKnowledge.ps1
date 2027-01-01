@@ -15,6 +15,26 @@ function Assert-McpSourcePath {
 function Get-McpVaultSnapshot {
     param([Parameter(Mandatory)]$Config,[string]$CodexHome)
     $state=Get-EcosystemStateRoot -Config $Config -CodexHome $CodexHome
+    # A publisher replaces the catalog, vault and receipt in sequence. Join its
+    # existing lock as a reader, without creating files in a read-only session.
+    $lock=Join-Path $state 'knowledge-catalog/publication.lock'
+    $reader=$null
+    if([IO.File]::Exists($lock)){
+        Assert-McpSourcePath $lock
+        $wait=[Diagnostics.Stopwatch]::StartNew()
+        while(!$reader){
+            try { $reader=[IO.File]::Open($lock,'Open','Read','Read') }
+            catch [IO.IOException] {
+                if(($_.Exception.HResult -band 65535) -notin 32,33 -or $wait.Elapsed.TotalSeconds -ge 60){throw}
+                Start-Sleep -Milliseconds 100
+            }
+        }
+    }
+    try { Read-McpPublishedIndex $Config $state }
+    finally { if($reader){$reader.Dispose()} }
+}
+
+function Read-McpPublishedIndex($Config,$state) {
     $storage=Get-KnowledgeStorage $Config $state
     $vault=$storage.vault
     $receipt=Join-Path $storage.root 'metrics.json'

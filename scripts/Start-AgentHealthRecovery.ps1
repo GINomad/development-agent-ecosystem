@@ -639,6 +639,12 @@ try {
         if ($ElevatedApproved) { $targetedParameters.ElevatedApproved = $true }
         $targetedResume = & (Join-Path $PSScriptRoot 'Start-HealthTargetedResume.ps1') @targetedParameters
     }
+    elseif ($routedAgentId -eq 'knowledge_keeper' -and !$requiresUserInput -and $failure.agentId -eq 'orchestrator' -and
+        $failure.summary -ceq 'Source revision changed. Publish the current knowledge library before reading knowledge.') {
+        # A session bootstrap failure cannot be fixed by publishing unfinished
+        # task knowledge. The owner checks the designated library on resume.
+        & (Join-Path $PSScriptRoot 'Set-AgentTaskStatus.ps1') -TaskId $TaskId -AgentId health_check -AgentStatus pending -Stage health_repair_routed -Message 'Awaiting validation of the published catalog on resume.' -ConfigPath $ConfigPath -CodexHome $CodexHome | Out-Null
+    }
     elseif (-not $SuppressTargetedResume -and $routedAgentId) {
         $routingPath = Join-Path $taskRoot 'health-repair-routing.json'
         $taskSnapshot = Read-TaskStateWithRetry -Path $taskPath
