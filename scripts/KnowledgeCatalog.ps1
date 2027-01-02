@@ -190,7 +190,7 @@ function Update-KnowledgeCatalog {
         $roots = @([pscustomobject]@{projectId='global';path=(Resolve-EcosystemPath -Value ([string]$Config.knowledge.technicalRoot) -Config $Config -CodexHome $CodexHome)})
         foreach ($project in $projects) { $roots += [pscustomobject]@{projectId=[string]$project.id;path=(Resolve-EcosystemPath -Value ([string]$project.domainKnowledgeRoot) -Config $Config -CodexHome $CodexHome)} }
 
-        function Add-CatalogSource([string] $Path, [string] $ProjectId, [string] $Relative, [string] $TaskId = '', [bool] $Published = $false, [bool] $LegacyPublication = $false) {
+        function Add-CatalogSource([string] $Path, [string] $ProjectId, [string] $Relative, [string] $TaskId = '', [bool] $Published = $false, [bool] $LegacyPublication = $false, $ChatReceipt = $null) {
             # Receipts enumerate IDs already published by the Keeper. They contain no guidance.
             if ([IO.Path]::GetFileName($Path) -eq 'publication-receipt.json') { return }
             if (-not $seenFiles.Add($Path)) { return }
@@ -208,6 +208,10 @@ function Update-KnowledgeCatalog {
                 if ($file.Extension -eq '.json') { $document = $text | ConvertFrom-Json -ErrorAction Stop }
                 $entries = @(Get-KnowledgeProperty $document 'entries' @())
                 if ($TaskId -and [string](Get-KnowledgeProperty $document 'taskId' '') -ne $TaskId) { throw 'Knowledge artifact does not belong to the published task.' }
+                if ($ChatReceipt -and ($sourceSha -cne $ChatReceipt.sha256 -or $entries.Count -ne 1 -or
+                    $ChatReceipt.entryId -cne ('kn-' + (Get-KnowledgeHash "$ProjectId/knowledge/$($entries[0].id)").Substring(0,24)))) {
+                    throw 'Chat knowledge does not match the operator receipt.'
+                }
                 if ($entries.Count -and (Get-KnowledgeProperty $document 'taskId' '')) {
                     $sourceTaskId = [string](Get-KnowledgeProperty $document 'taskId' $TaskId)
                     foreach ($item in $entries) {
@@ -343,6 +347,30 @@ function Update-KnowledgeCatalog {
                         }
                     }
                 }
+            }
+        }
+        # A chat-only task need not have a workflow directory. Only consume
+        # immutable artifacts bound by the operator, never arbitrary chat files.
+        $chatRoot = Join-Path $stateRoot 'operator/knowledge'
+        if (Test-Path -LiteralPath $chatRoot) {
+            Assert-KnowledgePath $chatRoot
+            foreach ($folder in Get-ChildItem -LiteralPath $chatRoot -Directory) {
+                try {
+                    $ownerPath = Join-Path $stateRoot "operator/ownership/$($folder.Name).json"
+                    Assert-KnowledgePath $ownerPath
+                    $owner = Read-KnowledgeJson $ownerPath
+                    $scope = Get-KnowledgeProperty $owner 'chatScope'
+                    if (!$scope -or $owner.taskId -cne $folder.Name -or $scope.projectId -cnotin @($projects | ForEach-Object id)) { continue }
+                    $receipts = @(Get-KnowledgeProperty $owner 'pendingKnowledge')
+                    foreach ($saved in $owner.receipts.PSObject.Properties) {
+                        $receipts += Get-KnowledgeProperty $saved.Value.reply 'knowledge'
+                    }
+                    foreach ($receipt in $receipts) {
+                        if (!$receipt -or $receipt.sha256 -cnotmatch '^[a-f0-9]{64}$') { continue }
+                        $relative = "operator/knowledge/$($folder.Name)/$($receipt.sha256).json"
+                        Add-CatalogSource (Join-Path $stateRoot $relative) $scope.projectId $relative $folder.Name $true $false $receipt
+                    }
+                } catch { $issues.Add([pscustomobject]@{path=$folder.FullName;reason=$_.Exception.Message}) }
             }
         }
         # Keep a single current graph. Task-specific audited maps contribute evidence

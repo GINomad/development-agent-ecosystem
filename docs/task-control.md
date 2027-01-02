@@ -53,9 +53,33 @@ Replace fictional IDs with local scope only at runtime. Keep materials, old resu
 | `switch` | Supply the new mode, taskId, current version and requestId. Transfer to the ecosystem also needs the scope and updated handoff. Only the stopped owner can transfer. |
 | `revalidate` | Recheck an installed repair once per failed attempt. The host schedules this automatically for a matching clean installation. For a manual request supply `decision` equal to `validate-installed-repair`, taskId, version, requestId, taskRevision, failureSignature, the failed attemptId and the exact installed sourceRevision. Both paths use the same checkpoint and attempt limit. |
 | `resume` | Supply taskId, current version and requestId. Recover a stopped worker or continue a paused task. Normal failure recovery, leases, approvals and retry limits still apply. |
-| `finish` | End chat-owned work. The managed workflow alone completes its tasks. |
+| `finish` | Publish knowledge and close chat-owned work. The managed workflow alone completes its tasks. |
 
-After acceptance, the conversation only discusses, relays, syncs and presents confirmed results. Forward omissions and requests for archives, screenshots, reports or further checks. Do not clone, inspect, test, edit, review, prepare files, publish or close the task in parallel. If a capability is missing, surface the recorded blocker and owner action.
+After workflow acceptance, the conversation only discusses, relays, syncs and presents confirmed results. Forward omissions and requests for archives, screenshots, reports or further checks. Do not clone, inspect, test, edit, review, prepare files, publish or close the task in parallel. If a capability is missing, surface the recorded blocker and owner action.
+
+### Closing work owned by chat
+
+Supply `projectId` and `repositoryIds` with a chat start. A transferred task keeps its existing scope. Supply the scope at finish for older chat tasks without it. Only unscoped work outside a project may finish with `noProject=true`.
+
+Prepare a concise account of the decision, results, evidence, and remaining limits. Keep raw correspondence and credentials out. Use `verified` for substantiated facts or decisions and `proposed` for recommendations. Bind each source to an actual repository file and full commit. For example, with the current task version and a reviewed revision available:
+
+```powershell
+$request = @{
+    action='finish'; taskId='books'; requestId='close-books'; version=$version
+    knowledge=@{
+        id='library-holds'; owner='Librarians'; kind='decision'; status='verified'
+        title='Hold expiry'; description='Collect held books before closing.'
+        statement='Holds expire at closing time.'; applicability='Books on hold'
+        category='business'; tags=@('holds'); discussionIds=@()
+        evidence=@('Desk policy review and expiry test')
+        sourceBindings=@(@{repositoryId='library-app';path='src/Holds.cs';revision=$commit})
+    }
+}
+```
+
+For a correction, look up the current record with `Get-KnowledgeCatalog.ps1` using the project and catalog ID. Reuse its `knowledgeId` as `knowledge.id` and pass its numeric version as top-level `knowledgeVersion`. Only the originating task may revise that record. This also repairs a previously closed chat task with a fresh request ID and its current task version.
+
+The host saves an immutable publication under operator state, checks the exact indexed version and exports the active library before completing the task. Check `result.orchestration.knowledge` for the entry ID, version, artifact and catalog hashes. If export fails, restore the library and retry the identical request. A pending request ID is visible through `status`. The chat path runs no workflow and supplies no managed completion evidence.
 
 If a host check failed and a different release is now installed, an operator can request one full check of the new code. Use `revalidate` with decision `validate-updated-repair`, `previousRevision` from the failed receipt and `sourceRevision` from the clean installation. The existing attempt, task revision and failure signature must still match. Both the commit and the content must have changed. The host keeps both receipts and verifies the earlier one again after the suite. This option never starts a repair model or an automatic retry.
 

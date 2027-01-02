@@ -447,6 +447,25 @@ function Get-OrchestrationView {
         $view.version = $Owner.version
         $view.status = $Owner.status
         if ($Owner.status -eq 'completed') { $view.artifacts = $Owner.artifacts }
+        if ($Owner.owner -eq 'chat' -and $Owner.status -eq 'completed') {
+            $view.phase='completed'
+            $view.assignedTo='chat'
+            $view.action='Chat work completed'
+            $view.waitingReason=$null
+            $view.nextStep='Inspect published results'
+            $view.result=$null
+            if ($Owner['knowledge']) {
+                $view.knowledge=$Owner.knowledge
+                $view.result='Project knowledge published'
+                $view.lastEventAtUtc=$Owner.knowledge.publishedAtUtc
+            }
+        }
+        if ($Owner['pendingKnowledge']) {
+            $view.phase='blocked'
+            $view.waitingReason='Knowledge publication is incomplete'
+            $view.nextStep='Retry the original finish request'
+            $view.pendingRequestId=$Owner.pendingKnowledge.requestId
+        }
         if ($Owner.workerPid -and !(Test-WorkerProcess $Owner)) {
             $view.status='interrupted'
             $view.phase='blocked'

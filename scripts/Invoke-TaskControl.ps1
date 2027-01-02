@@ -95,6 +95,9 @@ function Invoke-OperatorCommand {
             if ($record.status -eq 'queued') { Start-OwnershipWorker $record $path $profile $CodexHome }
             return $saved.reply
         }
+        if ($record -and $record['pendingKnowledge'] -and $record.pendingKnowledge.requestHash -cne $hash) {
+            throw 'Retry the pending knowledge publication with the original finish request.'
+        }
         if (!$record) {
             if ($operation -ne 'start') { throw 'Choose the owner of this task first.' }
             $record = @{taskId=$identity;version=0;owner='';status='choice';receipts=@{};pending=@();workerPid=0
@@ -136,6 +139,8 @@ function Invoke-OperatorCommand {
                 Assert-Transfer $command['handoff']
                 $scope = @($command['repositoryIds'] | Sort-Object -Unique)
                 $project = [string]$command['projectId']
+                if ($record['chatScope'] -and ($record.chatScope.projectId -cne $project -or
+                    (Compare-Object @($record.chatScope.repositoryIds) $scope -CaseSensitive))) { throw 'Existing chat scope differs.' }
                 $selector = ([string]$command['selector']).Trim()
                 $valid = @($settings.projects | Where-Object { $_.id -eq $project -and $_.enabled })
                 if (!$selector -or !$scope.Count -or $valid.Count -ne 1) { throw 'A configured project, repository scope and selector are required.' }
@@ -165,6 +170,9 @@ function Invoke-OperatorCommand {
             } elseif ($task) {
                 $record.pending = @()
                 $phase='paused'; $message='Checkpoint transferred to chat'; $next='Chat owns execution'
+            } elseif ($command['projectId'] -or $command['repositoryIds']) {
+                . (Join-Path $PSScriptRoot 'ChatTaskKnowledge.ps1')
+                $record.chatScope = Get-ChatKnowledgeScope $settings $command
             }
         } elseif ($operation -eq 'pause') {
             if ($record.status -eq 'paused') { throw 'Already paused.' }
@@ -182,7 +190,22 @@ function Invoke-OperatorCommand {
             if ($task -and !$live) { $phase='paused'; $message='Stopped with a saved checkpoint'; $next='Await resume or explicit transfer' }
             $record.version++
         } elseif ($record.owner -eq 'chat') {
-            if ($operation -eq 'finish') { $record.status='completed' }
+            if ($operation -eq 'finish') {
+                if ($live -or $record.status -notin 'active','completed') { throw 'Resume chat execution before finishing.' }
+                if ($task -or $record['chatScope'] -or $command['projectId'] -or $command['repositoryIds'] -or $command['knowledge']) {
+                    . (Join-Path $PSScriptRoot 'ChatTaskKnowledge.ps1')
+                    # Two different tasks can claim the same new catalog ID.
+                    # Serialize the version check and publication across chat owners.
+                    $record.knowledge = Invoke-EcosystemFileLock -LockPath (Join-Path $root 'operator/chat-publication.lock') -TimeoutSeconds 900 -Action {
+                        Publish-ChatTaskKnowledge $settings $profile $CodexHome $record $task $command $hash
+                    }
+                    $record.Remove('pendingKnowledge')
+                } elseif ($command['noProject'] -isnot [bool] -or !$command.noProject) {
+                    throw 'Supply the project scope and knowledge, or explicitly confirm noProject for unscoped work.'
+                }
+                $record.version++
+                $record.status='completed'
+            }
             elseif ($operation -eq 'resume' -and $record.status -eq 'paused') { $record.status='active'; $record.version++ }
             elseif ($operation -ne 'followup' -or $record.status -ne 'active') { throw 'Chat owns this task. No workflow was started.' }
         } else {
@@ -280,6 +303,7 @@ function Invoke-OperatorCommand {
         }
         if ($phase) { Write-ControlEvent $context $phase $message $next $target $key }
         $reply = @{taskId=$identity;owner=$record.owner;version=$record.version;status=$record.status;requestId=$key;accepted=$true}
+        if ($operation -eq 'finish' -and $record['knowledge']) { $reply.knowledge = $record.knowledge }
         $record.receipts[$key] = @{hash=$hash;reply=$reply}
         Save-Ownership $path $record
         if ($record.status -eq 'queued') { Start-OwnershipWorker $record $path $profile $CodexHome }

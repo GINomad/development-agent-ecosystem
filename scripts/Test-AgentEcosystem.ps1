@@ -3270,6 +3270,7 @@ Add-Check -Name 'project-wiki' -Detail 'Wiki scope, immutable source references,
 & (Join-Path $root 'tests/Test-KnowledgeFreshness.ps1') -OutputRoot (Join-Path $OutputRoot 'knowledge-freshness') | Out-Null
 Add-Check -Name 'knowledge-source-freshness' -Detail 'Published evidence follows the remote branch and exact committed files even with a dirty checkout.'
 & (Join-Path $root 'tests/Test-KnowledgeCatalog.ps1') -OutputRoot (Join-Path $OutputRoot 'knowledge-catalog') | Out-Null
+& (Join-Path $root 'tests/Test-ChatTaskClosure.ps1') -OutputRoot (Join-Path $OutputRoot 'chat-task-closure') | Out-Null
 Add-Check -Name 'project-knowledge-catalog' -Detail 'Independent project catalog, initial import, exact publication provenance, tags, fulltext search, immutable versions, missing sources, contracts and HTTP scope.'
 
 & (Join-Path $root 'tests/Test-RepositoryKnowledgeMap.ps1') -OutputRoot (Join-Path $OutputRoot 'repository-knowledge-map') | Out-Null
