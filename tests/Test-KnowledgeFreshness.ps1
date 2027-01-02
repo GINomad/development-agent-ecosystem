@@ -24,6 +24,16 @@ function Assert-Freshness([string]$Expected) {
 if (-not (Test-KnowledgeOrigin 'https://host/org/project' 'https://user@host/org/project') -or
     (Test-KnowledgeOrigin 'https://host/org/project' 'https://user@host/other/project') -or
     (Test-KnowledgeOrigin 'https://host/org/project' 'https://host@other/org/project')) { throw 'Incorrect remote identity check.' }
+$web='https://github.com/example/library'
+if (-not (Test-KnowledgeOrigin $web "$web.git") -or -not (Test-KnowledgeOrigin "$web.git/" $web) -or
+    (Test-KnowledgeOrigin $web 'https://github.com/other/library.git') -or
+    (Test-KnowledgeOrigin $web 'https://github.com/example/other.git') -or
+    (Test-KnowledgeOrigin $web 'https://github.com:8443/example/library.git') -or
+    (Test-KnowledgeOrigin $web 'https://github.com@example.invalid/example/library.git') -or
+    (Test-KnowledgeOrigin $web "$web.git?ref=other") -or
+    (Test-KnowledgeOrigin 'https://host/org/project' 'https://host/org/project.git')) {
+    throw 'Unexpected GitHub clone URL equivalence.'
+}
 Invoke-FixtureGit $source @('init','-q','-b','main')
 $file=Join-Path $source 'A [1].cs'
 'one' | Set-Content -LiteralPath $file

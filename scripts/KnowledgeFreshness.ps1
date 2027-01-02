@@ -63,8 +63,17 @@ function Test-KnowledgeOrigin {
     # transport, port, organization or repository is never interchangeable.
     if ($Expected -notmatch '^https://' -or $Actual -notmatch '^https://') { return $false }
     $left,$right = [uri]$Expected,[uri]$Actual
+    $leftPath,$rightPath = $left.AbsolutePath.TrimEnd('/'),$right.AbsolutePath.TrimEnd('/')
+    # GitHub's HTTPS clone URL adds an optional suffix to the repository URL.
+    # Do not apply this equivalence to arbitrary servers or local paths.
+    if ($left.Host -eq 'github.com' -and $right.Host -eq 'github.com' -and
+        $leftPath -cmatch '^/[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$' -and
+        $rightPath -cmatch '^/[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$') {
+        $leftPath = $leftPath -creplace '\.git$',''
+        $rightPath = $rightPath -creplace '\.git$',''
+    }
     return $left.Host -eq $right.Host -and $left.Port -eq $right.Port -and
-        $left.AbsolutePath.TrimEnd('/') -ceq $right.AbsolutePath.TrimEnd('/') -and
+        $leftPath -ceq $rightPath -and
         -not ($left.Query -or $right.Query -or $left.Fragment -or $right.Fragment)
 }
 
