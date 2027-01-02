@@ -94,6 +94,33 @@ If an older host misclassified a forbidden specialist target as a provider login
 
 When a delivery check cannot read the remote branch, restore connectivity or access and use `resume`. A failed probe reports the Git exit code without logging raw diagnostics. On tasks where an earlier host attributed a nested probe failure to the coordinator, the owner verifies the latest failure and completed diagnosis, then reads every configured base ref again before resuming coordination. The normal integration, review and delivery checks still apply. A failed probe never authorizes a push.
 
+## Reviewed source with checks deferred to Replit
+
+Use this option only when the operator explicitly requests the reviewed changes and assigns remaining validation to Replit. The Orchestrator can package a stopped, blocked single-repository task with a completed developer outcome, full review, independent verification and no open decisions or findings. A confirmed statement that coverage is blocked remains blocked. The ordinary delivery, release, publishing and task completion rules are unchanged.
+
+1. Preview with the current owner version. Use a new request ID for the actual handoff.
+2. Check the reviewed base and head against the operator's request. Supply the exact preview binding through its confirmation value, together with the scope, constraints, acceptance criteria and outstanding checks. Use only information intended for the recipient. Never include credentials.
+3. Follow the Orchestrator with `sync`. On success, read `result.orchestration.sourceHandoff`. The original task stays blocked. The receipt has `releaseApproved=false` and links to a ZIP containing the binary-safe patch and a single English prompt, also available separately. A new work request invalidates the current handoff. Do not present earlier interim files as the new result.
+
+```powershell
+$request = @{action='package';purpose='reviewed-source';prepareOnly=$true;formats=@('zip','replit')
+    taskId='sample-task';version=1;requestId='source-preview-one'}
+$preview = & $control -ConfigPath $profilePath -Request $request
+$request.prepareOnly = $false
+$request.requestId = 'source-transfer-one'
+$request.base = $preview.binding.base
+$request.head = $preview.binding.head
+$request.confirmation = $preview.confirmation
+$request.decision = 'defer-to-replit'
+$request.scope = @('Update catalog sorting.')
+$request.constraints = @('Keep independent changes to the search filters.')
+$request.acceptance = @('Check ties and empty results.')
+$request.deferredChecks = @('Run the integration suite in the target environment.')
+& $control -ConfigPath $profilePath -Request $request
+```
+
+The handoff reproduces the specific reviewed snapshot. It makes no claim about the latest remote branch. The host checks the configured origin, clean checkout, commit ancestry, historical review receipts and latest role outcomes before and after packaging. A later operator message can request the same snapshot, but cannot turn the earlier review into approval of a new version. The host verifies patch application and reversal in a temporary index and checks the archive entries and their hashes. It performs no push or deployment.
+
 ## Responsibility and evidence
 
 | Stage | Owner and completion evidence |

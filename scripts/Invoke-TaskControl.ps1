@@ -70,6 +70,14 @@ function Invoke-OperatorCommand {
         if ($readOnly) {
             if (!$record -and !$task) { throw 'Unknown task.' }
             $view = Get-OrchestrationView $taskRoot $record $command['cursor'] -WithEvents:($operation -eq 'sync')
+            if ($operation -eq 'result' -and $record -and $record.owner -eq 'ecosystem' -and
+                $record['sourceHandoff'] -and $record.status -eq 'blocked' -and
+                $record.sourceHandoff.binding.generation -eq $record.generation -and
+                $record.sourceHandoff.binding.revision -eq $task.revision) {
+                . (Join-Path $PSScriptRoot 'ReviewedSource.ps1')
+                Assert-SourceArtifacts $taskRoot $record.sourceHandoff
+                $view | Add-Member -NotePropertyName sourceHandoff -NotePropertyValue $record.sourceHandoff
+            }
             if ($operation -eq 'result' -and $record -and $record.owner -eq 'ecosystem' -and $record.status -ne 'completed') {
                 $interim = @(Get-InterimDocuments $taskRoot $identity)
                 if ($interim.Count) { $view | Add-Member -NotePropertyName interimArtifacts -NotePropertyValue $interim }
@@ -116,6 +124,21 @@ function Invoke-OperatorCommand {
         $target = 'orchestrator'
         $enqueue = $false
         $diagnosis = $null
+        $handoffRequest = $null
+        if ($operation -eq 'package' -and $command.Contains('purpose')) {
+            if ($command['purpose'] -cne 'reviewed-source' -or $command['prepareOnly'] -isnot [bool] -or
+                !$task -or $record.owner -ne 'ecosystem' -or $record.status -ne 'blocked' -or
+                $live -or $record.active -or $record.pending.Count -or $command['formats'] -isnot [array] -or
+                ($command.formats -join ',') -cne 'zip,replit') { throw 'Expected a stopped source handoff request.' }
+            $bound = & (Join-Path $PSScriptRoot 'Resolve-TaskLaunchConfig.ps1') -TaskId $identity -HostConfigPath $profile -CodexHome $CodexHome
+            . (Join-Path $PSScriptRoot 'VerifiedDelivery.ps1')
+            . (Join-Path $PSScriptRoot 'ReviewedSource.ps1')
+            $plan = Get-SourceReview $taskRoot $context $bound.Config $record
+            if ($command.prepareOnly) {
+                return @{taskId=$identity;version=$record.version;status='reviewed-source-preview';binding=$plan.binding;confirmation=$plan.confirmation}
+            }
+            $handoffRequest = Get-SourceRequest $command $plan
+        }
         $inputEventId = $null
         $phase = ''
         $message = ''
@@ -257,7 +280,7 @@ function Invoke-OperatorCommand {
                 $enqueue = !$record.pending.Count
             } elseif ($operation -eq 'package') {
                 if (!$command['formats'] -or @($command['formats'] | Where-Object { $_ -notin 'zip','patch','replit' }).Count) { throw 'Invalid delivery format.' }
-                $record.formats = @($record.formats + @($command['formats']) | Sort-Object -Unique)
+                if (!$handoffRequest) { $record.formats = @($record.formats + @($command['formats']) | Sort-Object -Unique) }
                 $enqueue = $true
             } else {
                 if (!([string]$command['text']).Trim()) { throw 'Supply operator input.' }
@@ -286,6 +309,12 @@ function Invoke-OperatorCommand {
         }
         if ($enqueue) {
             $job = @{action=$operation;key=$key;target=$target;generation=$record.generation}
+            if ($handoffRequest) {
+                $job.sourceHandoff = $handoffRequest
+                $record.Remove('sourceHandoff')
+                $message = 'Orchestrator accepted a reviewed source handoff'
+                $next = 'Verify the patch and list deferred checks for Replit'
+            }
             if ($diagnosis) {
                 $job = $diagnosis
                 if ($record['lastHealthRequest'] -eq $job.key) { $record['lastReclassifiedRequest'] = $job.key }

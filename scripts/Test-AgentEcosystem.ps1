@@ -750,6 +750,8 @@ Add-Check -Name 'ownership-contention' -Detail 'Optional state stays optional, l
 & (Join-Path $root 'tests/Test-HealthRouting.ps1') -OutputRoot (Join-Path $OutputRoot 'health-routing') | Out-Null
 if ($PSVersionTable.PSVersion.Major -ge 7) {
     & (Join-Path $root 'tests/Test-CatalogRecovery.ps1') -OutputRoot (Join-Path $OutputRoot 'catalog-recovery') | Out-Null
+    & (Join-Path $root 'tests/Test-ReviewedSource.ps1') -OutputRoot $OutputRoot | Out-Null
+    Add-Check -Name 'reviewed-source' -Detail 'Orchestrator source handoff preserves release checks and verifies the archive and target instructions.'
     Add-Check -Name 'catalog-recovery' -Detail 'Serialize published index reads and verify delegated catalog repairs independently of final delivery.'
     & (Join-Path $root 'tests/Test-InterimRelay.ps1') -OutputRoot (Join-Path $OutputRoot 'interim-relay') | Out-Null
     Add-Check -Name 'interim-document-relay' -Detail 'Linked handoff, idempotent acknowledgement, document integrity and delivery isolation'

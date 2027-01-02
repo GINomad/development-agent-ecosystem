@@ -13,7 +13,7 @@ function Invoke-DeliveryGit {
     $output
 }
 
-function Get-DeliveryBases {
+function Get-DeliveryWorkspaces {
     param($Context, $Settings)
     $baseRoot = Resolve-EcosystemPath -Value $Settings.workflow.workspaceScheduling.workspaceRoot -Config $Settings -CodexHome $Context.CodexHome
     $baseRoot = [IO.Path]::GetFullPath($baseRoot)
@@ -26,6 +26,15 @@ function Get-DeliveryBases {
             (Get-Item -LiteralPath $directory).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Untrusted workspace.' }
         $origin = Invoke-DeliveryGit $directory @('remote','get-url','origin')
         if ((Get-SetupRemoteIdentity $origin) -cne (Get-SetupRemoteIdentity $repo.url)) { throw 'Origin changed.' }
+        @{repository=$repo;directory=$directory}
+    }
+}
+
+function Get-DeliveryBases {
+    param($Context, $Settings)
+    foreach ($workspace in Get-DeliveryWorkspaces $Context $Settings) {
+        $directory = $workspace.directory
+        $repo = $workspace.repository
         $branch = if ($repo.PSObject.Properties['baseBranch'] -and $repo.baseBranch) { $repo.baseBranch } else { $Settings.runtime.defaultBaseBranch }
         $ref = "refs/heads/$branch"
         Invoke-DeliveryGit $directory @('check-ref-format',$ref) | Out-Null
@@ -140,7 +149,7 @@ function Save-RoleVerification {
     Save-Ownership (Join-Path $TaskRoot "verified-$Role.json") $proof
 }
 
-function Assert-DeliveryProof {
+function Get-BoundDeliveryReview {
     param($TaskRoot, $Generation, $Pins)
     $stamp = Get-DeliveryFingerprint $Pins
     $review = Read-Ownership (Join-Path $TaskRoot 'verified-reviewer.json')
@@ -159,6 +168,14 @@ function Assert-DeliveryProof {
         $source.reviewedRevision -ne $checked.reviewedRevision -or ($Pins.Count -eq 1 -and $Pins[0].head -ne (($checked.reviewedRevision -replace '^git:','') -split ';')[0])) {
         throw 'Fresh review required.'
     }
+    @{source=$source;checked=$checked;review=$review;verification=$verification}
+}
+
+function Assert-DeliveryProof {
+    param($TaskRoot, $Generation, $Pins)
+    $boundReview = Get-BoundDeliveryReview $TaskRoot $Generation $Pins
+    $source = $boundReview.source
+    $checked = $boundReview.checked
     foreach ($dimension in 'testing','regression') {
         $coverage = @($checked.coverageVerification | Where-Object dimension -eq $dimension)
         if ($coverage.Count -ne 1 -or $coverage[0].verdict -ne 'confirmed' -or !$coverage[0].evidence.Count -or
@@ -194,7 +211,7 @@ function Test-DeliveryPatch {
 }
 
 function New-VerifiedPackage {
-    param($Directory, $Pin, $Destination, $Formats)
+    param($Directory, $Pin, $Destination, $Formats, $SourceHandoff)
     [void][IO.Directory]::CreateDirectory($Destination)
     $patch = Join-Path $Destination 'changes.patch'
     Invoke-DeliveryGit $Directory @('diff','--binary','--full-index','--no-renames','--no-ext-diff','--no-textconv',
@@ -204,7 +221,10 @@ function New-VerifiedPackage {
     $digest = (Get-FileHash -LiteralPath $patch).Hash
     if ('replit' -in $Formats) {
         $prompt = Join-Path $Destination 'Replit.md'
-        [IO.File]::WriteAllText($prompt, @"
+        $instructions = if ($SourceHandoff) {
+            New-SourceInstructions $SourceHandoff $digest
+        } else {
+            @"
 Work in an isolated clean copy at $($Pin.base). Keep unrelated changes intact.
 Verify changes.patch has SHA-256 $digest. Stop on any mismatch.
 Run git apply --check changes.patch and git apply --index changes.patch.
@@ -212,11 +232,13 @@ Confirm git write-tree prints $($Pin.tree). Run the project's documented clean b
 tests and acceptance scenarios. Report failures and do not publish or deploy.
 To undo in this clean copy, first check git apply --reverse --check changes.patch,
 then run git apply --reverse --index changes.patch. Stop on conflicts.
-"@)
+"@
+        }
+        [IO.File]::WriteAllText($prompt, $instructions)
         $files += $prompt
     }
     if ('zip' -in $Formats) {
-        $archive = Join-Path $Destination 'delivery.zip'
+        $archive = Join-Path $Destination $(if ($SourceHandoff) { 'reviewed-source.zip' } else { 'delivery.zip' })
         $zip = [IO.Compression.ZipFile]::Open($archive,'Create')
         try {
             foreach ($file in $files) {

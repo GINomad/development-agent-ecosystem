@@ -94,6 +94,7 @@ while ($true) {
     $retry = $null
     $files = @()
     $job = $owner.active
+    $sourceReceipt = $null
     $agentId = $job.target
     $message = "Unable to run $agentId. Existing work retained."
     $next = 'Check configured access, agent availability and diagnostics, then resume'
@@ -197,7 +198,15 @@ while ($true) {
         }
         $task = Read-Ownership $native
         $snapshot = Get-OrchestrationView $taskRoot $owner ''
-        if ($task.status -eq 'queued') {
+        if ($job.action -eq 'package' -and $job['sourceHandoff']) {
+            $message='Source handoff validation failed. No release or task change.'
+            $next='Review the source preview, evidence and open decisions'
+            Write-ControlEvent $context packaging 'Preparing reviewed source for Replit' 'Verify archive, instructions and rollback'
+            . (Join-Path $PSScriptRoot 'ReviewedSource.ps1')
+            $sourceReceipt = Invoke-SourceHandoff $taskRoot $context $launch.Config $owner $job.sourceHandoff
+            $message='Reviewed source and Replit instructions available. Release checks remain open.'
+            $next='Retrieve sourceHandoff with result and complete the listed checks in Replit'
+        } elseif ($task.status -eq 'queued') {
             $retry=$job; $status='queued'; $message='Waiting for an isolated workspace'; $next='Retry through the capacity coordinator'
         } elseif ($snapshot.questions.Count -or $task.status -in 'held','review_pending','waiting_for_input') {
             $status='waiting'; $message=if ($snapshot.questions.Count) { 'Waiting for an operator decision' } else { "Waiting at $($task.currentStage)" }; $next='Receive a decision for this version'
@@ -222,7 +231,9 @@ while ($true) {
         $failure = $_.Exception.Message
         $location = [IO.Path]::GetFileName($_.InvocationInfo.ScriptName)
         $next = "$next. $location line $($_.InvocationInfo.ScriptLineNumber) ($($_.Exception.GetType().Name))"
-        if ($_.Exception.Data['deliveryRemoteUnavailable']) {
+        if ($job['sourceHandoff']) {
+            $message='Source handoff validation failed. Existing workflow retained.'
+        } elseif ($_.Exception.Data['deliveryRemoteUnavailable']) {
             $message = $failure
             $next = 'Check access to the configured remote branch, then resume to repeat the check'
         } elseif ($failure -in 'Integration required.','Fresh review required.' -and !$job['retried']) {
@@ -241,6 +252,13 @@ while ($true) {
         if ($state.workerPid -ne $PID) { return $false }
         if ($state.status -eq 'pausing') { Stop-AtCheckpoint $state; return $false }
         $state.active=$null
+        if ($sourceReceipt) {
+            if ($state.generation -eq $job.generation -and !$state.pending.Count) {
+                $state['sourceHandoff']=$sourceReceipt
+            } else {
+                $message='Source request superseded. Preview the current revision again.'
+            }
+        }
         if ($status -eq 'completed' -and $state.pending.Count) {
             $handled = @(Get-RoutedFollowupIds $taskRoot)
             $state.pending = @($state.pending | Where-Object { !$_['inputEventId'] -or $_.inputEventId -notin $handled })
@@ -258,7 +276,7 @@ while ($true) {
         return [bool]$state.pending.Count
     }
     if (!$again) {
-        if ($status -eq 'blocked' -and $job.action -ne 'revalidate') {
+        if ($status -eq 'blocked' -and $job.action -ne 'revalidate' -and !$job['sourceHandoff']) {
             Request-HostRecovery $root $TaskId $ConfigPath $CodexHome -ValidationOnly:($job.action -eq 'health') | Out-Null
         }
         break
